@@ -479,6 +479,41 @@ string ed25519_pkcs8_key = hex2str(
 );
 string ed25519_pubkey = hex2str("efbb01f3fb74da43af43d9d8a0c65cf47c57ec660d2b3ea81069ede304f45691");
 
+constexpr int32_t unknown_tag = 150;
+constexpr int32_t unknown_tag_value = 20;
+std::vector<uint8_t> unknown_tag_value_bytes = {0, 1, 2, 3, 4, 5};
+
+KeyParameterValue integer_value =
+        KeyParameterValue::make<KeyParameterValue::integer>(unknown_tag_value);
+KeyParameterValue long_integer_value =
+        KeyParameterValue::make<KeyParameterValue::longInteger>(unknown_tag_value);
+KeyParameterValue date_value =
+        KeyParameterValue::make<KeyParameterValue::dateTime>(unknown_tag_value);
+KeyParameterValue blob_value =
+        KeyParameterValue::make<KeyParameterValue::blob>(unknown_tag_value_bytes);
+
+std::vector<KeyParameter> unknown_tags = {
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::ENUM) | unknown_tag),
+         .value = integer_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::ENUM_REP) | unknown_tag),
+         .value = integer_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::UINT) | unknown_tag),
+         .value = integer_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::UINT_REP) | unknown_tag),
+         .value = integer_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::ULONG) | unknown_tag),
+         .value = long_integer_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::DATE) | unknown_tag),
+         .value = date_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::BOOL) | unknown_tag)},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::BIGNUM) | unknown_tag),
+         .value = blob_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::BYTES) | unknown_tag),
+         .value = blob_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::ULONG_REP) | unknown_tag),
+         .value = long_integer_value},
+};
+
 /**
  * X25519 key pair generated as follows:
  * ```
@@ -768,6 +803,45 @@ TEST_P(NewKeyGenerationTest, AesGcmMinMacOutOfRange) {
                           GenerateKey(builder, &key_blob, &key_characteristics));
             }
         }
+    }
+}
+
+/*
+ * NewKeyGenerationTest.GenerateKeyUnknownTags
+ *
+ * Verifies that the keymint implementation ignores the unknown tags and does not include
+ * them in the KeyCharacteristics during new key generation.
+ */
+TEST_P(NewKeyGenerationTest, GenerateKeyUnknownTags) {
+    int vendor_api_level = get_vendor_api_level();
+    int last_unsupported_api_level = AVendorSupport_getVendorApiLevelOf(__ANDROID_API_V__);
+    if (SecLevel() == SecurityLevel::STRONGBOX && vendor_api_level <= last_unsupported_api_level) {
+        // Some Strongbox implementations return a non-success ErrorCode when they encounter
+        // unsupported tags, rather than simply ignoring them.
+        GTEST_SKIP()
+                << "For Strongbox implementations, this test applies only to vendor API level > "
+                << last_unsupported_api_level << ", but the vendor API level on this device is "
+                << vendor_api_level;
+    }
+
+    for (const KeyParameter& param : unknown_tags) {
+        vector<uint8_t> key_blob;
+        vector<KeyCharacteristics> key_characteristics;
+        auto builder = AuthorizationSetBuilder()
+                               .AesEncryptionKey(256)
+                               .BlockMode(BlockMode::GCM)
+                               .Padding(PaddingMode::NONE)
+                               .Authorization(TAG_MIN_MAC_LENGTH, 128)
+                               .SetDefaultValidity();
+        builder.push_back(param);
+        EXPECT_EQ(ErrorCode::OK, GenerateKey(builder, &key_blob, &key_characteristics));
+
+        AuthorizationSet auths;
+        for (auto& entry : key_characteristics) {
+            auths.push_back(AuthorizationSet(entry.authorizations));
+        }
+        // The KeyCharacteristics should not contain the unknown tag.
+        ASSERT_FALSE(auths.Contains(param.tag));
     }
 }
 
@@ -4078,6 +4152,44 @@ TEST_P(ImportKeyTest, EcdsaSuccess) {
     auto params = AuthorizationSetBuilder().Digest(Digest::SHA_2_256);
     string signature = SignMessage(message, params);
     LocalVerifyMessage(message, signature, params);
+}
+
+/*
+ * ImportKeyTest.ImportKeyUnknownTags
+ *
+ * Verifies that the keymint implementation ignores the unknown tags and does not include
+ * them in the KeyCharacteristics during key import.
+ */
+TEST_P(ImportKeyTest, ImportKeyUnknownTags) {
+    int vendor_api_level = get_vendor_api_level();
+    int last_unsupported_api_level = AVendorSupport_getVendorApiLevelOf(__ANDROID_API_V__);
+    if (SecLevel() == SecurityLevel::STRONGBOX && vendor_api_level <= last_unsupported_api_level) {
+        // Some Strongbox implementations return a non-success ErrorCode when they encounter
+        // unsupported tags, rather than simply ignoring them.
+        GTEST_SKIP()
+                << "For Strongbox implementations, this test applies only to vendor API level > "
+                << last_unsupported_api_level << ", but the vendor API level on this device is "
+                << vendor_api_level;
+    }
+
+    for (const KeyParameter& param : unknown_tags) {
+        vector<uint8_t> key_blob;
+        vector<KeyCharacteristics> key_characteristics;
+        auto builder = AuthorizationSetBuilder()
+                               .Authorization(TAG_NO_AUTH_REQUIRED)
+                               .EcdsaSigningKey(EcCurve::P_256)
+                               .Digest(Digest::SHA_2_256)
+                               .SetDefaultValidity();
+        builder.push_back(param);
+        EXPECT_EQ(ErrorCode::OK, ImportKey(builder, KeyFormat::PKCS8, ec_256_key));
+
+        AuthorizationSet auths;
+        for (auto& entry : key_characteristics_) {
+            auths.push_back(AuthorizationSet(entry.authorizations));
+        }
+        // The KeyCharacteristics should not contain the unknown tag.
+        ASSERT_FALSE(auths.Contains(param.tag));
+    }
 }
 
 /*
