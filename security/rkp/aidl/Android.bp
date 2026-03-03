@@ -53,3 +53,9 @@ aidl_interface {
     ],
     frozen: true,
 }
+
+dirgroup {
+    name: "trusty_dirgroup_hardware_interfaces_security_rkp_aidl",
+    dirs: ["."],
+    visibility: ["//trusty/vendor/google/aosp/scripts"],
+}
