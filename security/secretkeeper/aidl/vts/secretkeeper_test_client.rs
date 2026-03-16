@@ -113,7 +113,7 @@ fn get_instances() -> Vec<(String, String)> {
 
 fn get_connection(instance: &str) -> binder::Strong<dyn ISecretkeeper> {
     let name = format!("{SECRETKEEPER_SERVICE}/{instance}");
-    binder::get_interface(&name).unwrap()
+    binder::wait_for_interface(&name).unwrap()
 }
 
 /// Secretkeeper client information.
