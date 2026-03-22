@@ -234,59 +234,88 @@ ExternalCameraConfig::ExternalCameraConfig()
 namespace device {
 namespace implementation {
 
+v4l2_buf_type getCaptureType(int fd) {
+    struct v4l2_capability capability;
+    int ret = ioctl(fd, VIDIOC_QUERYCAP, &capability);
+    if (ret < 0) {
+        ALOGE("%s v4l2 QUERYCAP failed:%s", __FUNCTION__, strerror(errno));
+        return V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    }
+
+    if (capability.device_caps & V4L2_CAP_VIDEO_CAPTURE_MPLANE) {
+        return V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+    } else if (capability.device_caps & V4L2_CAP_VIDEO_CAPTURE) {
+        return V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    } else {
+        ALOGW("%s: device does not support VIDEO_CAPTURE or VIDEO_CAPTURE_MPLANE", __FUNCTION__);
+        return V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    }
+}
+
+bool isMultiPlanar(v4l2_buf_type type) {
+    return type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+}
+
+uint32_t getPlaneCountForFormat(uint32_t fourcc) {
+    switch (fourcc) {
+        case V4L2_PIX_FMT_YUV420M:
+        case V4L2_PIX_FMT_YVU420M:
+        case V4L2_PIX_FMT_YUV422M:
+        case V4L2_PIX_FMT_YVU422M:
+        case V4L2_PIX_FMT_YUV444M:
+        case V4L2_PIX_FMT_YVU444M:
+            return 3;
+        case V4L2_PIX_FMT_NV12M:
+        case V4L2_PIX_FMT_NV21M:
+        case V4L2_PIX_FMT_NV16M:
+        case V4L2_PIX_FMT_NV61M:
+            return 2;
+        default:
+            return 1;
+    }
+}
+
 double SupportedV4L2Format::FrameRate::getFramesPerSecond() const {
     return static_cast<double>(durationDenominator) / durationNumerator;
 }
 
 Frame::Frame(uint32_t width, uint32_t height, uint32_t fourcc)
     : mWidth(width), mHeight(height), mFourcc(fourcc) {}
-Frame::~Frame() {}
 
-V4L2Frame::V4L2Frame(uint32_t w, uint32_t h, uint32_t fourcc, int bufIdx, int fd, uint32_t dataSize,
-                     uint64_t offset)
-    : Frame(w, h, fourcc), mBufferIndex(bufIdx), mFd(fd), mDataSize(dataSize), mOffset(offset) {}
+V4L2Frame::V4L2Frame(uint32_t w, uint32_t h, uint32_t fourcc, int bufIdx, int /*fd*/,
+                     const std::vector<size_t>& dataSizes, const std::vector<void*>& planePointers,
+                     const std::vector<uint32_t>& bytesPerLine,
+                     const std::vector<uint32_t>& dataOffsets)
+    : Frame(w, h, fourcc),
+      mBufferIndex(bufIdx),
+      mBytesPerLine(bytesPerLine),
+      mDataOffsets(dataOffsets),
+      mDataSizes(dataSizes),
+      mPlanePointers(planePointers) {}
 
-V4L2Frame::~V4L2Frame() {
-    unmap();
-}
+V4L2Frame::~V4L2Frame() {}
 
 int V4L2Frame::getData(uint8_t** outData, size_t* dataSize) {
-    return map(outData, dataSize);
+    return getPlaneData(0, outData, dataSize);
 }
 
-int V4L2Frame::map(uint8_t** data, size_t* dataSize) {
-    if (data == nullptr || dataSize == nullptr) {
-        ALOGI("%s: V4L2 buffer map bad argument: data %p, dataSize %p", __FUNCTION__, data,
-              dataSize);
+int V4L2Frame::getPlaneData(size_t planeIdx, uint8_t** outData, size_t* dataSize) {
+    if (planeIdx >= mPlanePointers.size() || outData == nullptr || dataSize == nullptr) {
+        ALOGE("%s: V4L2 buffer getPlaneData bad argument: planeIdx %zu (max %zu), outData %p, "
+              "dataSize %p",
+              __FUNCTION__, planeIdx, mPlanePointers.size(), outData, dataSize);
         return -EINVAL;
     }
 
     std::lock_guard<std::mutex> lk(mLock);
-    if (!mMapped) {
-        void* addr = mmap(nullptr, mDataSize, PROT_READ, MAP_SHARED, mFd, mOffset);
-        if (addr == MAP_FAILED) {
-            ALOGE("%s: V4L2 buffer map failed: %s", __FUNCTION__, strerror(errno));
-            return -EINVAL;
-        }
-        mData = static_cast<uint8_t*>(addr);
-        mMapped = true;
+    if (mPlanePointers[planeIdx] == nullptr) {
+        ALOGE("%s: V4L2 buffer getPlaneData failed: null pointer for plane %zu", __FUNCTION__,
+              planeIdx);
+        return -EINVAL;
     }
-    *data = mData;
-    *dataSize = mDataSize;
-    ALOGV("%s: V4L map FD %d, data %p size %zu", __FUNCTION__, mFd, mData, mDataSize);
-    return 0;
-}
 
-int V4L2Frame::unmap() {
-    std::lock_guard<std::mutex> lk(mLock);
-    if (mMapped) {
-        ALOGV("%s: V4L unmap data %p size %zu", __FUNCTION__, mData, mDataSize);
-        if (munmap(mData, mDataSize) != 0) {
-            ALOGE("%s: V4L2 buffer unmap failed: %s", __FUNCTION__, strerror(errno));
-            return -EINVAL;
-        }
-        mMapped = false;
-    }
+    *outData = static_cast<uint8_t*>(mPlanePointers[planeIdx]) + mDataOffsets[planeIdx];
+    *dataSize = mDataSizes[planeIdx] - mDataOffsets[planeIdx];
     return 0;
 }
 
