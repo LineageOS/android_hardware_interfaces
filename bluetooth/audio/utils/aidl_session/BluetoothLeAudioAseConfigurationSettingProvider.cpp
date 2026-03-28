@@ -80,7 +80,7 @@ const std::vector<ConfigurationSetFile> kLeAudioSetScenarios = {
 constexpr uint8_t kVendorCodecConfigReservation = 32;
 constexpr std::string_view kDefaultQos = "QoS_Config_Balanced_Reliability";
 
-const le_audio::CodecSpecificConfiguration* LookupCodecSpecificParam(
+const flatbuffers::Vector<uint8_t>* GetCodecSpecificParamValue(
         const flatbuffers::Vector<flatbuffers::Offset<le_audio::CodecSpecificConfiguration>>*
                 flat_codec_specific_params,
         le_audio::CodecSpecificLtvGenericTypes type) {
@@ -89,7 +89,82 @@ const le_audio::CodecSpecificConfiguration* LookupCodecSpecificParam(
     }
     auto it = std::find_if(flat_codec_specific_params->cbegin(), flat_codec_specific_params->cend(),
                            [&type](const auto& csc) { return (csc->type() == type); });
-    return (it != flat_codec_specific_params->cend()) ? *it : nullptr;
+    if (it == flat_codec_specific_params->cend()) {
+        return nullptr;
+    }
+
+    auto param = *it;
+    if (param->compound_value() == nullptr || param->compound_value()->value() == nullptr) {
+        return nullptr;
+    }
+
+    return param->compound_value()->value();
+}
+
+template <typename T>
+bool ExtractCodecSpecificConfig(
+        const flatbuffers::Vector<flatbuffers::Offset<le_audio::CodecSpecificConfiguration>>*
+                flat_codec_specific_params,
+        le_audio::CodecSpecificLtvGenericTypes type, T& out_val) {
+    static_assert(std::is_arithmetic_v<T>,
+                  "ExtractCodecSpecificConfig: T must be an arithmetic type");
+
+    auto* value_vec = GetCodecSpecificParamValue(flat_codec_specific_params, type);
+    if (value_vec == nullptr) {
+        return false;
+    }
+
+    uint8_t byte_size;
+    switch (type) {
+        case le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_SAMPLING_FREQUENCY:
+        case le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_FRAME_DURATION:
+        case le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_CODEC_FRAME_BLOCKS_PER_SDU:
+            byte_size = 1;
+            break;
+        case le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_OCTETS_PER_CODEC_FRAME:
+            byte_size = 2;
+            break;
+        case le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_AUDIO_CHANNEL_ALLOCATION:
+            byte_size = 4;
+            break;
+        default:
+            LOG(ERROR) << __func__
+                       << ": Unknown or non-scalar LTV type: " << static_cast<int>(type);
+            return false;
+    }
+    if (sizeof(T) < byte_size) {
+        LOG(ERROR) << __func__ << ": Type T size (" << sizeof(T) << ") is too small for LTV width ("
+                   << static_cast<int>(byte_size) << ") for type " << static_cast<int>(type)
+                   << ". Truncation prevented.";
+        return false;
+    }
+
+    if (value_vec->size() < byte_size) {
+        LOG(WARNING) << __func__ << ": Buffer size (" << value_vec->size()
+                     << ") too small for type " << static_cast<int>(type) << " (expected "
+                     << static_cast<int>(byte_size) << ")";
+        return false;
+    }
+
+    const uint8_t* ptr = value_vec->data();
+    if (byte_size == 1) {
+        uint8_t v;
+        STREAM_TO_UINT8(v, ptr);
+        out_val = static_cast<T>(v);
+    } else if (byte_size == 2) {
+        uint16_t v;
+        STREAM_TO_UINT16(v, ptr);
+        out_val = static_cast<T>(v);
+    } else if (byte_size == 4) {
+        uint32_t v;
+        STREAM_TO_UINT32(v, ptr);
+        out_val = static_cast<T>(v);
+    } else {
+        LOG(WARNING) << __func__ << ": Unsupported size";
+        return false;
+    }
+
+    return true;
 }
 
 LeAudioAseConfiguration::TargetLatency ToAidlTargetLatency(
@@ -270,53 +345,33 @@ AudioSetConfigurationProviderJson::PopulateCodecConfiguration(
         return codec_configs;
     }
 
-    // Helper lambda to extract value from Flatbuffers
-    auto extract_val = [&](le_audio::CodecSpecificLtvGenericTypes type, auto& out_val) {
-        auto param = LookupCodecSpecificParam(flat_codec_specific_params, type);
-        if (param == nullptr || param->compound_value() == nullptr ||
-            param->compound_value()->value() == nullptr) {
-            return false;
-        }
-
-        auto* value_vec = param->compound_value()->value();
-        constexpr size_t val_size = sizeof(out_val);
-
-        if (value_vec->size() < val_size) {
-            return false;
-        }
-
-        const uint8_t* ptr = value_vec->data();
-        if constexpr (val_size == 1) {
-            STREAM_TO_UINT8(out_val, ptr);
-        } else if constexpr (val_size == 2) {
-            STREAM_TO_UINT16(out_val, ptr);
-        } else if constexpr (val_size == 4) {
-            STREAM_TO_UINT32(out_val, ptr);
-        } else {
-            static_assert(val_size == 1 || val_size == 2 || val_size == 4,
-                          "Unsupported output size");
-        }
-        return true;
-    };
-
     uint8_t sampling_frequency = 0;
-    extract_val(le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_SAMPLING_FREQUENCY,
-                sampling_frequency);
+    ExtractCodecSpecificConfig(flat_codec_specific_params,
+                               le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_SAMPLING_FREQUENCY,
+                               sampling_frequency);
 
     uint8_t frame_duration = 0;
-    extract_val(le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_FRAME_DURATION, frame_duration);
+    ExtractCodecSpecificConfig(flat_codec_specific_params,
+                               le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_FRAME_DURATION,
+                               frame_duration);
 
     uint32_t audio_channel_allocation = 0;
-    extract_val(le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_AUDIO_CHANNEL_ALLOCATION,
-                audio_channel_allocation);
+    ExtractCodecSpecificConfig(
+            flat_codec_specific_params,
+            le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_AUDIO_CHANNEL_ALLOCATION,
+            audio_channel_allocation);
 
     uint16_t octets_per_codec_frame = 0;
-    extract_val(le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_OCTETS_PER_CODEC_FRAME,
-                octets_per_codec_frame);
+    ExtractCodecSpecificConfig(
+            flat_codec_specific_params,
+            le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_OCTETS_PER_CODEC_FRAME,
+            octets_per_codec_frame);
 
     uint8_t codec_frames_blocks_per_sdu = 0;
-    extract_val(le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_CODEC_FRAME_BLOCKS_PER_SDU,
-                codec_frames_blocks_per_sdu);
+    ExtractCodecSpecificConfig(
+            flat_codec_specific_params,
+            le_audio::CodecSpecificLtvGenericTypes_SUPPORTED_CODEC_FRAME_BLOCKS_PER_SDU,
+            codec_frames_blocks_per_sdu);
 
     if (auto it = sampling_freq_map.find(sampling_frequency); it != sampling_freq_map.end()) {
         codec_configs.push_back(it->second);
