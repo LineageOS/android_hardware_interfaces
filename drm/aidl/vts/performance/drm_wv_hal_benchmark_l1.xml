@@ -44,6 +44,6 @@
         <option name="native-benchmark-device-path" value="/data/local/tmp" />
         <option name="benchmark-module-name" value="drm_wv_hal_benchmark_l1" />
         <option name="file-exclusion-filter-regex" value=".*\.so$" />
-        <option name="max-run-time" value="1h" />
+        <option name="max-run-time" value="30m" />
     </test>
 </configuration>
