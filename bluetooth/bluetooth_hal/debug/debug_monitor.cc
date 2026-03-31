@@ -27,7 +27,6 @@
 #include "bluetooth_hal/hci_monitor.h"
 #include "bluetooth_hal/hci_router_client.h"
 #include "bluetooth_hal/util/power/wakelock_watchdog.h"
-#include "com_android_bluetooth_bluetooth_hal_flags.h"
 
 namespace bluetooth_hal::debug {
 namespace {
@@ -43,8 +42,6 @@ using ::bluetooth_hal::hci::HciRouterClient;
 using ::bluetooth_hal::hci::MonitorMode;
 using ::bluetooth_hal::hci::PacketSource;
 using ::bluetooth_hal::util::power::WakelockWatchdog;
-
-namespace hal_flags = ::com::android::bluetooth::bluetooth_hal::flags;
 
 constexpr uint8_t kGoogleSubEventOffset = 3;
 constexpr uint8_t kLoopbackModeEnabledOffset = 4;
