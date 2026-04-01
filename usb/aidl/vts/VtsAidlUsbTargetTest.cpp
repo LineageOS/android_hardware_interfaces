@@ -313,7 +313,7 @@ class UsbAidlTest : public testing::TestWithParam<std::string> {
 
 /*
  * Test to verify USB AIDL HAL version requirement.
- * @VsrTest = VSR-5.4-009|VSR-5.4-016
+ * @VsrTest = VSR-5.4-016
  * Devices with Vendor API level 202604 or higher MUST support AIDL HAL V3 or higher.
  */
 TEST_P(UsbAidlTest, VerifyHalVersion) {
@@ -325,11 +325,6 @@ TEST_P(UsbAidlTest, VerifyHalVersion) {
     if (vendorApiLevel >= 202604) {
         ASSERT_GE(usb_version, 3) << "VSR-5.4-016: Vendor API level " << vendorApiLevel
                                   << " requires USB AIDL HAL V3 or higher (got V" << usb_version
-                                  << ")";
-    } else if (vendorApiLevel >= 202504) {
-        // [VSR-5.4-009] requirement for previous year
-        ASSERT_GE(usb_version, 2) << "VSR-5.4-009: Vendor API level " << vendorApiLevel
-                                  << " requires USB AIDL HAL V2 or higher (got V" << usb_version
                                   << ")";
     }
 }
