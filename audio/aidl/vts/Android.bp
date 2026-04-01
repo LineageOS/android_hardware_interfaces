@@ -41,7 +41,10 @@ cc_defaults {
         "-Werror",
         "-Wthread-safety",
         "-Wno-error=unused-parameter",
-    ],
+    ] + select(release_flag("RELEASE_HARDWARE_AUDIO_USE_CAP_AIDL"), {
+        true: [],
+        default: ["-DDISABLE_CAP_AIDL"],
+    }),
     test_suites: [
         "general-tests",
         "vts",
