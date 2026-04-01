@@ -25,11 +25,13 @@ use android_hardware_tv_mediaquality::aidl::android::hardware::tv::mediaquality:
     IPictureProfileChangedListener::IPictureProfileChangedListener,
     ParamCapability::ParamCapability,
     ParameterName::ParameterName,
+    PictureParameter::PictureParameter,
     PictureParameters::PictureParameters,
     PanelTechnologyType::PanelTechnologyType,
     PictureProfile::PictureProfile,
     ISoundProfileAdjustmentListener::ISoundProfileAdjustmentListener,
     ISoundProfileChangedListener::ISoundProfileChangedListener,
+    SoundParameter::SoundParameter,
     SoundParameters::SoundParameters,
     SoundProfile::SoundProfile,
     VendorParamCapability::VendorParamCapability,
@@ -273,8 +275,19 @@ impl IMediaQuality for MediaQualityService {
         Ok(())
     }
 
-    fn sendDefaultPictureParameters(&self, _picture_parameters: &PictureParameters) -> binder::Result<()>{
+    fn sendDefaultPictureParameters(&self, picture_parameters: &PictureParameters) -> binder::Result<()>{
         println!("Received picture parameters");
+        for param in &picture_parameters.pictureParameters {
+            match param {
+                PictureParameter::MemcDeblur(val) | PictureParameter::MemcDejudder(val) => {
+                    if *val < 0 || *val > 10 {
+                        println!("Invalid picture parameter value: {}", val);
+                        return Err(binder::StatusCode::BAD_VALUE.into());
+                    }
+                }
+                _ => {}
+            }
+        }
         Ok(())
     }
 
@@ -304,8 +317,19 @@ impl IMediaQuality for MediaQualityService {
         Ok(())
     }
 
-    fn sendDefaultSoundParameters(&self, _sound_parameters: &SoundParameters) -> binder::Result<()>{
+    fn sendDefaultSoundParameters(&self, sound_parameters: &SoundParameters) -> binder::Result<()>{
         println!("Received sound parameters");
+        for param in &sound_parameters.soundParameters {
+            match param {
+                SoundParameter::BtLatencyUs(val) => {
+                    if *val < 0 {
+                        println!("Invalid BtLatencyUs: {}", val);
+                        return Err(binder::StatusCode::BAD_VALUE.into());
+                    }
+                }
+                _ => {}
+            }
+        }
         Ok(())
     }
 
