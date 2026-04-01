@@ -16,16 +16,28 @@
 
 #include <GRPCVehicleHardware.h>
 
+// Workaround for AIDL enum conflicting with a macro in system header.
+// See b/427539387 for more information.
+#include <netdb.h>
+#undef TRY_AGAIN
+
 #include "ProtoMessageConverter.h"
 
 #include <android-base/logging.h>
 #include <grpc++/grpc++.h>
 #include <utils/SystemClock.h>
 
+#include <chrono>
+#include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
+#include <thread>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace android::hardware::automotive::vehicle::virtualization {
 
