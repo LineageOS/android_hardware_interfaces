@@ -71,8 +71,8 @@ using ::bluetooth_hal::thread::ThreadHandler;
 using ::bluetooth_hal::util::Logger;
 using ::bluetooth_hal::util::power::WakelockWatchdog;
 
-constexpr int kDebugInfoPayloadOffset = 8;
-constexpr int kDebugInfoLastBlockOffset = 5;
+constexpr int kDebugInfoPayloadOffset = 9;
+constexpr int kDebugInfoLastBlockOffset = 6;
 
 constexpr int kHandleDebugInfoCommandMs = 1000;
 constexpr int kRestartHalTimeoutMs = 6000;
