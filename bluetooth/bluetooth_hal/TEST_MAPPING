@@ -71,6 +71,9 @@
     },
     {
       "name": "bluetooth_hal_chip_provisioner_test"
+    },
+    {
+      "name": "libbluetooth_hal_rust_test"
     }
   ]
 }
