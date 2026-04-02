@@ -2646,3 +2646,65 @@ TEST_P(RadioNetworkTest, getSupportedNetworkAlertCategories) {
                                  {RadioError::NONE, RadioError::RADIO_NOT_AVAILABLE,
                                   RadioError::MODEM_ERR, RadioError::REQUEST_NOT_SUPPORTED}));
 }
+
+/*
+ * Test IRadioNetwork.setNetworkSelectionModeAutomatic() and
+ * IRadioNetwork.setNetworkSelectionModeManual() back to back.
+ *
+ * This test verifies that if a new request is sent before the previous one has responded,
+ * the earlier request is not dropped. This ensures that the VTS framework does not fall
+ * into an infinite hang while waiting for a response that never arrives.
+ */
+TEST_P(RadioNetworkTest, setNetworkSelectionMode_backToBack) {
+    if (!deviceSupportsFeature(FEATURE_TELEPHONY_RADIO_ACCESS)) {
+        GTEST_SKIP() << "Skipping setNetworkSelectionMode_backToBack "
+                        "due to undefined FEATURE_TELEPHONY_RADIO_ACCESS";
+    }
+
+    // AUTO -> Manual
+    int32_t serialAuto = GetRandomSerialNumber();
+    radio_network->setNetworkSelectionModeAutomatic(serialAuto);
+
+    int32_t serialManual = GetRandomSerialNumber();
+    radio_network->setNetworkSelectionModeManual(serialManual, "123456", AccessNetwork::EUTRAN);
+
+    EXPECT_EQ(std::cv_status::no_timeout, waitFor(serialAuto));
+    EXPECT_EQ(std::cv_status::no_timeout,
+              waitFor(serialManual, MODEM_SET_NETWORK_SELECTION_MODE_MANUAL_TIMEOUT));
+
+    // Manual -> Auto
+    serialManual = GetRandomSerialNumber();
+    radio_network->setNetworkSelectionModeManual(serialManual, "123456", AccessNetwork::EUTRAN);
+
+    serialAuto = GetRandomSerialNumber();
+    radio_network->setNetworkSelectionModeAutomatic(serialAuto);
+
+    EXPECT_EQ(std::cv_status::no_timeout,
+              waitFor(serialManual, MODEM_SET_NETWORK_SELECTION_MODE_MANUAL_TIMEOUT));
+    EXPECT_EQ(std::cv_status::no_timeout, waitFor(serialAuto));
+}
+
+/*
+ * Test IRadioNetwork.setNetworkSelectionModeManual() back to back.
+ *
+ * This test verifies that multiple manual network selection requests sent in rapid succession
+ * do not result in dropped responses. It ensures that the modem acknowledges all requests,
+ * preventing a permanent hang in the VTS framework even if the first request is cancelled.
+ */
+TEST_P(RadioNetworkTest, setNetworkSelectionModeManual_backToBack) {
+    if (!deviceSupportsFeature(FEATURE_TELEPHONY_RADIO_ACCESS)) {
+        GTEST_SKIP() << "Skipping setNetworkSelectionModeManual_backToBack "
+                        "due to undefined FEATURE_TELEPHONY_RADIO_ACCESS";
+    }
+
+    int32_t serialManual1 = GetRandomSerialNumber();
+    radio_network->setNetworkSelectionModeManual(serialManual1, "123456", AccessNetwork::EUTRAN);
+
+    int32_t serialManual2 = GetRandomSerialNumber();
+    radio_network->setNetworkSelectionModeManual(serialManual2, "654321", AccessNetwork::EUTRAN);
+
+    EXPECT_EQ(std::cv_status::no_timeout,
+              waitFor(serialManual1, MODEM_SET_NETWORK_SELECTION_MODE_MANUAL_TIMEOUT));
+    EXPECT_EQ(std::cv_status::no_timeout,
+              waitFor(serialManual2, MODEM_SET_NETWORK_SELECTION_MODE_MANUAL_TIMEOUT));
+}
