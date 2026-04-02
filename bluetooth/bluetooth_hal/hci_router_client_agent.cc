@@ -25,11 +25,8 @@
 #include "android-base/logging.h"
 #include "bluetooth_hal/hal_packet.h"
 #include "bluetooth_hal/hal_types.h"
-#include "com_android_bluetooth_bluetooth_hal_flags.h"
 
 namespace bluetooth_hal::hci {
-
-namespace hal_flags = ::com::android::bluetooth::bluetooth_hal::flags;
 
 class HciRouterClientAgentImpl : public HciRouterClientAgent {
   public:
