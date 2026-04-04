@@ -88,6 +88,8 @@ class MockHalConfigLoader : public HalConfigLoader {
 
     MOCK_METHOD(bool, IsEnhancedPacketValidationSupported, (), (const, override));
 
+    MOCK_METHOD(bool, IsUsingRealtimeThread, (), (const, override));
+
     static void SetMockLoader(MockHalConfigLoader* loader);
 
     static inline MockHalConfigLoader* mock_hal_config_loader_{nullptr};
