@@ -40,7 +40,7 @@ namespace common {
 namespace {
 const int kDefaultCameraIdOffset = 100;
 const int kDefaultJpegBufSize = 5 << 20;  // 5MB
-const int kDefaultNumVideoBuffer = 4;
+const int kDefaultNumVideoBuffer = 8;
 const int kDefaultNumStillBuffer = 2;
 const int kDefaultOrientation = 0;  // suitable for natural landscape displays like tablet/TV
                                     // For phone devices 270 is better
