@@ -55,6 +55,8 @@ class GraphicsCompositionTestBase : public ::testing::Test {
         setUpDisplayProperties();
 
         for (const auto& display : mAllDisplays) {
+            EXPECT_TRUE(
+                    mComposerClient->setPowerMode(display.getDisplayId(), PowerMode::ON).isOk());
             // explicitly disable vsync
             EXPECT_TRUE(mComposerClient->setVsync(display.getDisplayId(), /*enable*/ false).isOk());
         }
