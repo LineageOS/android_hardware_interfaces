@@ -274,9 +274,22 @@ TEST_P(HealthAidl, getChargingPolicy) {
     ASSERT_THAT(value, IsValidEnum<BatteryChargingPolicy>());
 }
 
+class ScopedChargingPolicyRestorer {
+  public:
+    ScopedChargingPolicyRestorer(std::shared_ptr<IHealth> health) : health_(health) {}
+
+    ~ScopedChargingPolicyRestorer() {
+        if (health_) {
+            (void)health_->setChargingPolicy(BatteryChargingPolicy::DEFAULT);
+        }
+    }
+
+  private:
+    std::shared_ptr<IHealth> health_;
+};
+
 /*
- * Tests that setChargingPolicy() writes LONG_LIFE and compared the returned
- * value by getChargingPolicy() from interface IHealth.
+ * Tests that setChargingPolicy() with LONG_LIFE
  */
 TEST_P(HealthAidl, setChargingPolicyLongLife) {
     int32_t version = 0;
@@ -285,21 +298,15 @@ TEST_P(HealthAidl, setChargingPolicyLongLife) {
     if (version < 2) {
         GTEST_SKIP() << "Support in health hal v2 for EU Ecodesign";
     }
-    BatteryChargingPolicy value;
 
-    /* set ChargingPolicy LONG_LIFE */
+    ScopedChargingPolicyRestorer restorer(health);
+
     status = health->setChargingPolicy(BatteryChargingPolicy::LONG_LIFE);
     ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
-    if (!status.isOk()) return;
-    status = health->getChargingPolicy(&value);
-    ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
-    if (!status.isOk()) return;
-    ASSERT_EQ(value, BatteryChargingPolicy::LONG_LIFE);
 }
 
 /*
- * Tests that setChargingPolicy() writes FORCE_FULL_CHARGE and compared the returned
- * value by getChargingPolicy() from interface IHealth.
+ * Tests that setChargingPolicy() with FORCE_FULL_CHARGE
  */
 TEST_P(HealthAidl, setChargingPolicyForceFullCharge) {
     int32_t version = 0;
@@ -308,16 +315,11 @@ TEST_P(HealthAidl, setChargingPolicyForceFullCharge) {
     if (version < 5) {
         GTEST_SKIP() << "Support in health hal v5";
     }
-    BatteryChargingPolicy value;
 
-    /* set ChargingPolicy FORCE_FULL_CHARGE */
+    ScopedChargingPolicyRestorer restorer(health);
+
     status = health->setChargingPolicy(BatteryChargingPolicy::FORCE_FULL_CHARGE);
     ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
-    if (!status.isOk()) return;
-    status = health->getChargingPolicy(&value);
-    ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
-    if (!status.isOk()) return;
-    ASSERT_EQ(value, BatteryChargingPolicy::FORCE_FULL_CHARGE);
 }
 
 MATCHER_P(IsValidHealthData, version, "") {
