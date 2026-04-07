@@ -3416,7 +3416,7 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl,
                     AudioContext::LIVE_AUDIO, true /* sink */, true /* source */,
                     CodecSpecificConfigurationLtv::SamplingFrequency::HZ16000)};
     auto aidl_retval = audio_provider_->getLeAudioAseConfiguration(
-            std::nullopt, source_capabilities, media_requirements, &configurations);
+            sink_capabilities, source_capabilities, media_requirements, &configurations);
 
     ASSERT_TRUE(aidl_retval.isOk());
     ASSERT_FALSE(configurations.empty());
@@ -3476,7 +3476,7 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl,
                     AudioContext::LIVE_AUDIO, true /* sink */, true /* source */,
                     CodecSpecificConfigurationLtv::SamplingFrequency::HZ16000)};
     auto aidl_retval = audio_provider_->getLeAudioAseConfiguration(
-            std::nullopt, source_capabilities, media_requirements, &configurations);
+            sink_capabilities, source_capabilities, media_requirements, &configurations);
 
     ASSERT_TRUE(aidl_retval.isOk());
     ASSERT_FALSE(configurations.empty());
