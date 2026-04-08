@@ -949,39 +949,46 @@ void ContextHub::HubInterface::createEchoDataFlow(
     constexpr size_t kMaxBlockCount = 16;
     constexpr size_t kMinBlockCount = 1;
     std::optional<std::variant<UntypedProducer, VariableDataProducer>> producerOpt;
-    if (consumerOpt->index() == 0) {
-        pw::Result<UntypedProducer> producerRes = UntypedProducer::createRemote(
-                hostRegion, kQueueBlockCapacity,
-                std::get<UntypedConsumer>(*consumerOpt).getElementSize(),
-                std::get<UntypedConsumer>(*consumerOpt).getElementAlignment(), kMaxBlockCount,
-                kMinBlockCount, mDataNotifier,
-                RemoteNotifyArgs{.fn = [](const RemoteEndpointId&) {}, .id = offloadEndpointId},
-                /*memAccess=*/nullptr);
-        if (!producerRes.ok()) {
-            ALOGE("Echo: UntypedProducer::createRemote failed, status: %s",
-                  producerRes.status().str());
-            return;
-        }
-        producerOpt.emplace(std::move(producerRes.value()));
-    } else {
-        pw::Result<VariableDataProducer> producerRes = VariableDataProducer::createRemote(
-                hostRegion, kQueueBlockCapacity, kMaxBlockCount, kMinBlockCount, mDataNotifier,
-                RemoteNotifyArgs{.fn = [](const RemoteEndpointId&) {}, .id = offloadEndpointId},
-                /* memAccess= */ nullptr);
-        if (!producerRes.ok()) {
-            ALOGE("Echo: VariableDataProducer::createRemote failed, status: %s",
-                  producerRes.status().str());
-            return;
-        }
-        producerOpt.emplace(std::move(producerRes.value()));
+    std::visit(
+            [&](auto&& consumer) {
+                using T = std::decay_t<decltype(consumer)>;
+                if constexpr (std::is_same_v<T, UntypedConsumer>) {
+                    pw::Result<UntypedProducer> producerRes = UntypedProducer::createRemote(
+                            hostRegion, kQueueBlockCapacity, consumer.getElementSize(),
+                            consumer.getElementAlignment(), kMaxBlockCount, kMinBlockCount,
+                            mDataNotifier,
+                            RemoteNotifyArgs{.fn = [](const RemoteEndpointId&) {},
+                                             .id = offloadEndpointId},
+                            /*memAccess=*/nullptr);
+                    if (!producerRes.ok()) {
+                        ALOGE("Echo: UntypedProducer::createRemote failed, status: %s",
+                              producerRes.status().str());
+                        return;
+                    }
+                    producerOpt.emplace(std::move(producerRes.value()));
+                } else if constexpr (std::is_same_v<T, VariableDataConsumer>) {
+                    pw::Result<VariableDataProducer> producerRes =
+                            VariableDataProducer::createRemote(
+                                    hostRegion, kQueueBlockCapacity, kMaxBlockCount, kMinBlockCount,
+                                    mDataNotifier,
+                                    RemoteNotifyArgs{.fn = [](const RemoteEndpointId&) {},
+                                                     .id = offloadEndpointId},
+                                    /* memAccess= */ nullptr);
+                    if (!producerRes.ok()) {
+                        ALOGE("Echo: VariableDataProducer::createRemote failed, status: %s",
+                              producerRes.status().str());
+                        return;
+                    }
+                    producerOpt.emplace(std::move(producerRes.value()));
+                }
+            },
+            *consumerOpt);
+    if (!producerOpt.has_value()) {
+        return;
     }
 
-    size_t queueOffset;
-    if (producerOpt->index() == 0) {
-        queueOffset = std::get<UntypedProducer>(*producerOpt).getQueueOffset();
-    } else {
-        queueOffset = std::get<VariableDataProducer>(*producerOpt).getQueueOffset();
-    }
+    size_t queueOffset =
+            std::visit([](auto&& producer) { return producer.getQueueOffset(); }, *producerOpt);
     ALOGD("Echo: Queue allocated at offset: %zu", queueOffset);
 
     // ========================================================================
@@ -1020,16 +1027,11 @@ void ContextHub::HubInterface::createEchoDataFlow(
 
     RemoteEndpointId consumerId = {
             .aidlId{.hubId = hostSourceId.hubId, .endpointId = hostSourceId.id}};
-    pw::Result<uint32_t> consDescOffsetRes;
-    if (producerOpt->index() == 0) {
-        consDescOffsetRes = std::get<UntypedProducer>(*producerOpt)
-                                    .getConsumerManager()
-                                    .addConsumer(consumerId, policy, &hostRegion);
-    } else {
-        consDescOffsetRes = std::get<VariableDataProducer>(*producerOpt)
-                                    .getConsumerManager()
-                                    .addConsumer(consumerId, policy, &hostRegion);
-    }
+    pw::Result<uint32_t> consDescOffsetRes = std::visit(
+            [&](auto&& producer) {
+                return producer.getConsumerManager().addConsumer(consumerId, policy, &hostRegion);
+            },
+            *producerOpt);
     if (!consDescOffsetRes.ok()) {
         ALOGE("Echo: addConsumer failed");
         return;
@@ -1096,65 +1098,57 @@ void ContextHub::HubInterface::createEchoDataFlow(
             }
 
             while (true) {
-                pw::Status popRes = pw::Status::Unknown();
                 pw::ByteSpan values;
-                if (consumerOpt->index() == 0) {
-                    auto& consumer = std::get<UntypedConsumer>(*consumerOpt);
-                    pw::Result<size_t> numElementsRes = consumer.size();
-                    if (!numElementsRes.ok()) {
-                        ALOGE("Unable to get the number of elements for the fixed sized consumer: "
-                              "%s",
-                              numElementsRes.status().str());
-                        break;
-                    }
-
-                    if (numElementsRes.value() > 0) {
-                        ALOGD("Popping %zu elements from the fixed sized consumer",
-                              numElementsRes.value());
-
-                        size_t elementSize = consumer.getElementSize();
-                        size_t numBytes = numElementsRes.value() * elementSize;
-                        buffer.resize(numBytes);
-                        values = pw::ByteSpan(buffer.data(), numBytes);
-                        popRes = std::get<UntypedConsumer>(*consumerOpt).pop(values);
-                    }
-                } else {
-                    auto& consumer = std::get<VariableDataConsumer>(*consumerOpt);
-                    pw::Result<size_t> headSizeRes = consumer.getHeadSize();
-                    if (!headSizeRes.ok()) {
-                        ALOGE("Unable to get the head size for the variable sized consumer: %s",
-                              headSizeRes.status().str());
-                        break;
-                    }
-
-                    if (headSizeRes.value() > 0) {
-                        ALOGD("Popping %zu bytes from the variable sized consumer",
-                              headSizeRes.value());
-
-                        buffer.resize(headSizeRes.value());
-                        values = pw::ByteSpan(buffer.data(), headSizeRes.value());
-                        popRes = consumer.pop(values);
-                    }
-                }
+                pw::Status popRes = std::visit(
+                        [&](auto&& consumer) -> pw::Status {
+                            using T = std::decay_t<decltype(consumer)>;
+                            if constexpr (std::is_same_v<T, UntypedConsumer>) {
+                                pw::Result<size_t> numElementsRes = consumer.size();
+                                if (!numElementsRes.ok()) {
+                                    ALOGE("Unable to get the number of elements for the fixed "
+                                          "sized consumer: %s",
+                                          numElementsRes.status().str());
+                                    return pw::Status::Unknown();
+                                }
+                                if (numElementsRes.value() > 0) {
+                                    ALOGD("Popping %zu elements from the fixed sized consumer",
+                                          numElementsRes.value());
+                                    size_t elementSize = consumer.getElementSize();
+                                    size_t numBytes = numElementsRes.value() * elementSize;
+                                    buffer.resize(numBytes);
+                                    values = pw::ByteSpan(buffer.data(), numBytes);
+                                    return consumer.pop(values);
+                                }
+                            } else if constexpr (std::is_same_v<T, VariableDataConsumer>) {
+                                pw::Result<size_t> headSizeRes = consumer.getHeadSize();
+                                if (!headSizeRes.ok()) {
+                                    ALOGE("Unable to get the head size for the variable sized "
+                                          "consumer: %s",
+                                          headSizeRes.status().str());
+                                    return pw::Status::Unknown();
+                                }
+                                if (headSizeRes.value() > 0) {
+                                    ALOGD("Popping %zu bytes from the variable sized consumer",
+                                          headSizeRes.value());
+                                    buffer.resize(headSizeRes.value());
+                                    values = pw::ByteSpan(buffer.data(), headSizeRes.value());
+                                    return consumer.pop(values);
+                                }
+                            }
+                            return pw::Status::Unknown();
+                        },
+                        *consumerOpt);
                 if (!popRes.ok()) {
                     break;
                 }
 
-                if (producerOpt->index() == 0) {
-                    std::get<UntypedProducer>(*producerOpt).push(values);
-                } else {
-                    std::get<VariableDataProducer>(*producerOpt).push(values);
-                }
+                std::visit([&values](auto&& producer) { producer.push(values); }, *producerOpt);
                 notificationManager->notifyOffloadConsumer(hostSourceId, true);
             }
         }
 
         // Clean up
-        if (consumerOpt->index() == 0) {
-            std::get<UntypedConsumer>(*consumerOpt).disable();
-        } else {
-            std::get<VariableDataConsumer>(*consumerOpt).disable();
-        }
+        std::visit([](auto&& consumer) { consumer.disable(); }, *consumerOpt);
 
         // Reset the std::optional to explicitly deconstruct consumer and producer.
         // This should happen before the queue deallocation, or else if will have segmentation
