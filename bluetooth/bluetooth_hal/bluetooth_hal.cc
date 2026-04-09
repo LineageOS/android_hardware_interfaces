@@ -111,13 +111,13 @@ void BluetoothHal::Start() {
 
     std::string instance = std::string() + HciProxyAidl::descriptor + "/default";
     std::shared_ptr<HciProxyAidl> hci_proxy = SharedRefBase::make<HciProxyAidl>();
+    if (HalConfigLoader::GetLoader().IsUsingRealtimeThread()) {
+        LOG(INFO) << __func__ << ": Inherit realtime priority from client";
+        AIBinder_setInheritRt(hci_proxy->asBinder().get(), true);
+    }
+
     int status = AServiceManager_addService(hci_proxy->asBinder().get(), instance.c_str());
     if (status == STATUS_OK) {
-        if (HalConfigLoader::GetLoader().IsUsingRealtimeThread()) {
-            LOG(INFO) << __func__ << ": Inherit realtime priority from client";
-            AIBinder_setInheritRt(hci_proxy->asBinder().get(), true);
-        }
-
         ABinderProcess_joinThreadPool();
     } else {
         LOG(ERROR) << __func__ << ": Could not register as a service!";
