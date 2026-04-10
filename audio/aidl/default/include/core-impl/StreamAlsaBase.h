@@ -26,15 +26,16 @@
 namespace aidl::android::hardware::audio::core {
 
 // Base class for implementations that use TinyAlsa.
-// Contains code common to both the direct ALSA path (StreamAlsa) and the
-// MonoPipe + I/O thread path (StreamAlsaMonoPipe).
+// Contains code common to both the direct ALSA path (StreamAlsa) and any other
+// specialized implementations.
 // This class does not define a complete stream implementation and should never
 // be used on its own. Derived classes must provide implementations for
 // standby(), start(), transfer(), and shutdown().
 class StreamAlsaBase : public StreamCommonImpl {
   public:
     StreamAlsaBase(StreamContext* context, const Metadata& metadata, int readWriteRetries);
-    ~StreamAlsaBase();
+    StreamAlsaBase(StreamContext* context, const Metadata& metadata, int readWriteRetries,
+                   const std::optional<struct pcm_config>& config);
 
     // Methods of 'DriverInterface'.
     ::android::status_t init(DriverCallbackInterface* callback) override;
