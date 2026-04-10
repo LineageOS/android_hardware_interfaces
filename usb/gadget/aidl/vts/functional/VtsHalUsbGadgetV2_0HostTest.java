@@ -235,10 +235,17 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @VsrTest(requirements = {"VSR-5.4-031"})
     public void testAccessory() throws Exception {
         assumeUsbDeviceModeSupported();
-        assumeVendorApiLevelAtLeast(202604);
-
-        Assert.assertTrue("VSR-5.4-031: Devices with a UDC must support FEATURE_USB_ACCESSORY",
-                mDevice.hasFeature(FEATURE_USB_ACCESSORY));
+        // This requirement is only mandatory for devices launching with VSR level 202604 or higher.
+        // Older devices are checked and a warning logged if failing, but the test is then skipped.
+        try {
+            Assert.assertTrue("VSR-5.4-031: Devices with a UDC must support FEATURE_USB_ACCESSORY",
+                    mDevice.hasFeature(FEATURE_USB_ACCESSORY));
+        } catch (AssertionError e) {
+            CLog.w("Assertion failed for VSR-5.4-031. This requirement is mandatory from vendor "
+                    + "API level 202604.");
+            assumeVendorApiLevelAtLeast(202604);
+            throw e;
+        }
     }
 
     /**
@@ -315,16 +322,24 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @VsrTest(requirements = {"VSR-5.4-028"})
     public void testUdcStateSysfs() throws Exception {
         assumeUsbDeviceModeSupported();
-        assumeVendorApiLevelAtLeast(202604);
+        // This requirement is only mandatory for devices launching with VSR level 202604 or higher.
+        // Older devices are checked and a warning logged if failing, but the test is then skipped.
+        try {
+            String controller = mDevice.getProperty("sys.usb.controller");
+            String statePath = "/sys/class/udc/" + controller + "/state";
+            Assert.assertTrue(
+                    "VSR-5.4-028: " + statePath + " must exist", mDevice.doesFileExist(statePath));
 
-        String controller = mDevice.getProperty("sys.usb.controller");
-        String statePath = "/sys/class/udc/" + controller + "/state";
-        Assert.assertTrue(
-                "VSR-5.4-028: " + statePath + " must exist", mDevice.doesFileExist(statePath));
-
-        String lsZ = mDevice.executeShellCommand("ls -Z " + statePath).trim();
-        Assert.assertTrue("VSR-5.4-028: " + statePath + " must have sysfs_udc label, got: " + lsZ,
-                lsZ.contains("u:object_r:sysfs_udc:s0"));
+            String lsZ = mDevice.executeShellCommand("ls -Z " + statePath).trim();
+            Assert.assertTrue(
+                    "VSR-5.4-028: " + statePath + " must have sysfs_udc label, got: " + lsZ,
+                    lsZ.contains("u:object_r:sysfs_udc:s0"));
+        } catch (AssertionError e) {
+            CLog.w("Assertion failed for VSR-5.4-028. This requirement is mandatory from vendor "
+                    + "API level 202604.");
+            assumeVendorApiLevelAtLeast(202604);
+            throw e;
+        }
     }
 
     /**
