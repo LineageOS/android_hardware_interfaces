@@ -68,6 +68,7 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     private static final int CTRL_INTERFACE_CLASS = 0xFF;
     private static final int CTRL_INTERFACE_SUBCLASS = 0xFF;
     private static final int CTRL_INTERFACE_PROTOCOL = 0xFF;
+    private static final String DEVICE_UAOA_ENABLED_PROPERTY = "ro.usb.userspace.aoa.enabled";
 
     private static boolean mHasService;
     private static IUsbNative mUsb;
@@ -334,12 +335,14 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     * The class, subclass, and protocol values used here are typical for vendor-specific
     * functions.
     */
-   @RequiresDevice
-   @Test
-   @RequiresFlagsEnabled(Flags.FLAG_ENABLE_AOA_USERSPACE_IMPLEMENTATION)
-   public void testCtrlInterface() throws Exception {
-       Assume.assumeTrue(
-               String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+    @RequiresDevice
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_AOA_USERSPACE_IMPLEMENTATION)
+    public void testCtrlInterface() throws Exception {
+        Assume.assumeTrue(
+                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+        Assume.assumeTrue("Userspace AOA not enabled on device",
+                mDevice.getBooleanProperty(DEVICE_UAOA_ENABLED_PROPERTY, false));
 
        Assert.assertTrue(
                "CTRL interface not present",
