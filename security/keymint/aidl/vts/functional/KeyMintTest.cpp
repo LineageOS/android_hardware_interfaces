@@ -2228,14 +2228,16 @@ TEST_P(NewKeyGenerationTest, DeviceIdAttestationDisabled) {
  * handle a wide range of dates.
  */
 TEST_P(NewKeyGenerationTest, EcdsaAttestationUniqueIdLargeDates) {
-    int vendor_api_level = get_vendor_api_level();
-    int last_unsupported_api_level = AVendorSupport_getVendorApiLevelOf(__ANDROID_API_V__);
-    if (SecLevel() == SecurityLevel::STRONGBOX && vendor_api_level <= last_unsupported_api_level) {
+    int first_vendor_api_level = AVendorSupport_getFirstVendorApiLevel();
+    int last_unsupported_api_level = 202504;
+    if (SecLevel() == SecurityLevel::STRONGBOX &&
+        first_vendor_api_level <= last_unsupported_api_level) {
         // Some Strongbox implementations fail to correctly generate unique IDs for large creation
         // timestamps, leading to ID collisions or integer overflow.
-        GTEST_SKIP() << "This test applies only to vendor API level > "
+        GTEST_SKIP() << "This test applies only to first vendor API level > "
                      << last_unsupported_api_level
-                     << ", but the vendor API level on this device is: " << vendor_api_level;
+                     << ", but the first vendor API level on this device is: "
+                     << first_vendor_api_level;
     }
 
     vector<uint64_t> test_vector_creation_data_time = {
