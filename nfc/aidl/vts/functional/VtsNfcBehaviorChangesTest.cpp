@@ -397,12 +397,12 @@ protected:
         sIsNfaEnabled = false;
         sVSCmdStatus = NFA_STATUS_OK;
 
-        NfcAdaptation& theInstance = NfcAdaptation::GetInstance();
-        theInstance.Initialize();  // start GKI, NCI task, NFC task
+        static std::shared_ptr<NfcAdaptation> theInstance = NfcAdaptation::GetInstance();
+        theInstance->Initialize();  // start GKI, NCI task, NFC task
 
         {
             SyncEventGuard guard(sNfaEnableEvent);
-            tHAL_NFC_ENTRY* halFuncEntries = theInstance.GetHalEntryFuncs();
+            tHAL_NFC_ENTRY* halFuncEntries = theInstance->GetHalEntryFuncs();
 
             NFA_Init(halFuncEntries);
 
