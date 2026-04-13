@@ -31,17 +31,18 @@ namespace aidl::android::hardware::audio::core {
 
 StreamAlsaBase::StreamAlsaBase(StreamContext* context, const Metadata& metadata,
                                int readWriteRetries)
+    : StreamAlsaBase(context, metadata, readWriteRetries,
+                     alsa::getPcmConfig(getContext(), isInput(metadata))) {}
+
+StreamAlsaBase::StreamAlsaBase(StreamContext* context, const Metadata& metadata,
+                               int readWriteRetries, const std::optional<struct pcm_config>& config)
     : StreamCommonImpl(context, metadata),
       mBufferSizeFrames(getContext().getBufferSizeInFrames()),
       mFrameSizeBytes(getContext().getFrameSize()),
       mSampleRate(getContext().getSampleRate()),
       mIsInput(isInput(metadata)),
-      mConfig(alsa::getPcmConfig(getContext(), mIsInput)),
+      mConfig(config),
       mReadWriteRetries(readWriteRetries) {}
-
-StreamAlsaBase::~StreamAlsaBase() {
-    cleanupWorker();
-}
 
 ::android::status_t StreamAlsaBase::init(DriverCallbackInterface* /*callback*/) {
     return mConfig.has_value() ? ::android::OK : ::android::NO_INIT;
@@ -49,9 +50,14 @@ StreamAlsaBase::~StreamAlsaBase() {
 
 ::android::status_t StreamAlsaBase::drain(StreamDescriptor::DrainMode) {
     if (!mIsInput) {
-        static constexpr float kMicrosPerSecond = MICROS_PER_SECOND;
-        const size_t delayUs = static_cast<size_t>(
-                std::roundf(mBufferSizeFrames * kMicrosPerSecond / mSampleRate));
+        size_t delayUs = 0;
+        if (!mAlsaDeviceProxies.empty()) {
+            // Wait for the full pipeline latency.
+            delayUs = proxy_get_latency(mAlsaDeviceProxies[0].get()) * 1000;
+        } else {
+            delayUs = static_cast<size_t>(std::roundf(mBufferSizeFrames * mConfig->period_count *
+                                                      MICROS_PER_SECOND / mSampleRate));
+        }
         usleep(delayUs);
     }
     return ::android::OK;

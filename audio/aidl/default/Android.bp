@@ -51,6 +51,7 @@ cc_library {
     ],
     export_include_dirs: ["include"],
     srcs: [
+        // go/keep-sorted start
         "AidlConversionXsdc.cpp",
         "AudioPolicyConfigXmlConverter.cpp",
         "Bluetooth.cpp",
@@ -69,17 +70,18 @@ cc_library {
         "alsa/StreamAlsa.cpp",
         "alsa/StreamAlsaBase.cpp",
         "alsa/StreamAlsaMonoPipe.cpp",
+        "alsa/StreamAlsaNonBlock.cpp",
         "alsa/UtilsAlsa.cpp",
         "bluetooth/DevicePortProxy.cpp",
-        "bluetooth/ModuleBluetoothBase.cpp",
         "bluetooth/ModuleBluetooth.cpp",
+        "bluetooth/ModuleBluetoothBase.cpp",
         "bluetooth/StreamBluetooth.cpp",
         "deprecated/StreamSwitcher.cpp",
         "primary/PrimaryMixer.cpp",
         "primary/StreamPrimary.cpp",
         "r_submix/ModuleRemoteSubmix.cpp",
-        "r_submix/SubmixRoute.cpp",
         "r_submix/StreamRemoteSubmix.cpp",
+        "r_submix/SubmixRoute.cpp",
         "stub/ApeHeader.cpp",
         "stub/DriverStubImpl.cpp",
         "stub/ModuleStub.cpp",
@@ -90,6 +92,7 @@ cc_library {
         "usb/ModuleUsb.cpp",
         "usb/StreamUsb.cpp",
         "usb/UsbAlsaMixerControl.cpp",
+        // go/keep-sorted end
     ],
     generated_sources: [
         "audio_policy_capengine_configuration_aidl_default",

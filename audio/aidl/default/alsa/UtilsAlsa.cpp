@@ -48,6 +48,7 @@ DeviceProxy::DeviceProxy(const DeviceProfile& deviceProfile)
     profile_init(mProfile.get(), deviceProfile.direction);
     mProfile->card = deviceProfile.card;
     mProfile->device = deviceProfile.device;
+    mProfile->flags = deviceProfile.flags;
     memset(mProxy.get(), 0, sizeof(alsa_device_proxy));
 }
 
@@ -360,6 +361,7 @@ std::optional<DeviceProfile> getDeviceProfile(
     return DeviceProfile{.card = alsaAddress[0],
                          .device = alsaAddress[1],
                          .direction = isInput ? PCM_IN : PCM_OUT,
+                         .flags = 0,
                          .isExternal = !audioDevice.type.connection.empty()};
 }
 
