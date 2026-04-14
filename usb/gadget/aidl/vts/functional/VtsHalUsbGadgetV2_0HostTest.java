@@ -243,12 +243,15 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     private static final int MTP_CONTAINER_DATA = 2;
     private static final int MTP_CONTAINER_RESPONSE = 3;
     private static final int MTP_OPERATION_GET_DEVICE_INFO = 0x1001;
+    private static final int MTP_OPERATION_OPEN_SESSION = 0x1002;
+    private static final int MTP_OPERATION_GET_STORAGE_IDS = 0x1004;
     private static final int MTP_RESPONSE_OK = 0x2001;
     private static final int MTP_HEADER_SIZE = 12;
     private static final int MTP_BUFFER_SIZE = 1024;
     private static final int MTP_TRANSFER_TIMEOUT_MS = 1000;
     private static final int MTP_MAX_CONTAINER_SIZE = 1024 * 1024;
     private static final int MTP_TRANSACTION_ID = 1;
+    private static final int MTP_PARAMETER_SIZE = 4;
 
     // USB Constants
     private static final int USB_ENDPOINT_DIR_MASK = 0x80;
@@ -262,19 +265,30 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     private static final int USB_PROTOCOL_VENDOR_SPEC = 0;
 
     private void sendMtpCommand(Pointer handle, byte endpoint, short operation, int transactionId) {
-        ByteBuffer request = ByteBuffer.allocateDirect(MTP_HEADER_SIZE);
+        sendMtpCommand(handle, endpoint, operation, transactionId, new int[0]);
+    }
+
+    private void sendMtpCommand(
+            Pointer handle, byte endpoint, short operation, int transactionId, int... parameters) {
+        int packetSize = MTP_HEADER_SIZE + (parameters.length * MTP_PARAMETER_SIZE);
+
+        ByteBuffer request = ByteBuffer.allocateDirect(packetSize);
         request.order(ByteOrder.LITTLE_ENDIAN);
-        request.putInt(MTP_HEADER_SIZE);
+        request.putInt(packetSize);
         request.putShort((short) MTP_CONTAINER_COMMAND);
         request.putShort(operation);
         request.putInt(transactionId);
+
+        for (int param : parameters) {
+            request.putInt(param);
+        }
         request.rewind();
 
         int[] actualLength = new int[1];
         int res = mUsb.libusb_bulk_transfer(
-                handle, endpoint, request, MTP_HEADER_SIZE, actualLength, MTP_TRANSFER_TIMEOUT_MS);
+                handle, endpoint, request, packetSize, actualLength, MTP_TRANSFER_TIMEOUT_MS);
         Assert.assertEquals("Bulk transfer (out) failed", 0, res);
-        Assert.assertEquals("Incomplete bulk transfer (out)", MTP_HEADER_SIZE, actualLength[0]);
+        Assert.assertEquals("Incomplete bulk transfer (out)", packetSize, actualLength[0]);
     }
 
     private static class MtpResponse {
@@ -454,9 +468,10 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
                     Assert.assertEquals("Failed to claim MTP interface", 0, res);
                     interfaceClaimed = true;
 
+                    int transactionId = MTP_TRANSACTION_ID;
                     // MTP GetDeviceInfo Request
                     sendMtpCommand(handle, info.bulkOutAddr, (short) MTP_OPERATION_GET_DEVICE_INFO,
-                            MTP_TRANSACTION_ID);
+                            transactionId);
 
                     // MTP Response (Data phase follows for GetDeviceInfo)
                     MtpResponse dataResponse = readMtpContainer(handle, info.bulkInAddr, null);
@@ -476,6 +491,44 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
                         Assert.assertEquals(
                                 "MTP response not OK", (short) MTP_RESPONSE_OK, dataResponse.code);
                     }
+
+                    // MTP OpenSession Request
+                    sendMtpCommand(handle, info.bulkOutAddr, (short) MTP_OPERATION_OPEN_SESSION,
+                            ++transactionId, 1 /* session id */);
+                    MtpResponse openSessionResponse =
+                            readMtpContainer(handle, info.bulkInAddr, null);
+                    Assert.assertEquals("MTP OpenSession response not OK", (short) MTP_RESPONSE_OK,
+                            openSessionResponse.code);
+
+                    // MTP GetStorageIDs Request
+                    sendMtpCommand(handle, info.bulkOutAddr, (short) MTP_OPERATION_GET_STORAGE_IDS,
+                            ++transactionId);
+
+                    MtpResponse storageIdsData = readMtpContainer(handle, info.bulkInAddr, null);
+                    Assert.assertEquals("Expected DATA phase for GetStorageIDs",
+                            (short) MTP_CONTAINER_DATA, storageIdsData.type);
+                    Assert.assertEquals("Unexpected MTP data code for GetStorageIDs",
+                            (short) MTP_OPERATION_GET_STORAGE_IDS, storageIdsData.code);
+
+                    // Verify that the payload contains at least 1 storage ID
+                    // The payload starts at byte 12 (MTP header size).
+                    // The first 4 bytes of payload are the number of array elements (uint32).
+                    Assert.assertNotNull(
+                            "GetStorageIDs data payload is null", storageIdsData.payload);
+                    Assert.assertTrue("GetStorageIDs data payload too small",
+                            storageIdsData.payload.length >= 4);
+                    int numStorages = ByteBuffer.wrap(storageIdsData.payload)
+                                              .order(ByteOrder.LITTLE_ENDIAN)
+                                              .getInt();
+                    Assert.assertTrue("No MTP storages found on device. count=" + numStorages,
+                            numStorages > 0);
+
+                    MtpResponse storageIdsResponse =
+                            readMtpContainer(handle, info.bulkInAddr, storageIdsData.leftover);
+                    Assert.assertEquals("Unexpected MTP container type",
+                            (short) MTP_CONTAINER_RESPONSE, storageIdsResponse.type);
+                    Assert.assertEquals("MTP response not OK", (short) MTP_RESPONSE_OK,
+                            storageIdsResponse.code);
                 } finally {
                     if (interfaceClaimed) {
                         mUsb.libusb_release_interface(handle, info.interfaceNum);
