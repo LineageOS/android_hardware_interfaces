@@ -31,6 +31,7 @@
 #include "bluetooth_hal/hal_packet.h"
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/util/android_base_wrapper.h"
+#include "com_android_bluetooth_bluetooth_hal_flags.h"
 #include "google/protobuf/util/json_util.h"
 #include "hal_config.pb.h"
 
@@ -48,6 +49,7 @@ using ::google::protobuf::util::JsonParseOptions;
 using ::google::protobuf::util::JsonStringToMessage;
 
 namespace cfg_consts = ::bluetooth_hal::config::constants;
+namespace hal_flags = ::com::android::bluetooth::bluetooth_hal::flags;
 
 std::string TransportTypeToString(TransportType type) {
     return std::to_string(static_cast<int>(type));
@@ -109,6 +111,7 @@ class HalConfigLoaderImpl : public HalConfigLoader {
     const std::string& GetRfkillFolderPrefix() const override;
     const std::string& GetRfkillTypeBluetooth() const override;
     bool IsEnhancedPacketValidationSupported() const override;
+    bool IsUsingRealtimeThread() const override;
 
     std::string DumpConfigToString() const override;
 
@@ -137,6 +140,7 @@ class HalConfigLoaderImpl : public HalConfigLoader {
     int kernel_rx_wake_lock_time_ms_{0};
     bool is_low_power_mode_enabled_{false};
     bool is_enhanced_packet_validation_supported_{false};
+    bool is_using_realtime_thread_{false};
     std::string lpm_enable_proc_node_{cfg_consts::kLpmEnableProcNode};
     std::string lpm_waking_proc_node_{cfg_consts::kLpmWakingProcNode};
     std::string lpm_wakelock_ctrl_proc_node_{cfg_consts::kLpmWakelockCtrlProcNode};
@@ -264,6 +268,10 @@ const std::string& HalConfigLoaderImpl::GetRfkillTypeBluetooth() const {
 
 bool HalConfigLoaderImpl::IsEnhancedPacketValidationSupported() const {
     return is_enhanced_packet_validation_supported_;
+}
+
+bool HalConfigLoaderImpl::IsUsingRealtimeThread() const {
+    return (hal_flags::using_realtime_priority() && is_using_realtime_thread_);
 }
 
 void HalConfigLoaderImpl::UpdateBqrEventMask(const std::string& mask) {
@@ -435,6 +443,10 @@ bool HalConfigLoaderImpl::LoadConfigFromString(std::string_view content) {
         is_enhanced_packet_validation_supported_ = config.enhanced_packet_validation_supported();
     }
 
+    if (config.has_using_realtime_thread()) {
+        is_using_realtime_thread_ = config.using_realtime_thread();
+    }
+
     LOG(INFO) << DumpConfigToString();
 
     return true;
@@ -477,6 +489,7 @@ std::string HalConfigLoaderImpl::DumpConfigToString() const {
     ss << "GetRfkillTypeBluetooth: \"" << GetRfkillTypeBluetooth() << "\"\n";
     ss << "IsEnhancedPacketValidationSupported: \"" << IsEnhancedPacketValidationSupported()
        << "\"\n";
+    ss << "IsUsingRealtimeThread: \"" << IsUsingRealtimeThread() << "\"\n";
 
     // Runtime checks.
     ss << "IsUserDebugOrEngBuild (Property): " << IsUserDebugOrEngBuild() << "\n";

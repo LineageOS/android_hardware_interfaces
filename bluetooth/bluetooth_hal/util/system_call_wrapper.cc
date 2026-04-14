@@ -26,6 +26,7 @@
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <thread>
 
 #include <cstddef>
 #include <cstdint>
@@ -96,6 +97,11 @@ class SystemCallWrapperImpl : public SystemCallWrapper {
     void FdZero(fd_set* set) override { FD_ZERO(set); }
 
     int Kill(pid_t pid, int signal) override { return kill(pid, signal); }
+
+    int PthreadSetschedparam(pthread_t thread, int policy,
+                             const struct sched_param* _Nonnull param) override {
+        return pthread_setschedparam(thread, policy, param);
+    }
 };
 
 SystemCallWrapper& SystemCallWrapper::GetWrapper() {

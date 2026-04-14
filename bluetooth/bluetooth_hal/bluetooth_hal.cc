@@ -24,12 +24,14 @@
 #include <vector>
 
 #include "android-base/logging.h"
+#include "android/binder_ibinder_platform.h"
 #include "android/binder_interface_utils.h"
 #include "android/binder_manager.h"
 #include "android/binder_process.h"
 #include "android/binder_status.h"
 #include "bluetooth_hal/bqr/bqr_handler.h"
 #include "bluetooth_hal/chip/chip_provisioner_interface.h"
+#include "bluetooth_hal/config/hal_config_loader.h"
 #include "bluetooth_hal/extensions/cs/bluetooth_channel_sounding_distance_estimator_interface.h"
 #include "bluetooth_hal/extensions/finder/bluetooth_finder.h"
 #include "bluetooth_hal/hal_extension_points.h"
@@ -48,6 +50,7 @@ using ::aidl::android::hardware::bluetooth::hal::IBluetoothHci_addService;
 using ::bluetooth_hal::HciProxyAidl;
 using ::bluetooth_hal::bqr::BqrHandler;
 using ::bluetooth_hal::chip::ChipProvisionerInterface;
+using ::bluetooth_hal::config::HalConfigLoader;
 using ::bluetooth_hal::extensions::BluetoothHalExtensionInitializer;
 
 #if defined(USE_RANGING_V1) || defined(USE_RANGING_V2)
@@ -115,6 +118,11 @@ void BluetoothHal::Start() {
 
     int status = AServiceManager_addService(hci_proxy->asBinder().get(), instance.c_str());
     if (status == STATUS_OK) {
+        if (HalConfigLoader::GetLoader().IsUsingRealtimeThread()) {
+            LOG(INFO) << __func__ << ": Inherit realtime priority from client";
+            AIBinder_setInheritRt(hci_proxy->asBinder().get(), true);
+        }
+
         ABinderProcess_joinThreadPool();
     } else {
         LOG(ERROR) << __func__ << ": Could not register as a service!";
@@ -125,7 +133,12 @@ void BluetoothHal::StartOffloadHal() {
     StartHalClients();
 
     static HciProxyFfi ffi;
-    IBluetoothHci_addService(&ffi);
+    if (HalConfigLoader::GetLoader().IsUsingRealtimeThread()) {
+        LOG(INFO) << __func__ << ": Inherit realtime priority from client";
+        IBluetoothHci_addService_with_inheritRt(&ffi);
+    } else {
+        IBluetoothHci_addService(&ffi);
+    }
     ABinderProcess_joinThreadPool();
 }
 
