@@ -36,7 +36,7 @@
 using namespace aidl::android::hardware::drm;
 
 std::string HalBaseName(const std::string& fullname) {
-    auto idx = fullname.find('/');
+    auto idx = fullname.find_last_of('/');
     if (idx == std::string::npos) {
         return fullname;
     }
@@ -55,8 +55,8 @@ DrmBenchmarkWrapper::DrmBenchmarkWrapper(std::shared_ptr<IDrmFactory> drmFactory
     : drmFactory_(drmFactory), vendorModules_(std::move(vendorModules)), vendorModule_(std::move(vendorModule)), service_name_(service_name) {
     contentConfigurations_ = vendorModule_->getContentConfigurations();
     vendor_uuid_ = vendorModule_->getUUID();
-    std::array<uint8_t, 16> a;
-    std::copy_n(vendor_uuid_.begin(), a.size(), a.begin());
+    std::array<uint8_t, 16> a{};
+    std::copy_n(vendor_uuid_.begin(), std::min(vendor_uuid_.size(), a.size()), a.begin());
     aidl_uuid_ = Uuid{a};
 
     drmFactory_->createDrmPlugin(aidl_uuid_, packageName, &drmPlugin_);
@@ -80,11 +80,7 @@ DrmBenchmarkWrapper* DrmBenchmarkWrapper::newInstance(const std::string& service
 
     std::string halName = HalBaseName(service_name);
     DrmHalVTSVendorModule_V1* module = nullptr;
-            if (halName == "clearkey" || halName == "default") {
-            module = static_cast<DrmHalVTSVendorModule_V1*>(vendorModules->getModuleByName(halName));
-        } else {
-            module = static_cast<DrmHalVTSVendorModule_V1*>(vendorModules->getModuleByName(halName));
-        }
+    module = static_cast<DrmHalVTSVendorModule_V1*>(vendorModules->getModuleByName(halName));
 
     if (!module) {
          std::cerr << "WARNING: Could not load module for " << halName << std::endl;
@@ -105,7 +101,7 @@ DrmBenchmarkWrapper* DrmBenchmarkWrapper::newInstance(const std::string& service
     CryptoSchemes schemes{};
     auto ret = drmFactory->getSupportedCryptoSchemes(&schemes);
 
-    std::array<uint8_t, 16> vendor_uuid_arr;
+    std::array<uint8_t, 16> vendor_uuid_arr{};
     std::vector<uint8_t> vendor_u_vec = vendorModule->getUUID();
     std::copy_n(vendor_u_vec.begin(), std::min(vendor_u_vec.size(), (size_t)16), vendor_uuid_arr.begin());
     Uuid uid{vendor_uuid_arr};
@@ -142,19 +138,19 @@ SecurityLevel DrmBenchmarkWrapper::getSecurityLevel() { return securityLevel_; }
 
 std::vector<uint8_t> DrmBenchmarkWrapper::openSession() {
     std::vector<uint8_t> sessionId;
-    int attmpt = 0;
-    while (attmpt++ < 3) {
+    int attempt = 0;
+    while (attempt++ < 3) {
         auto ret = drmPlugin_->openSession(securityLevel_, &sessionId);
-            if(ret.getServiceSpecificError() == static_cast<int>(Status::ERROR_DRM_NOT_PROVISIONED)) {
-                provision();
-            } else if (ret.isOk()) {
-                break;
-            } else {
+        if (ret.getServiceSpecificError() == static_cast<int>(Status::ERROR_DRM_NOT_PROVISIONED)) {
+            provision();
+        } else {
+            if (!ret.isOk()) {
                 ALOGE("openSession failed with error code: %d, description: %s",
                       ret.getServiceSpecificError(),
                       ret.getDescription().c_str());
-                break;
             }
+            break;
+        }
     }
     return sessionId;
 }
@@ -226,7 +222,7 @@ void DrmBenchmarkWrapper::getDecryptMemory(size_t size, size_t index, SharedBuff
 }
 
 std::array<uint8_t, 16> DrmBenchmarkWrapper::toStdArray(const std::vector<uint8_t>& vec) {
-    std::array<uint8_t, 16> arr;
+    std::array<uint8_t, 16> arr{};
     size_t size = std::min(vec.size(), (size_t)16);
     std::copy_n(vec.begin(), size, arr.begin());
     return arr;

@@ -58,7 +58,7 @@ const char* kDrmIface = "android.hardware.drm.IDrmFactory";
 
 #include "drm_hal_benchmark_utils.h"
 
-DrmBenchmarkWrapper* drmBenchmark;
+unique_ptr<DrmBenchmarkWrapper> drmBenchmark;
 
 static void settings(benchmark::internal::Benchmark* benchmark) {
     benchmark->Unit(benchmark::kMillisecond);
@@ -114,6 +114,7 @@ static void BM_GetKeyRequest(benchmark::State& state) {
                                             &result);
         if (!ret.isOk()) {
             state.SkipWithError("Failed to getKeyRequest");
+            drmBenchmark->closeSession(sessionId);
             break;
         }
 
@@ -156,6 +157,7 @@ static void BM_ProvideKeyResponse(benchmark::State& state) {
         auto res = drmBenchmark->getDrmPlugin()->provideKeyResponse(sessionId, keyResponse, &keySetIdResult);
         if (!res.isOk()) {
             state.SkipWithError("Failed to provideKeyResponse");
+            drmBenchmark->closeSession(sessionId);
             break;
         }
 
@@ -184,15 +186,25 @@ static void BM_Decrypt(benchmark::State& state, Mode mode) {
     }
 
     KeyRequest result;
-    drmBenchmark->getDrmPlugin()->getKeyRequest(sessionId, content.initData, content.mimeType,
+    auto ret = drmBenchmark->getDrmPlugin()->getKeyRequest(sessionId, content.initData, content.mimeType,
                                         KeyType::STREAMING, drmBenchmark->toAidlKeyedVector(content.optionalParameters),
                                         &result);
+    if (!ret.isOk()) {
+        state.SkipWithError("Failed to getKeyRequest");
+        drmBenchmark->closeSession(sessionId);
+        return;
+    }
 
     vector<uint8_t> keyResponse =
         drmBenchmark->getVendorModule()->handleKeyRequest(result.request, content.serverUrl);
 
     KeySetId keySetIdResult;
-    drmBenchmark->getDrmPlugin()->provideKeyResponse(sessionId, keyResponse, &keySetIdResult);
+    auto res = drmBenchmark->getDrmPlugin()->provideKeyResponse(sessionId, keyResponse, &keySetIdResult);
+    if (!res.isOk()) {
+        state.SkipWithError("Failed to provideKeyResponse");
+        drmBenchmark->closeSession(sessionId);
+        return;
+    }
 
     drmBenchmark->getCryptoPlugin()->setMediaDrmSession(sessionId);
 
@@ -304,7 +316,7 @@ int main(int argc, char** argv) {
     ABinderProcess_setThreadPoolMaxThreadCount(1);
     ABinderProcess_startThreadPool();
 
-    drmBenchmark = DrmBenchmarkWrapper::newInstance(service_name, "aidl.android.hardware.drm.benchmark");
+    drmBenchmark.reset(DrmBenchmarkWrapper::newInstance(service_name, "aidl.android.hardware.drm.benchmark"));
     if (!drmBenchmark || !drmBenchmark->isValid()) {
         std::cerr << "Failed to initialize benchmark wrapper" << std::endl;
         return 1;
