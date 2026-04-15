@@ -55,6 +55,7 @@ constexpr size_t kVendorCapabilityVersionOffset = 14;
 const std::unordered_map<uint16_t, BqrVersion> kVersionToBqrMap = {
         {0x0001, BqrVersion::kV1ToV3}, {0x0101, BqrVersion::kV1ToV3}, {0x0201, BqrVersion::kV4},
         {0x0301, BqrVersion::kV5},     {0x0401, BqrVersion::kV6},     {0x0501, BqrVersion::kV7},
+        {0x0601, BqrVersion::kV7},
 };
 
 }  // namespace
