@@ -22,6 +22,7 @@
 #include "core-impl/StreamAlsaNonBlock.h"
 
 using aidl::android::hardware::audio::common::durationMsFromFrameCount;
+using aidl::android::hardware::audio::common::durationNanosFromFrameCount;
 using aidl::android::hardware::audio::common::getChannelCount;
 
 namespace aidl::android::hardware::audio::core {
@@ -125,7 +126,14 @@ StreamAlsaNonBlock::~StreamAlsaNonBlock() {
              .revents = 0},
             {.fd = mExitRequestFd.get(), .events = POLLIN, .revents = 0},
     };
+    const int64_t deadlineNs =
+            ::android::uptimeNanos() + durationNanosFromFrameCount(frameCount, mSampleRate);
+    bool deadlineExceeded = false;
     while (framesTransferred < frameCount && !exitRequested) {
+        if (::android::uptimeNanos() >= deadlineNs) {
+            deadlineExceeded = true;
+            break;
+        }
         int framesOrError = 0;
         char* bufferPtr = static_cast<char*>(buffer) + (framesTransferred * mFrameSizeBytes);
         size_t framesRemaining = frameCount - framesTransferred;
@@ -141,8 +149,10 @@ StreamAlsaNonBlock::~StreamAlsaNonBlock() {
             // ALSA driver buffer is full/empty, simulate blocking using poll
             fds[0].revents = 0;
             fds[1].revents = 0;
-            int pollRet = ::poll(fds, std::size(fds),
-                                 durationMsFromFrameCount(framesRemaining, mSampleRate));
+            // A timeout of '0' causes 'poll' to return immediately regardless of fds state.
+            const int timeoutMs =
+                    std::max(durationMsFromFrameCount(framesRemaining, mSampleRate), 1);
+            int pollRet = ::poll(fds, std::size(fds), timeoutMs);
             if (pollRet == 0) continue;  // Timeout
             if (pollRet < 0) {
                 if (errno == EINTR) continue;
@@ -170,20 +180,24 @@ StreamAlsaNonBlock::~StreamAlsaNonBlock() {
             break;
         }
     }
-    *actualFrameCount = framesTransferred;
     if (!exitRequested && framesTransferred < frameCount) {
         size_t framesMissing = frameCount - framesTransferred;
         *actualFrameCount = frameCount;
         if (mIsInput) {
             LOG(WARNING) << __func__ << ": incomplete data received, inserting " << framesMissing
-                         << " frames of silence";
+                         << " frames of silence; timed out? " << deadlineExceeded;
             memset(static_cast<char*>(buffer) + framesTransferred * mFrameSizeBytes, 0,
                    framesMissing * mFrameSizeBytes);
         } else {
             LOG(WARNING) << __func__ << ": incomplete data written, lost " << framesMissing
-                         << " frames";
+                         << " frames; timed out? " << deadlineExceeded;
         }
-        usleep(durationMsFromFrameCount(framesMissing, mSampleRate) * 1000);
+        if (int64_t sleepTimeNs = deadlineNs - ::android::uptimeNanos(); sleepTimeNs > 0) {
+            const int64_t usecPerNano = 1000;
+            usleep(sleepTimeNs / usecPerNano);
+        }
+    } else {
+        *actualFrameCount = framesTransferred;
     }
     *latencyMs = proxy_get_latency(proxy.get());
     return ::android::OK;
