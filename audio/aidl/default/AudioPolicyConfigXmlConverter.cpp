@@ -77,7 +77,7 @@ const SurroundSoundConfig& AudioPolicyConfigXmlConverter::getSurroundSoundConfig
     static const SurroundSoundConfig aidlSurroundSoundConfig = [this]() {
         if (auto xsdcConfig = getXsdcConfig(); xsdcConfig && xsdcConfig->hasSurroundSound()) {
             auto configConv = xsdc2aidl_SurroundSoundConfig(*xsdcConfig->getFirstSurroundSound());
-            if (configConv.ok()) {
+            if (configConv.has_value()) {
                 return configConv.value();
             }
             LOG(ERROR) << "There was an error converting surround formats to AIDL: "

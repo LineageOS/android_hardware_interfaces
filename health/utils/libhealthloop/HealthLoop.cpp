@@ -196,7 +196,7 @@ void HealthLoop::UeventInit(void) {
 #endif
 
     Result<void> attach_result = AttachFilter(uevent_fd_);
-    if (!attach_result.ok()) {
+    if (!attach_result.has_value()) {
         const std::string& msg = attach_result.error().message();
 #ifdef __ANDROID_RECOVERY__
         KLOG_INFO(LOG_TAG, "%s (expected - recovery mode).\n", msg.c_str());
