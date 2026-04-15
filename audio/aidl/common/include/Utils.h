@@ -233,6 +233,10 @@ constexpr int32_t durationMsFromFrameCount(int32_t frameCount, int32_t sampleRat
     return (frameCount * 1000) / sampleRateHz;
 }
 
+constexpr int64_t durationNanosFromFrameCount(int32_t frameCount, int32_t sampleRateHz) {
+    return (static_cast<int64_t>(frameCount) * 1'000'000'000LL) / sampleRateHz;
+}
+
 constexpr int32_t frameCountFromDurationUs(long durationUs, int32_t sampleRateHz) {
     return (static_cast<long long>(durationUs) * sampleRateHz) / 1000000LL;
 }
