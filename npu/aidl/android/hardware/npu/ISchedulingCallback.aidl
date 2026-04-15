@@ -23,12 +23,21 @@ import android.hardware.npu.WorkInfo;
 /**
  * This callback can be registered via IScheduling#setCallback() to
  * receive information from the NPU related to scheduling decisions.
+ *
+ * <p>The onWorkRequested(), onWorkStarted(), and onWorkEnded() events will be
+ * debounced such that we only have one invocation of each callback for any
+ * "related" work received within DEBOUNCE_DURATION_MS. The definition of
+ * "related" work is any WorkInfo that has the same `uid`, `originalUid`,
+ * and `debugFeatureId` OR has the same `groupId`. The intention here is to
+ * have an indication of the start and end of the larger logical inference and
+ * not the individual requests in the middle.
  */
 @VintfStability
 oneway interface ISchedulingCallback {
     /**
-     * The amount of time to wait in milliseconds for debouncing the
-     * onWorkRequested(), onWorkStarted(), and onWorkEnded() events.
+     * The minimum amount of time to wait in milliseconds for debouncing the
+     * onWorkRequested(), onWorkStarted(), and onWorkEnded() events. The
+     * implementor may choose a longer duration up to a reasonable value.
      */
     const int DEBOUNCE_DURATION_MS = 50;
 
@@ -36,7 +45,7 @@ oneway interface ISchedulingCallback {
      * Called when a request for work has been received from an app.
      * This will be suppressed if execution for a prior request from
      * the same UID has been completed within DEBOUNCE_DURATION_MS or
-     * if there is already ongoing work for the same UID.
+     * if there is already ongoing related work.
      *
      * @param workInfo information describing the work being requested
      */
@@ -54,8 +63,8 @@ oneway interface ISchedulingCallback {
 
     /**
      * Received when exeuction has ended on a request from an Android app. This
-     * will only be sent once DEBOUNCE_DURATION_MS has elapsed and another request
-     * from the same UID has not been received.
+     * will only be sent once DEBOUNCE_DURATION_MS has elapsed and another related
+     * request has not been received.
      *
      * @param workInfo information describing the work that was completed
      * @param reason the reason associated with the work ending
