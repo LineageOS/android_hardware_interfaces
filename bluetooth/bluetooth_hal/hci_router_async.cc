@@ -98,7 +98,11 @@ static const std::unordered_map<HalState, std::unordered_set<HalState>> kHalStat
         {HalState::kRunning, {HalState::kShutdown, HalState::kBtChipReady}},
 };
 
-HciRouterAsync::HciRouterAsync() : Worker(std::bind_front(&HciRouterAsync::TaskHandler, this)) {}
+HciRouterAsync::HciRouterAsync() : Worker(std::bind_front(&HciRouterAsync::TaskHandler, this)) {
+    if (HalConfigLoader::GetLoader().IsUsingRealtimeThread() && Worker::EnableRealTimePriority()) {
+        LOG(INFO) << __func__ << ": Worker thread successfully set to SCHED_FIFO";
+    }
+}
 
 bool HciRouterAsync::DoInRouterThread(std::function<void()> task) {
     if (Worker::Post(RouterTask(task))) {
@@ -217,8 +221,8 @@ void HciRouterAsync::Cleanup() {
     HAL_LOG(INFO) << "Shutting down the HciRouter";
 
     if (hal_state_ == HalState::kShutdown) {
-      HAL_LOG(WARNING) << "Cleanup was called, when already in kShutdown state";
-      return;
+        HAL_LOG(WARNING) << "Cleanup was called, when already in kShutdown state";
+        return;
     }
 
     SetBusy(false);
