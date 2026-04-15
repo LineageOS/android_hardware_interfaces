@@ -132,7 +132,7 @@ VhalResult<VehiclePropValuePool::RecyclableType> FakeObd2Frame::getObd2FreezeFra
                << "asked for OBD2_FREEZE_FRAME without valid timestamp";
     }
     auto readValuesResult = mPropStore->readValuesForProperty(OBD2_FREEZE_FRAME);
-    if (!readValuesResult.ok()) {
+    if (!readValuesResult.has_value()) {
         return StatusError(StatusCode::INTERNAL_ERROR)
                << "failed to read OBD2_FREEZE_FRAME property: "
                << readValuesResult.error().message();
@@ -144,7 +144,7 @@ VhalResult<VehiclePropValuePool::RecyclableType> FakeObd2Frame::getObd2FreezeFra
     }
     auto timestamp = requestedPropValue.value.int64Values[0];
     auto readValueResult = mPropStore->readValue(OBD2_FREEZE_FRAME, /*area=*/0, timestamp);
-    if (!readValueResult.ok()) {
+    if (!readValueResult.has_value()) {
         return StatusError(StatusCode::INVALID_ARG)
                << "asked for OBD2_FREEZE_FRAME at invalid timestamp";
     }
@@ -154,7 +154,7 @@ VhalResult<VehiclePropValuePool::RecyclableType> FakeObd2Frame::getObd2FreezeFra
 VhalResult<VehiclePropValuePool::RecyclableType> FakeObd2Frame::getObd2DtcInfo() const {
     std::vector<int64_t> timestamps;
     auto result = mPropStore->readValuesForProperty(OBD2_FREEZE_FRAME);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return StatusError(StatusCode::INTERNAL_ERROR)
                << "failed to read OBD2_FREEZE_FRAME property: " << result.error().message();
     }
@@ -175,7 +175,7 @@ VhalResult<void> FakeObd2Frame::clearObd2FreezeFrames(const VehiclePropValue& pr
     }
     for (int64_t timestamp : propValue.value.int64Values) {
         auto result = mPropStore->readValue(OBD2_FREEZE_FRAME, 0, timestamp);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             return StatusError(StatusCode::INVALID_ARG)
                    << "asked for OBD2_FREEZE_FRAME at invalid timestamp, error: %s"
                    << result.error().message();

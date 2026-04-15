@@ -64,7 +64,7 @@ constexpr size_t kNumFieldsPerSetAssociation = 2;
 Result<void> verifyPropValue(const VehiclePropValue& propValue, VehicleProperty vehicleProperty,
                              size_t minInt32Values) {
     auto prop = verifyAndCast<VehicleProperty>(propValue.prop);
-    if (!prop.ok()) {
+    if (!prop.has_value()) {
         return Error() << "Invalid vehicle property: " << prop.error();
     }
     if (*prop != vehicleProperty) {
@@ -104,7 +104,7 @@ Result<void> parseUsersInfo(const std::vector<int32_t>& int32Values, size_t star
                        << int32Values.size();
     }
     auto ret = parseUserInfo(int32Values, startPos, &usersInfo->currentUser);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return ret;
     }
     usersInfo->numberUsers = int32Values[startPos + 2];
@@ -112,7 +112,7 @@ Result<void> parseUsersInfo(const std::vector<int32_t>& int32Values, size_t star
     for (size_t i = 0; i < static_cast<size_t>(usersInfo->numberUsers); ++i) {
         ret = parseUserInfo(int32Values, startPos + 3 + (kNumFieldsPerUserInfo * i),
                             &usersInfo->existingUsers[i]);
-        if (!ret.ok()) {
+        if (!ret.has_value()) {
             return Error() << "Failed to parse existing user '" << i << "' info: " << ret.error();
         }
     }
@@ -131,7 +131,7 @@ Result<void> parseUserAssociationTypes(
     for (size_t i = 0; i < static_cast<size_t>(numberAssociationTypes); ++i) {
         size_t pos = startPos + i;
         auto type = verifyAndCast<UserIdentificationAssociationType>(int32Values[pos]);
-        if (!type.ok()) {
+        if (!type.has_value()) {
             return Error() << "Invalid association type in query '" << i << "': " << type.error();
         }
         (*associationTypes)[i] = *type;
@@ -151,12 +151,12 @@ Result<void> parseUserAssociations(const std::vector<int32_t>& int32Values, size
     for (size_t i = 0; i < static_cast<size_t>(numberAssociations); ++i) {
         size_t pos = startPos + (kNumFieldsPerSetAssociation * i);
         auto type = verifyAndCast<UserIdentificationAssociationType>(int32Values[pos]);
-        if (!type.ok()) {
+        if (!type.has_value()) {
             return Error() << "Invalid association type in request '" << i << "': " << type.error();
         }
         (*associations)[i].type = *type;
         auto value = verifyAndCast<UserIdentificationAssociationSetValue>(int32Values[pos + 1]);
-        if (!value.ok()) {
+        if (!value.has_value()) {
             return Error() << "Invalid association set value in request '" << i
                            << "': " << value.error();
         }
@@ -181,18 +181,18 @@ Result<T> verifyAndCast(int32_t value) {
 
 Result<InitialUserInfoRequest> toInitialUserInfoRequest(const VehiclePropValue& propValue) {
     auto ret = verifyPropValue(propValue, VehicleProperty::INITIAL_USER_INFO, /*minInt32Values=*/2);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return ret.error();
     }
     InitialUserInfoRequest request;
     request.requestId = propValue.value.int32Values[0];
     auto requestType = verifyAndCast<InitialUserInfoRequestType>(propValue.value.int32Values[1]);
-    if (!requestType.ok()) {
+    if (!requestType.has_value()) {
         return Error() << "Invalid InitialUserInfoRequestType: " << requestType.error();
     }
     request.requestType = *requestType;
     ret = parseUsersInfo(propValue.value.int32Values, 2, &request.usersInfo);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "Failed to parse users info: " << ret.error();
     }
     return request;
@@ -200,12 +200,12 @@ Result<InitialUserInfoRequest> toInitialUserInfoRequest(const VehiclePropValue& 
 
 Result<SwitchUserRequest> toSwitchUserRequest(const VehiclePropValue& propValue) {
     auto ret = verifyPropValue(propValue, VehicleProperty::SWITCH_USER, /*minInt32Values=*/2);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return ret.error();
     }
     SwitchUserRequest request;
     auto messageType = verifyAndCast<SwitchUserMessageType>(propValue.value.int32Values[1]);
-    if (!messageType.ok()) {
+    if (!messageType.has_value()) {
         return Error() << "Invalid SwitchUserMessageType: " << messageType.error();
     }
     if (*messageType != SwitchUserMessageType::LEGACY_ANDROID_SWITCH &&
@@ -217,11 +217,11 @@ Result<SwitchUserRequest> toSwitchUserRequest(const VehiclePropValue& propValue)
     request.requestId = propValue.value.int32Values[0];
     request.messageType = *messageType;
     ret = parseUserInfo(propValue.value.int32Values, /*startPos=*/2, &request.targetUser);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "Failed to parse target user info: " << ret.error();
     }
     ret = parseUsersInfo(propValue.value.int32Values, /*startPos=*/4, &request.usersInfo);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "Failed to parse users info: " << ret.error();
     }
     return request;
@@ -229,18 +229,18 @@ Result<SwitchUserRequest> toSwitchUserRequest(const VehiclePropValue& propValue)
 
 Result<CreateUserRequest> toCreateUserRequest(const VehiclePropValue& propValue) {
     auto ret = verifyPropValue(propValue, VehicleProperty::CREATE_USER, /*minInt32Values=*/1);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return ret.error();
     }
     CreateUserRequest request;
     request.requestId = propValue.value.int32Values[0];
     ret = parseUserInfo(propValue.value.int32Values, /*startPos=*/1, &request.newUserInfo);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "Failed to parse new user info: " << ret.error();
     }
     request.newUserName = propValue.value.stringValue;
     ret = parseUsersInfo(propValue.value.int32Values, /*startPos=*/3, &request.usersInfo);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "Failed to parse users info: " << ret.error();
     }
     return request;
@@ -248,17 +248,17 @@ Result<CreateUserRequest> toCreateUserRequest(const VehiclePropValue& propValue)
 
 Result<RemoveUserRequest> toRemoveUserRequest(const VehiclePropValue& propValue) {
     auto ret = verifyPropValue(propValue, VehicleProperty::REMOVE_USER, /*minInt32Values=*/1);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return ret.error();
     }
     RemoveUserRequest request;
     request.requestId = propValue.value.int32Values[0];
     ret = parseUserInfo(propValue.value.int32Values, /*startPos=*/1, &request.removedUserInfo);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "Failed to parse removed user info: " << ret.error();
     }
     ret = parseUsersInfo(propValue.value.int32Values, /*startPos=*/3, &request.usersInfo);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "Failed to parse users info: " << ret.error();
     }
     return request;
@@ -268,19 +268,19 @@ Result<UserIdentificationGetRequest> toUserIdentificationGetRequest(
         const VehiclePropValue& propValue) {
     auto ret = verifyPropValue(propValue, VehicleProperty::USER_IDENTIFICATION_ASSOCIATION,
                                /*minInt32Values=*/4);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return ret.error();
     }
     UserIdentificationGetRequest request;
     request.requestId = propValue.value.int32Values[0];
     ret = parseUserInfo(propValue.value.int32Values, /*startPos=*/1, &request.userInfo);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "Failed to parse user info: " << ret.error();
     }
     request.numberAssociationTypes = propValue.value.int32Values[3];
     ret = parseUserAssociationTypes(propValue.value.int32Values, 4, request.numberAssociationTypes,
                                     &request.associationTypes);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "Failed to parse UserIdentificationAssociationType: " << ret.error();
     }
     return request;
@@ -290,19 +290,19 @@ Result<UserIdentificationSetRequest> toUserIdentificationSetRequest(
         const VehiclePropValue& propValue) {
     auto ret = verifyPropValue(propValue, VehicleProperty::USER_IDENTIFICATION_ASSOCIATION,
                                /*minInt32Values=*/4);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return ret.error();
     }
     UserIdentificationSetRequest request;
     request.requestId = propValue.value.int32Values[0];
     ret = parseUserInfo(propValue.value.int32Values, /*startPos=*/1, &request.userInfo);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "Failed to parse user info: " << ret.error();
     }
     request.numberAssociations = propValue.value.int32Values[3];
     ret = parseUserAssociations(propValue.value.int32Values, 4, request.numberAssociations,
                                 &request.associations);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "Failed to parse UserIdentificationSetAssociation: " << ret.error();
     }
     return request;

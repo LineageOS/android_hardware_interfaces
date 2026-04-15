@@ -166,19 +166,19 @@ ndk::ScopedAStatus Health::getBatteryHealthData(BatteryHealthData* out) {
     }
     out->batteryPartStatus = static_cast<BatteryPartStatus>(part_status);
 
-    if (auto res = battery_monitor_.getManufacturer(); res.ok()) {
+    if (auto res = battery_monitor_.getManufacturer(); res.has_value()) {
         out->batteryManufacturer = *res;
     } else {
         LOG(WARNING) << "Cannot get Battery_manufacturer: " << res.error().code().print();
     }
 
-    if (auto res = battery_monitor_.getModelName(); res.ok()) {
+    if (auto res = battery_monitor_.getModelName(); res.has_value()) {
         out->batteryModelName = *res;
     } else {
         LOG(WARNING) << "Cannot get Battery_model_name: " << res.error().code().print();
     }
 
-    if (auto res = battery_monitor_.getVoltageMinDesign(); res.ok()) {
+    if (auto res = battery_monitor_.getVoltageMinDesign(); res.has_value()) {
         // Return 0 if voltage_min_design does not exist
         out->batteryVoltageMinDesignUv = *res;
     } else {
@@ -311,7 +311,7 @@ ndk::ScopedAStatus Health::registerCallback(const std::shared_ptr<IHealthInfoCal
     {
         std::lock_guard<decltype(callbacks_lock_)> lock(callbacks_lock_);
         auto linked_callback_result = LinkedCallback::Make(ref<Health>(), callback);
-        if (!linked_callback_result.ok()) {
+        if (!linked_callback_result.has_value()) {
             return ndk::ScopedAStatus::fromStatus(-linked_callback_result.error().code());
         }
         callbacks_[*linked_callback_result] = callback;
