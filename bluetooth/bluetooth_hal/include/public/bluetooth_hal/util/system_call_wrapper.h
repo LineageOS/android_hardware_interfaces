@@ -16,7 +16,6 @@
 
 #pragma once
 
-#include <sched.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -334,21 +333,6 @@ class SystemCallWrapper {
      *
      */
     virtual int Kill(pid_t pid, int signal) = 0;
-
-    /**
-     * @brief Sets the scheduling policy and parameters of a thread.
-     *
-     * @param thread The target thread handle.
-     * @param policy The scheduling policy to set (e.g., SCHED_FIFO, SCHED_RR).
-     * @param param A pointer to a sched_param structure containing the scheduling
-     * parameters.
-     *
-     * @return On success, 0 is returned. On error, a positive error number is
-     * returned.
-     *
-     */
-    virtual int PthreadSetschedparam(pthread_t thread, int policy,
-                                     const struct sched_param* param) = 0;
 };
 
 }  // namespace bluetooth_hal::util

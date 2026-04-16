@@ -24,7 +24,6 @@
 #include <thread>
 
 #include "android-base/logging.h"
-#include "bluetooth_hal/util/system_call_wrapper.h"
 
 namespace bluetooth_hal::util {
 
@@ -88,19 +87,6 @@ class Worker {
             consumer_cv_.notify_one();
             producer_cv_.notify_one();
         }
-    }
-
-    bool EnableRealTimePriority() {
-        std::lock_guard<std::mutex> lock(mutex_);
-        sched_param rt_params;
-        rt_params.sched_priority = 1;  // The most relaxed Realtime priority.
-
-        int result = SystemCallWrapper::GetWrapper().PthreadSetschedparam(
-                worker_thread_.native_handle(), SCHED_FIFO, &rt_params);
-        if (result) {
-            LOG(ERROR) << __func__ << ": unable to set SCHED_FIFO: " << std::strerror(result);
-        }
-        return result == 0;
     }
 
     /**

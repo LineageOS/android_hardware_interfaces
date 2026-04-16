@@ -385,14 +385,12 @@ cc_test {
         "util/worker_test.cc",
         "util/time_queue_test.cc",
         ":test_mock_router_srcs",
-        ":test_mock_util_srcs",
     ],
     static_libs: [
         "libgmock",
     ],
     shared_libs: [
         "libbase",
-        "liblog",
     ],
 }
 
@@ -632,7 +630,6 @@ cc_test {
     ],
     shared_libs: [
         "libbase",
-        "liblog",
         "libprotobuf-cpp-full",
     ],
 }
