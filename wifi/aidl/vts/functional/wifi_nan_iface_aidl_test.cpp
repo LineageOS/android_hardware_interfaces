@@ -29,6 +29,7 @@
 #include <binder/IServiceManager.h>
 #include <binder/ProcessState.h>
 #include <cutils/properties.h>
+#include <gtest/gtest.h>
 
 #include "wifi_aidl_test_utils.h"
 
@@ -70,23 +71,47 @@ using aidl::android::hardware::wifi::RttResult;
 namespace {
 const auto& kTestVendorDataOptional = generateOuiKeyedDataListOptional(5);
 static bool sWifiFrameworkDisabledByTest = false;
+
+bool isEssentialTierDevice() {
+    char is_essential_tier[PROP_VALUE_MAX];
+    property_get("ro.soc.et", is_essential_tier, "false");
+    return strcmp(is_essential_tier, "true") == 0;
+}
 }
 
 class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
   public:
     void SetUp() override {
-        bool is_emulator = isEmulator();
+        is_ax_supported_ = ::testing::checkSubstringInCommandOutput(
+                "/system/bin/cmd wifi get-device-wiphy-capabilities wlan0",
+                "80211axSupported=true");
+        bool is_nan_supported = ::testing::deviceSupportsFeature("android.hardware.wifi.aware");
         is_vsr_required_ = get_vsr_api_level() >= 202604;
+
+        bool is_emulator = isEmulator();
         bool is_tv_device = isTvDevice();
         bool is_wearable_device = isWearableDevice();
-        bool is_aware_supported =
-            testing::deviceSupportsFeature("android.hardware.wifi.aware");
-        if (is_emulator || is_tv_device || is_wearable_device || !is_vsr_required_) {
-            if (!is_aware_supported) {
-                GTEST_SKIP() << "Skipping test because device does not support Aware.";
-            }
+        bool is_enterprise_device =
+                testing::deviceSupportsFeature("com.google.android.feature.ENTERPRISE_DEVICE");
+        bool is_essential_tier_device = isEssentialTierDevice();
+
+        // Determine if the device falls under a category where NAN support is not strictly required
+        // or if the VSR level doesn't mandate it.
+        bool can_skip_if_nan_unsupported = is_emulator || is_tv_device || is_wearable_device ||
+                                           is_enterprise_device || is_essential_tier_device ||
+                                           !is_vsr_required_;
+
+        if (can_skip_if_nan_unsupported && !is_nan_supported) {
+            GTEST_SKIP() << "Skipping test because device does not support Aware on this device "
+                            "type or VSR level.";
         }
-        ASSERT_TRUE(is_aware_supported);
+
+        // NAN is not mandatory for devices that do not support IEEE 802.11ax.
+        if (!is_ax_supported_ && !is_nan_supported) {
+            GTEST_SKIP() << "Skipping this test since NAN is not mandatory for non-AX device";
+        }
+
+        ASSERT_TRUE(is_nan_supported);
         stopWifiService(getInstanceName());
 
         wifi_nan_iface_ = getWifiNanIface(getInstanceName());
@@ -533,6 +558,7 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
     NanSuspensionModeChangeInd nan_suspension_mode_change_ind_;
 
     bool is_vsr_required_;
+    bool is_ax_supported_;
 
     static NanEnableRequest createNanConfigRequest() {
         NanBandSpecificConfig config24 = {};
@@ -728,7 +754,7 @@ TEST_P(WifiNanIfaceAidlTest, NotifyCapabilitiesResponse) {
     EXPECT_GT(capabilities_.maxQueuedTransmitFollowupMsgs, 0);
     EXPECT_GT(capabilities_.maxSubscribeInterfaceAddresses, 0);
     EXPECT_NE(static_cast<int32_t>(capabilities_.supportedCipherSuites), 0);
-    if (interface_version_ >= 5 && is_vsr_required_) {
+    if (interface_version_ >= 5 && is_vsr_required_ && is_ax_supported_) {
         EXPECT_TRUE(capabilities_.supportsPairing);
     }
 }
