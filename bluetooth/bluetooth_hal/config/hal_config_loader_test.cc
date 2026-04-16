@@ -26,7 +26,6 @@
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/test/mock/mock_android_base_wrapper.h"
 #include "bluetooth_hal/test/mock/mock_transport_instance.h"
-#include "com_android_bluetooth_bluetooth_hal_flags.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -95,8 +94,7 @@ constexpr std::string_view kValidContent = R"({
   "lpm_wakelock_ctrl_proc_node": "/test/proc/bluetooth/sleep/wakelock_ctrl",
   "rfkill_folder_prefix": "/test/sys/class/rfkill/rfkill",
   "rfkill_type_bluetooth": "testbluetooth",
-  "enhanced_packet_validation_supported": true,
-  "using_realtime_thread": true
+  "enhanced_packet_validation_supported": true
 })";
 
 class ConfigLoaderTestBase : public Test {
@@ -212,11 +210,6 @@ TEST_F(ConfigLoaderTestBase, IsEnhancedPacketValidationSupported) {
     EXPECT_FALSE(HalConfigLoader::GetLoader().IsEnhancedPacketValidationSupported());
 }
 
-TEST_F(ConfigLoaderTestBase, IsUsingRealtimeThreadOnInit) {
-    set_com_android_bluetooth_bluetooth_hal_flags_using_realtime_priority(true);
-    EXPECT_FALSE(HalConfigLoader::GetLoader().IsUsingRealtimeThread());
-}
-
 class ConfigLoaderProtoTest : public ConfigLoaderTestBase {
   protected:
     void SetUp() override {
@@ -321,11 +314,6 @@ TEST_F(ConfigLoaderProtoTest, GetRfkillTypeBluetooth) {
 
 TEST_F(ConfigLoaderProtoTest, IsEnhancedPacketValidationSupported) {
     EXPECT_TRUE(HalConfigLoader::GetLoader().IsEnhancedPacketValidationSupported());
-}
-
-TEST_F(ConfigLoaderProtoTest, IsUsingRealtimeThread) {
-    set_com_android_bluetooth_bluetooth_hal_flags_using_realtime_priority(true);
-    EXPECT_TRUE(HalConfigLoader::GetLoader().IsUsingRealtimeThread());
 }
 
 class ConfigLoaderUtilTest : public ConfigLoaderTestBase {};

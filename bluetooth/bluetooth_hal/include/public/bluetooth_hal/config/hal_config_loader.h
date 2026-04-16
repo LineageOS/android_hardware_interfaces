@@ -244,13 +244,6 @@ class HalConfigLoader : public ConfigLoader {
      */
     virtual bool IsEnhancedPacketValidationSupported() const = 0;
 
-    /**
-     * @brief Check whether utilizes realtime (RT) scheduling.
-     *
-     * @return true if realtime thread are anbled: false otherwise.
-     */
-    virtual bool IsUsingRealtimeThread() const = 0;
-
     static HalConfigLoader& GetLoader();
 
     static void ResetLoader();

@@ -15,8 +15,6 @@
  */
 
 #include "bluetooth_hal/util/worker.h"
-#include "bluetooth_hal/test/mock/mock_system_call_wrapper.h"
-#include "com_android_bluetooth_bluetooth_hal_flags.h"
 
 #include <chrono>
 #include <functional>
@@ -30,8 +28,6 @@
 namespace bluetooth_hal::util {
 namespace {
 
-using ::testing::_;
-using ::testing::Return;
 using ::testing::Test;
 
 constexpr std::chrono::milliseconds kFutureWaitTimeout{100};
@@ -237,24 +233,6 @@ TEST_F(WorkerTest, StopUnblocksPost) {
 
     // Unblock the handler to allow the worker to shut down gracefully.
     unblock_handler_promise.set_value();
-}
-
-TEST_F(WorkerTest, EnableRealTimePriority) {
-    set_com_android_bluetooth_bluetooth_hal_flags_using_realtime_priority(true);
-
-    MockSystemCallWrapper mock_system_call_wrapper;
-    MockSystemCallWrapper::SetMockWrapper(&mock_system_call_wrapper);
-    Worker<int> worker([](int /*task*/) {});
-
-    EXPECT_CALL(mock_system_call_wrapper, PthreadSetschedparam(_, SCHED_FIFO, _))
-            .WillOnce(Return(0));
-    EXPECT_TRUE(worker.EnableRealTimePriority());
-
-    EXPECT_CALL(mock_system_call_wrapper, PthreadSetschedparam(_, SCHED_FIFO, _))
-            .WillOnce(Return(EPERM));
-    EXPECT_FALSE(worker.EnableRealTimePriority());
-
-    MockSystemCallWrapper::SetMockWrapper(nullptr);  // Clean up
 }
 
 }  // namespace

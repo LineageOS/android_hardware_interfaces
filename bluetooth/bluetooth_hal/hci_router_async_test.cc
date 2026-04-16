@@ -95,7 +95,6 @@ class HciRouterAsyncTest : public Test {
                             return true;
                         }));
         ON_CALL(mock_hal_config_loader_, IsAcceleratedBtOnSupported()).WillByDefault(Return(false));
-        ON_CALL(mock_hal_config_loader_, IsUsingRealtimeThread()).WillByDefault(Return(false));
         ON_CALL(*mock_hci_router_callback_, OnCommandCallback(_))
                 .WillByDefault(Invoke([this](const HalPacket& packet) {
                     mock_hci_router_callback_->OnPacketCallback(packet);
