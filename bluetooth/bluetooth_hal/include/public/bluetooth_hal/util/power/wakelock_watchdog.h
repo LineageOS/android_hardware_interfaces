@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <sys/types.h>
+
 #include "bluetooth_hal/hal_types.h"
 
 namespace bluetooth_hal::util::power {
@@ -49,6 +51,15 @@ class WakelockWatchdog {
      * @brief Resume the watchdog to bark or bite from a Pause.
      */
     virtual void Resume() = 0;
+
+    /**
+     * @brief Manually trigger a watchdog bite for a source and thread.
+     *
+     * @param source The source of the requester.
+     * @param tid The thread ID to crash.
+     *
+     */
+    virtual void Bite(WakeSource source, pid_t tid) = 0;
 
     static WakelockWatchdog& GetWatchdog();
 

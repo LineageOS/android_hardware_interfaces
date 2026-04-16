@@ -17,6 +17,7 @@
 #pragma once
 
 #include <sched.h>
+#include <signal.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -51,6 +52,47 @@ class SystemCallWrapper {
      *
      */
     static SystemCallWrapper& GetWrapper();
+
+    /**
+     * @brief Get the process ID.
+     *
+     * @return The process ID of the calling process.
+     */
+    virtual pid_t Getpid() = 0;
+
+    /**
+     * @brief Get the real user ID of the calling process.
+     *
+     * @return The real user ID of the calling process.
+     */
+    virtual uid_t Getuid() = 0;
+
+    /**
+     * @brief Get the thread ID.
+     *
+     * @return The thread ID of the calling thread.
+     */
+    virtual pid_t Gettid() = 0;
+
+    /**
+     * @brief Send a signal and data to a thread.
+     *
+     * @param tgid The thread group ID (process ID).
+     * @param tid The thread ID.
+     * @param sig The signal to send.
+     * @param info A pointer to a siginfo_t structure containing signal data.
+     *
+     * @return On success, 0 is returned. On error, -1 is returned, and errno is
+     * set appropriately.
+     */
+    virtual int RtTgsigqueueinfo(pid_t tgid, pid_t tid, int sig, siginfo_t* info) = 0;
+
+    /**
+     * @brief Set the abort message for the process.
+     *
+     * @param message The message to set.
+     */
+    virtual void SetAbortMessage(const char* message) = 0;
 
     /**
      * @brief Monitors multiple file descriptors for readiness.
