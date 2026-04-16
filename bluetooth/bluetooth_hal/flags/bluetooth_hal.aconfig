@@ -28,3 +28,10 @@ flag {
     description: "Option to use realtime priority for worker"
     bug: "487701254"
 }
+
+flag {
+    name: "bluetooth_hal_rust"
+    namespace: "pixel_bluetooth"
+    description: "Transform the Bluetooth HAL to rust"
+    bug: "498814454"
+}
