@@ -33,6 +33,17 @@ namespace bluetooth_hal::util {
 
 class MockSystemCallWrapper : public SystemCallWrapper {
   public:
+    MOCK_METHOD(pid_t, Getpid, (), (override));
+
+    MOCK_METHOD(uid_t, Getuid, (), (override));
+
+    MOCK_METHOD(pid_t, Gettid, (), (override));
+
+    MOCK_METHOD(int, RtTgsigqueueinfo, (pid_t tgid, pid_t tid, int sig, siginfo_t* info),
+                (override));
+
+    MOCK_METHOD(void, SetAbortMessage, (const char* message), (override));
+
     MOCK_METHOD(int, Select,
                 (int nfds, fd_set* readfds, fd_set* writefds, fd_set* errorfds,
                  struct timeval* timeout),

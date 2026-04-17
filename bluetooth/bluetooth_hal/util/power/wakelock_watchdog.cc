@@ -19,44 +19,23 @@
 #include "bluetooth_hal/util/power/wakelock_watchdog.h"
 
 #include <chrono>
+#include <csignal>
 #include <functional>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 
 #include "android-base/logging.h"
 #include "bluetooth_hal/debug/debug_central.h"
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/util/power/wakelock_util.h"
+#include "bluetooth_hal/util/system_call_wrapper.h"
 #include "bluetooth_hal/util/timer_manager.h"
 
 namespace bluetooth_hal::util::power {
 
 using ::bluetooth_hal::debug::DebugCentral;
-
-class WatchdogBiteHandler {
-  public:
-    // Intentionally crash in different methods to create crash reason
-    // individually.
-    void TxTimeout() { LOG(FATAL) << __func__ << ": wakelock watchdog BITE due to TX timeout!"; }
-
-    void RxTimeout() {
-        LOG(FATAL) << __func__ << ": wakelock watchdog BITE due to unable to complete RX!";
-    }
-
-    void HciTimeout() { LOG(FATAL) << __func__ << ": wakelock watchdog BITE due to HCI timeout!"; }
-
-    void RouterTaskTimeout() {
-        LOG(FATAL) << __func__ << ": wakelock watchdog BITE due to Router Task timeout!";
-    }
-
-    void InitializeTimeout() {
-        LOG(FATAL) << __func__ << ": wakelock watchdog BITE due to initialize timeout!";
-    }
-
-    void CloseTimeout() {
-        LOG(FATAL) << __func__ << ": wakelock watchdog BITE due to close timeout!";
-    }
-};
+using ::bluetooth_hal::util::SystemCallWrapper;
 
 class WakelockWatchdogImpl : public WakelockWatchdog {
   public:
@@ -64,17 +43,23 @@ class WakelockWatchdogImpl : public WakelockWatchdog {
     void Stop(WakeSource source) override;
     void Pause() override;
     void Resume() override;
+    void Bite(WakeSource source, pid_t tid) override;
 
   private:
     void WatchdogTimerExpired();
     void Bark(WakeSource source, int remain_time);
-    void Bite(WakeSource source);
+
+    struct WatchdogInfo {
+        int remain_time;
+        pid_t tid;
+    };
 
     std::recursive_mutex mutex_;
     Timer watchdog_timer_;
-    std::unordered_map<WakeSource, int> watchdog_map_;
+    std::unordered_map<WakeSource, WatchdogInfo> watchdog_map_;
     static constexpr int kWatchdogBarkMs = 1000;
     static const std::unordered_map<WakeSource, int> kWatchdogMs;
+    static const std::unordered_map<WakeSource, std::string> kWatchdogBiteMessage;
     bool watchdog_paused_;
 };
 
@@ -88,13 +73,22 @@ const std::unordered_map<WakeSource, int> WakelockWatchdogImpl::kWatchdogMs = {
         {WakeSource::kClose, 20000},       // 20 seconds for HAL Closing.
 };
 
+const std::unordered_map<WakeSource, std::string> WakelockWatchdogImpl::kWatchdogBiteMessage = {
+        {WakeSource::kTx, "wakelock watchdog BITE due to TX timeout!"},
+        {WakeSource::kRx, "wakelock watchdog BITE due to unable to complete RX!"},
+        {WakeSource::kHciBusy, "wakelock watchdog BITE due to HCI timeout!"},
+        {WakeSource::kRouterTask, "wakelock watchdog BITE due to Router Task timeout!"},
+        {WakeSource::kInitialize, "wakelock watchdog BITE due to initialize timeout!"},
+        {WakeSource::kClose, "wakelock watchdog BITE due to close timeout!"},
+};
+
 void WakelockWatchdogImpl::Start(WakeSource source) {
     std::scoped_lock<std::recursive_mutex> lock(mutex_);
     if (!watchdog_timer_.IsScheduled()) {
         watchdog_timer_.Schedule(std::bind_front(&WakelockWatchdogImpl::WatchdogTimerExpired, this),
                                  std::chrono::milliseconds{kWatchdogBarkMs});
     }
-    watchdog_map_[source] = kWatchdogMs.at(source);
+    watchdog_map_[source] = {kWatchdogMs.at(source), SystemCallWrapper::GetWrapper().Gettid()};
 }
 
 void WakelockWatchdogImpl::Stop(WakeSource source) {
@@ -124,20 +118,23 @@ void WakelockWatchdogImpl::WatchdogTimerExpired() {
         return;
     }
 
-    for (auto& it : watchdog_map_) {
+    for (auto it = watchdog_map_.begin(); it != watchdog_map_.end();) {
         if (watchdog_paused_) break;
-        WakeSource source = it.first;
-        it.second -= kWatchdogBarkMs;
-        int remain_time = it.second;
+        WakeSource source = it->first;
+        it->second.remain_time -= kWatchdogBarkMs;
+        int remain_time = it->second.remain_time;
+        pid_t tid = it->second.tid;
 
         if (remain_time <= 0) {
-            Bite(source);
+            Bite(source, tid);
+            it = watchdog_map_.erase(it);
             continue;
         }
         if (source != WakeSource::kTransport && remain_time <= (kWatchdogMs.at(source)) / 2) {
             // Watchdog bark and print warning log when it is close to bite.
             Bark(source, remain_time);
         }
+        ++it;
     }
 
     watchdog_timer_.Schedule(std::bind_front(&WakelockWatchdogImpl::WatchdogTimerExpired, this),
@@ -150,37 +147,49 @@ void WakelockWatchdogImpl::Bark(WakeSource source, int remain_time) {
             << ", remain time = " << remain_time << "ms.";
 }
 
-void WakelockWatchdogImpl::Bite(WakeSource source) {
-    WatchdogBiteHandler watchdog_bite_handler;
+void WakelockWatchdogImpl::Bite(WakeSource source, pid_t tid) {
+    if (source == WakeSource::kTransport) {
+        // Long Transport wakelock can happen in heavy BT traffic, print log here
+        // as a nice-to-have battery information instead of crash.
+        ANCHOR_LOG(AnchorType::kWatchdog) << "Long transport wakelock detected.";
+        Start(source);
+        return;
+    }
+
     LOG(ERROR) << __func__ << ": wakelock watchdog BITE!";
     DebugCentral::Get().DumpPartialHalLogToLogcat();
 
-    switch (source) {
-        case WakeSource::kTx:
-            watchdog_bite_handler.TxTimeout();
-            break;
-        case WakeSource::kRx:
-            watchdog_bite_handler.RxTimeout();
-            break;
-        case WakeSource::kHciBusy:
-            watchdog_bite_handler.HciTimeout();
-            break;
-        case WakeSource::kRouterTask:
-            watchdog_bite_handler.RouterTaskTimeout();
-            break;
-        case WakeSource::kTransport:
-            // Long Transport wakelock can happen in heavy BT traffic, print log here
-            // as a nice-to-have battery information instead of crash.
-            ANCHOR_LOG(AnchorType::kWatchdog) << "Long transport wakelock detected.";
-            Start(source);
-            break;
-        case WakeSource::kInitialize:
-            watchdog_bite_handler.InitializeTimeout();
-            break;
-        case WakeSource::kClose:
-            watchdog_bite_handler.CloseTimeout();
-            break;
+    std::string message = "wakelock watchdog BITE!";
+    if (kWatchdogBiteMessage.find(source) != kWatchdogBiteMessage.end()) {
+        message = kWatchdogBiteMessage.at(source);
     }
+
+    auto& scw = SystemCallWrapper::GetWrapper();
+    scw.SetAbortMessage(message.c_str());
+
+    // HciBusy is an external error which does not need to crash a specific thread.
+    if (source != WakeSource::kHciBusy) {
+        LOG(ERROR) << message << " Crashing thread " << tid;
+        const pid_t pid = scw.Getpid();
+        siginfo_t siginfo = {
+                .si_signo = SIGABRT,
+                .si_code = SI_QUEUE,
+                .si_pid = pid,
+                .si_uid = scw.Getuid(),
+        };
+        siginfo.si_value.sival_ptr = const_cast<void*>(static_cast<const void*>(message.c_str()));
+        if (scw.RtTgsigqueueinfo(pid, tid, SIGABRT, &siginfo) == 0) {
+#ifndef UNIT_TEST
+            // Wait for the target thread to receive the signal and the process to die.
+            std::this_thread::sleep_for(std::chrono::seconds(3));
+#endif
+        }
+    }
+
+#ifndef UNIT_TEST
+    // Fallback to LOG(FATAL) if syscall failed or thread is still alive.
+    LOG(FATAL) << message;
+#endif
 }
 
 WakelockWatchdog& WakelockWatchdog::GetWatchdog() {
