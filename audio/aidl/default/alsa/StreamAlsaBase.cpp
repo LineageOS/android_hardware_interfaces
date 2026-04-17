@@ -32,7 +32,7 @@ namespace aidl::android::hardware::audio::core {
 StreamAlsaBase::StreamAlsaBase(StreamContext* context, const Metadata& metadata,
                                int readWriteRetries)
     : StreamAlsaBase(context, metadata, readWriteRetries,
-                     alsa::getPcmConfig(getContext(), isInput(metadata))) {}
+                     alsa::getPcmConfig(*context, isInput(metadata))) {}
 
 StreamAlsaBase::StreamAlsaBase(StreamContext* context, const Metadata& metadata,
                                int readWriteRetries, const std::optional<struct pcm_config>& config)
