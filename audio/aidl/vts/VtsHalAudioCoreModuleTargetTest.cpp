@@ -1538,9 +1538,8 @@ class StreamWriterLogic : public StreamCommonLogic {
                     mCompressedMediaPos = mCompressedMediaSize;
                 }
             }
-            if (mCompressedMediaPos >= mCompressedMediaSize &&
-                (command.getTag() == StreamDescriptor::Command::Tag::flush ||
-                 command.getTag() == StreamDescriptor::Command::Tag::drain)) {
+            if (command.getTag() == StreamDescriptor::Command::Tag::flush ||
+                command.getTag() == StreamDescriptor::Command::Tag::drain) {
                 mCompressedMedia.seekg(0, mCompressedMedia.beg);
                 mCompressedMediaPos = 0;
                 LOG(DEBUG) << __func__ << ": rewound to the beginning of the media file";
@@ -5906,6 +5905,7 @@ class AudioStreamIo : public AudioCoreModuleBase,
                 extraParameter = "aosp.forceSynchronousDrain";
             }
             if (!extraParameter.empty()) {
+                SCOPED_TRACE(extraParameter);
                 WithModuleParameter param(extraParameter, Boolean{true});
                 if (param.SetUpNoChecks(module.get(), true /*failureExpected*/).isOk()) {
                     if (isEncoded) {
@@ -7077,13 +7077,21 @@ std::shared_ptr<StateSequence> makePauseCommands(bool isInput, bool isSync) {
                                             std::make_pair(State::PAUSED, kFlushCommand)},
                                            State::IDLE);
         if (!isSync) {
-            idle.children().push_back(
-                    d->makeNodes({std::make_pair(State::TRANSFERRING, kPauseCommand),
-                                  std::make_pair(State::TRANSFER_PAUSED, kStartCommand),
-                                  std::make_pair(State::TRANSFERRING, kPauseCommand),
-                                  std::make_pair(State::TRANSFER_PAUSED, kDrainOutAllCommand),
+            StateDag::Node transferPaused2 =
+                    d->makeNodes({std::make_pair(State::TRANSFER_PAUSED, kDrainOutAllCommand),
                                   std::make_pair(State::DRAIN_PAUSED, kBurstCommand)},
-                                 State::TRANSFER_PAUSED));
+                                 State::TRANSFER_PAUSED);
+            // If the buffer emptied after `start`, the stream transitioned to ACTIVE.
+            // The subsequent `pause` will then put it into PAUSED.
+            StateDag::Node paused =
+                    d->makeNode(State::PAUSED, kFlushCommand, d->makeFinalNode(State::IDLE));
+            StateDag::Node transferring2 =
+                    d->makeNode(State::TRANSFERRING, kPauseCommand, transferPaused2, paused);
+            StateDag::Node transferring1 =
+                    d->makeNodes({std::make_pair(State::TRANSFERRING, kPauseCommand),
+                                  std::make_pair(State::TRANSFER_PAUSED, kStartCommand)},
+                                 transferring2);
+            idle.children().push_back(transferring1);
         }
         d->makeNode(State::STANDBY, kStartCommand, idle);
     }

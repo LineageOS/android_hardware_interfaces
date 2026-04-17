@@ -212,8 +212,7 @@ void StreamWorkerCommonLogic::switchFromTransientState(StreamDescriptor::State s
             stateDurationMs < mTransientStateDelayMs) {
             const auto delayMs = mTransientStateDelayMs - stateDurationMs;
             LOG(DEBUG) << __func__ << ": inducing transient state delay when switching from "
-                       << toString(mState) << " to " << toString(state) << " of " << delayMs
-                       << "ms";
+                       << toString(mState) << " to " << toString(state) << " of " << delayMs;
             std::this_thread::sleep_for(delayMs);
         }
     }
