@@ -82,9 +82,6 @@ class MockSystemCallWrapper : public SystemCallWrapper {
 
     MOCK_METHOD(int, Kill, (pid_t pid, int signal), (override));
 
-    MOCK_METHOD(int, PthreadSetschedparam,
-                (pthread_t thread, int policy, const struct sched_param* param), (override));
-
     static void SetMockWrapper(MockSystemCallWrapper* wrapper);
 
     static inline MockSystemCallWrapper* mock_system_call_wrapper_{nullptr};

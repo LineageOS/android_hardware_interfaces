@@ -21,10 +21,3 @@ flag {
     description: "A mutex free asynchronous HCI router"
     bug: "465886035"
 }
-
-flag {
-    name: "using_realtime_priority"
-    namespace: "pixel_bluetooth"
-    description: "Option to use realtime priority for worker"
-    bug: "487701254"
-}
