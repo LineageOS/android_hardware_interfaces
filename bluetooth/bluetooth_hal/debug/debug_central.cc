@@ -91,7 +91,7 @@ void LogFatal(BqrErrorCode error, std::string_view extra_info);
 DurationTracker::DurationTracker(AnchorType type, std::string_view log) : log_(log), type_(type) {
     std::stringstream ss;
     ss << "[ IN] " << log_;
-    DebugCentral::Get().AddLog(type_, ss.str());
+    DebugCentral::Get().AddLog(type_, ::android::base::INFO, ss.str());
 }
 
 DurationTracker::~DurationTracker() {
@@ -100,7 +100,7 @@ DurationTracker::~DurationTracker() {
     }
     std::stringstream ss;
     ss << "[OUT] " << log_;
-    DebugCentral::Get().AddLog(type_, ss.str());
+    DebugCentral::Get().AddLog(type_, ::android::base::INFO, ss.str());
 }
 
 class DebugCentralImpl : public DebugCentral {
@@ -116,7 +116,8 @@ class DebugCentralImpl : public DebugCentral {
 
     void SetBtUartDebugPort(std::string_view uart_port) override;
 
-    void AddLog(AnchorType type, std::string_view log) override;
+    void AddLog(AnchorType type, ::android::base::LogSeverity severity,
+                std::string_view log) override;
 
     void ReportBqrError(::bluetooth_hal::bqr::BqrErrorCode error,
                         std::string_view extra_info) override;
@@ -243,9 +244,10 @@ void DebugCentralImpl::SetBtUartDebugPort(std::string_view uart_port) {
     LOG(ERROR) << __func__ << ": Cannot found uart port!";
 }
 
-void DebugCentralImpl::AddLog(AnchorType type, std::string_view log) {
+void DebugCentralImpl::AddLog(AnchorType type, ::android::base::LogSeverity severity,
+                              std::string_view log) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    std::string timestamp_str = Logger::GetLogFormatTimestamp();
+    std::string timestamp_str = Logger::GetLogFormatTimestamp(severity);
     std::pair log_with_timestamp = std::pair<std::string, std::string>(log, timestamp_str);
     if (hal_log_.size() >= kMaxHalLogLines) {
         hal_log_.pop_front();
