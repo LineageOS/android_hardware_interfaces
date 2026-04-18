@@ -90,6 +90,7 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
 
         bool is_emulator = isEmulator();
         bool is_tv_device = isTvDevice();
+        bool is_pc_device = isPcDevice();
         bool is_wearable_device = isWearableDevice();
         bool is_enterprise_device =
                 testing::deviceSupportsFeature("com.google.android.feature.ENTERPRISE_DEVICE");
@@ -99,7 +100,7 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
         // or if the VSR level doesn't mandate it.
         bool can_skip_if_nan_unsupported = is_emulator || is_tv_device || is_wearable_device ||
                                            is_enterprise_device || is_essential_tier_device ||
-                                           !is_vsr_required_;
+                                           is_pc_device || !is_vsr_required_;
 
         if (can_skip_if_nan_unsupported && !is_nan_supported) {
             GTEST_SKIP() << "Skipping test because device does not support Aware on this device "
@@ -150,6 +151,8 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
     bool isWearableDevice() {
         return testing::deviceSupportsFeature("android.hardware.type.watch");
     }
+
+    bool isPcDevice() { return testing::deviceSupportsFeature("android.hardware.type.pc"); }
 
     bool isEmulator() {
         if (property_get_bool("ro.boot.qemu", false)) {
