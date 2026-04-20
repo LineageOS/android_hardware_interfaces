@@ -69,7 +69,7 @@ class WakelockLogger : public ::bluetooth_hal::debug::DebugClient {
   private:
     std::mutex mutex_;
     bool is_session_active_ = false;
-    std::chrono::system_clock::time_point session_start_time_;
+    std::chrono::steady_clock::time_point session_start_time_;
     int tx_count_ = 0;
     int rx_count_ = 0;
     int command_count_ = 0;

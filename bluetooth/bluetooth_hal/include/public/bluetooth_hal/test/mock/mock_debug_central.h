@@ -27,7 +27,9 @@ class MockDebugCentral : public DebugCentral {
     MOCK_METHOD(bool, UnregisterDebugClient, (DebugClient * debug_client), (override));
     MOCK_METHOD(void, Dump, (int fd), (override));
     MOCK_METHOD(void, SetBtUartDebugPort, (std::string_view uart_port), (override));
-    MOCK_METHOD(void, AddLog, (AnchorType type, std::string_view log), (override));
+    MOCK_METHOD(void, AddLog,
+                (AnchorType type, ::android::base::LogSeverity severity, std::string_view log),
+                (override));
     MOCK_METHOD(void, ReportBqrError,
                 (::bluetooth_hal::bqr::BqrErrorCode error, std::string_view extra_info),
                 (override));
