@@ -113,6 +113,72 @@ typedef enum {
     WIFI_POWER_SCENARIO_END = 31,
 } wifi_power_scenario;
 
+/* WiFi SAR boost mode */
+typedef enum {
+    /* Default SAR power table setting.*/
+    SAR_DEFAULT = 0,
+
+    /* Default SAR power table setting + X dB */
+    SAR_BOOST = 1,
+
+    /* Default SAR power table setting - Y dB. */
+    SAR_DECREMENT = 2,
+} wifi_sar_boostmode;
+
+/*
+ * TX power level for each WiFi band and chain.
+ */
+typedef enum {
+  /* Do not support this ANTENNA */
+  UNSUPPORTED  = 0,
+
+  /* Avg. TX power <= DECREMENT mode */
+  LOW          = 1,
+
+  /* DECREMENT mode < Avg. TX power <= Default */
+  MEDIUM       = 2,
+
+  /* Default < Avg. TX power <= BOOST mode */
+  HIGH         = 3,
+
+  /* Avg. TX power > BOOST mode */
+  EXTRA_HIGH       = 4,
+} wifi_tx_power_level;
+
+#define MAX_SAR_WIFI_BANDS 3
+#define MAX_SAR_ANTENNAS_PER_BAND 4
+
+/*
+ * WiFi metric (tx power level and time window
+ * for the tx power measurement) returned from the wifi chip.
+ */
+typedef struct {
+    /* tx_power_level organized by band and antenna.
+     *
+     * Dimension 1 (size MAX_SAR_WIFI_BANDS): Represents the WiFi band.
+     *   Index 0: 2.4G band
+     *   Index 1: 5G band
+     *   Index 2: 6G band
+     *
+     * Dimension 2 (size MAX_SAR_ANTENNAS_PER_BAND): Represents the antenna index within the band.
+     *   Index 0: ANT1
+     *   Index 1: ANT2
+     *   Index 2: ANT3
+     *   Index 3: ANT4
+     */
+    wifi_tx_power_level tx_power_level[MAX_SAR_WIFI_BANDS][MAX_SAR_ANTENNAS_PER_BAND];
+
+    /* Time window in seconds. E.g., 30s for FCC, 360s for ICNIRP. */
+    int time_window;
+} wifi_sar_metrics;
+
+/* SAR power limit with its corresponding SAR wifi_power_scenario */
+typedef struct {
+  /* Power limit per band and antenna in dBm */
+  float power_limit[MAX_SAR_WIFI_BANDS][MAX_SAR_ANTENNAS_PER_BAND];
+} wifi_sar_power_limit;
+
+
 typedef enum {
   WIFI_LATENCY_MODE_NORMAL    = 0,
   WIFI_LATENCY_MODE_LOW       = 1,
@@ -631,6 +697,10 @@ wifi_error wifi_reset_iface_event_handler(wifi_request_id id, wifi_interface_han
 
 wifi_error wifi_set_nodfs_flag(wifi_interface_handle handle, u32 nodfs);
 wifi_error wifi_select_tx_power_scenario(wifi_interface_handle handle, wifi_power_scenario scenario);
+wifi_error wifi_set_sar_boost_mode(wifi_interface_handle handle, wifi_sar_boostmode boostmode);
+wifi_error wifi_get_sar_metrics(wifi_interface_handle handle, wifi_sar_metrics* metrics);
+wifi_error wifi_get_current_power_limit(wifi_interface_handle handle,
+                                   wifi_power_scenario scenario, wifi_sar_power_limit* current_power_limit);
 wifi_error wifi_reset_tx_power_scenario(wifi_interface_handle handle);
 wifi_error wifi_set_latency_mode(wifi_interface_handle handle, wifi_latency_mode mode);
 wifi_error wifi_map_dscp_access_category(wifi_handle handle,
@@ -1422,6 +1492,12 @@ typedef struct {
             (wifi_handle handle, const char* ifname,
              wifi_interface_type iface_type, wifi_vendor_data* vendor_data);
 
+    wifi_error (*wifi_set_sar_boost_mode)(wifi_interface_handle handle,
+                                          wifi_sar_boostmode boostmode);
+    wifi_error (*wifi_get_sar_metrics)(wifi_interface_handle handle, wifi_sar_metrics* metrics);
+    wifi_error (*wifi_get_current_power_limit)(
+        wifi_interface_handle handle, wifi_power_scenario scenario,
+        wifi_sar_power_limit* current_power_limit);
     /*
      * when adding new functions make sure to add stubs in
      * wifi_legacy_hal_stubs.cpp::initHalFuncTableWithStubs
