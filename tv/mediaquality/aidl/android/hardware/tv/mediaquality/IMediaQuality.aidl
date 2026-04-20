@@ -333,4 +333,52 @@ interface IMediaQuality {
      *              by the device's capabilities.
      */
     void setDtsVirtualXSettings(in DtsVirtualX settings);
+
+    /**
+     * Controls the hardware-level mute state of the entire display panel.
+     *
+     * <p>When panel mute is enabled, the display output is completely driven to black
+     * at the hardware/SoC level.
+     *
+     * <p>The suppression includes the following layers:
+     * <ul>
+     *     <li>On-Screen Display (OSD)</li>
+     *     <li>System UI and navigation elements</li>
+     *     <li>Subtitles and application interfaces</li>
+     * </ul>
+     *
+     * <p><b>Typical Use Cases:</b>
+     * <ul>
+     *     <li><b>Audio-only playback modes:</b> Used for scenarios such as listening to music
+     *     with the screen off to save power.</li>
+     *     <li><b>Deep hardware-level transitions:</b> Used during complex display pipeline changes
+     *     where the entire UI needs to be suppressed to prevent visual artifacts.</li>
+     * </ul>
+     *
+     * <p><b>Important Operational Behavior:</b>
+     * <ul>
+     *     <li>This is strictly a visual suppression mechanism and does not affect,
+     *     interrupt, or suspend system audio routing or playback.</li>
+     *     <li>It is the responsibility of the caller to ensure that {@code setPanelMute(false)}
+     *     is called to restore standard display output once the transition is complete.</li>
+     * </ul>
+     *
+     * @param mute {@code true} to force the entire panel and OSD to black,
+     * {@code false} to restore standard display output.
+     * @return {@code true} if the panel mute state was successfully updated,
+     * {@code false} otherwise (e.g. during transitions).
+     */
+    boolean setPanelMute(boolean mute);
+
+    /**
+     * Retrieves the current mute state of the display panel.
+     *
+     * <p>This indicates whether the physical screen output (including both video
+     * and OSD layers) is currently being suppressed at the hardware/SoC level.
+     *
+     * @return {@code true} if the entire panel is currently blanked,
+     *         {@code false} if the display is actively rendering content.
+     * @see #setPanelMute(boolean)
+     */
+    boolean isPanelMuted();
 }

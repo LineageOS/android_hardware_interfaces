@@ -91,6 +91,7 @@ pub struct MediaQualityService {
     dolby_settings: Arc<Mutex<DolbyAudioProcessing>>,
     dts_capabilities: Arc<Mutex<DtsVirtualXCapabilities>>,
     dts_settings: Arc<Mutex<DtsVirtualX>>,
+    panel_mute_enabled: Arc<Mutex<bool>>,
 }
 
 impl MediaQualityService {
@@ -168,6 +169,7 @@ impl MediaQualityService {
                 definition: false,
                 height: false,
             })),
+            panel_mute_enabled: Arc::new(Mutex::new(false)),
         }
     }
 }
@@ -547,6 +549,22 @@ impl IMediaQuality for MediaQualityService {
         *current_settings = settings.clone();
         // TODO: Add code to apply these settings to the audio hardware/engine
         Ok(())
+    }
+
+    fn setPanelMute(&self, mute: bool) -> binder::Result<bool> {
+        println!("HAL: setPanelMute(mute={})", mute);
+        let mut enabled = self.panel_mute_enabled.lock().unwrap();
+        if *enabled == mute {
+            return Ok(true);
+        }
+        *enabled = mute;
+        Ok(true)
+    }
+
+    fn isPanelMuted(&self) -> binder::Result<bool> {
+        println!("HAL: isPanelMuted called");
+        let enabled = self.panel_mute_enabled.lock().unwrap();
+        Ok(*enabled)
     }
 }
 
