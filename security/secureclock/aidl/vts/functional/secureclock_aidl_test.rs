@@ -40,71 +40,65 @@ struct SecureClock {
 }
 
 impl SecureClock {
-    fn new(instance_name: &str) -> Self {
+    fn try_new(instance_name: &str) -> Result<Self, String> {
         let fullname = format!("{SECURE_CLOCK_INTERFACE_NAME}/{instance_name}");
-        Self {
-            aidl: binder::get_interface(&fullname)
-                .unwrap_or_else(|e| panic!("Failed to connect to {fullname}: {e:?}")),
+        let aidl = binder::get_interface(&fullname)
+            .map_err(|e| format!("Failed to connect to {fullname}: {e:?}"))?;
+        Ok(Self {
+            aidl,
             instance: instance_name.to_string(),
-        }
+        })
     }
 
-    fn generate_and_check(&self, challenge: i64) -> TimeStampToken {
-        let token = self.aidl.generateTimeStamp(challenge).unwrap_or_else(|e| {
-            panic!(
+    fn generate_and_check(&self, challenge: i64) -> Result<TimeStampToken, String> {
+        let token = self.aidl.generateTimeStamp(challenge).map_err(|e| {
+            format!(
                 "generateTimeStamp failed for challenge {challenge} on instance {}: {e:?}",
                 self.instance
             )
-        });
+        })?;
 
-        assert_eq!(
-            token.challenge, challenge,
-            "Challenge mismatch for instance {}",
-            self.instance
-        );
-        assert!(
-            token.timestamp.milliSeconds > 0,
-            "Timestamp should be non-zero for instance {}",
-            self.instance
-        );
-        assert_eq!(
-            token.mac.len(),
-            32,
-            "MAC length should be 32 for instance {}",
-            self.instance
-        );
-        token
+        if token.challenge != challenge {
+            return Err(format!("Challenge mismatch for instance {}", self.instance));
+        }
+        if token.timestamp.milliSeconds <= 0 {
+            return Err(format!("Timestamp should be non-zero for instance {}", self.instance));
+        }
+        if token.mac.len() != 32 {
+            return Err(format!("MAC length should be 32 for instance {}", self.instance));
+        }
+        Ok(token)
     }
 }
 
 #[rdroidtest(get_instances())]
-fn test_creation(instance: String) {
-    let secure_clock = SecureClock::new(&instance);
+fn test_creation(instance: String) -> Result<(), String> {
+    let secure_clock = SecureClock::try_new(&instance)?;
 
-    let token1 = secure_clock.generate_and_check(1);
+    let token1 = secure_clock.generate_and_check(1)?;
     let time_before = Instant::now();
 
     std::thread::sleep(SLEEP_DURATION);
 
-    let token2 = secure_clock.generate_and_check(2);
+    let token2 = secure_clock.generate_and_check(2)?;
     let time_after = Instant::now();
 
-    validate_tokens_and_temporal_advancement(&token1, time_before, &token2, time_after);
+    validate_tokens_and_temporal_advancement(&token1, time_before, &token2, time_after)
 }
 
 #[rdroidtest(get_instances())]
-fn mac_changes_on_changing_timestamp(instance: String) {
-    let secure_clock = SecureClock::new(&instance);
+fn mac_changes_on_changing_timestamp(instance: String) -> Result<(), String> {
+    let secure_clock = SecureClock::try_new(&instance)?;
 
-    let token1 = secure_clock.generate_and_check(0);
+    let token1 = secure_clock.generate_and_check(0)?;
     let time_before = Instant::now();
 
     std::thread::sleep(SLEEP_DURATION);
 
-    let token2 = secure_clock.generate_and_check(0);
+    let token2 = secure_clock.generate_and_check(0)?;
     let time_after = Instant::now();
 
-    validate_tokens_and_temporal_advancement(&token1, time_before, &token2, time_after);
+    validate_tokens_and_temporal_advancement(&token1, time_before, &token2, time_after)
 }
 
 fn validate_tokens_and_temporal_advancement(
@@ -112,41 +106,51 @@ fn validate_tokens_and_temporal_advancement(
     time_before: Instant,
     token2: &TimeStampToken,
     time_after: Instant,
-) {
+) -> Result<(), String> {
     let host_time_delta = time_after.duration_since(time_before).as_millis() as u64;
     let sleep_ms = SLEEP_DURATION.as_millis() as u64;
 
-    assert!(
-        host_time_delta >= sleep_ms,
-        "Host clock did not advance by at least the sleep duration ({sleep_ms}ms)"
-    );
-    assert!(
-        host_time_delta <= sleep_ms + MAX_ALLOWED_LATENCY_MS,
-        "Excessive latency detected: {}ms (max allowed: {MAX_ALLOWED_LATENCY_MS}ms)",
-        host_time_delta - sleep_ms
-    );
+    if host_time_delta < sleep_ms {
+        return Err(format!(
+            "Host clock did not advance by at least the sleep duration ({sleep_ms}ms)"
+        ));
+    }
+    if host_time_delta > sleep_ms + MAX_ALLOWED_LATENCY_MS {
+        return Err(format!(
+            "Excessive latency detected: {}ms (max allowed: {MAX_ALLOWED_LATENCY_MS}ms)",
+            host_time_delta - sleep_ms
+        ));
+    }
 
-    assert!(
-        token2.timestamp.milliSeconds >= token1.timestamp.milliSeconds,
-        "Secure clock did not advance: {} -> {}",
-        token1.timestamp.milliSeconds,
-        token2.timestamp.milliSeconds
-    );
+    if token2.timestamp.milliSeconds < token1.timestamp.milliSeconds {
+        return Err(format!(
+            "Secure clock did not advance: {} -> {}",
+            token1.timestamp.milliSeconds,
+            token2.timestamp.milliSeconds
+        ));
+    }
 
     let ta_time_delta = (token2.timestamp.milliSeconds - token1.timestamp.milliSeconds) as u64;
 
-    assert!(
-        host_time_delta <= ta_time_delta + CLOCK_SLOP_MS,
-        "Secure clock is lagging host clock significantly (host delta: {host_time_delta}ms, secure delta: {ta_time_delta}ms)"
-    );
-    assert!(
-        ta_time_delta <= host_time_delta + CLOCK_SLOP_MS,
-        "Secure clock is leading host clock significantly (host delta: {host_time_delta}ms, secure delta: {ta_time_delta}ms)"
-    );
+    if host_time_delta > ta_time_delta + CLOCK_SLOP_MS {
+        return Err(format!(
+            "Secure clock is lagging host clock significantly (host delta: {host_time_delta}ms, secure delta: {ta_time_delta}ms)"
+        ));
+    }
+    if ta_time_delta > host_time_delta + CLOCK_SLOP_MS {
+        return Err(format!(
+            "Secure clock is leading host clock significantly (host delta: {host_time_delta}ms, secure delta: {ta_time_delta}ms)"
+        ));
+    }
 
-    assert_eq!(token1.mac.len(), token2.mac.len());
-    assert_ne!(token1.mac, token2.mac, "MAC should change when timestamp/challenge changes");
+    if token1.mac.len() != token2.mac.len() {
+        return Err(format!("MAC lengths differ: {} vs {}", token1.mac.len(), token2.mac.len()));
+    }
+    if token1.mac == token2.mac {
+        return Err("MAC should change when timestamp/challenge changes".to_string());
+    }
+
+    Ok(())
 }
-
 
 rdroidtest::test_main!();
