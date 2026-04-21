@@ -17,6 +17,7 @@
 #define LOG_TAG "AHAL_BluetoothAudioPort"
 
 #include <Log.h>
+#include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 #include <audio_utils/primitives.h>
 #include <log/log.h>
@@ -139,6 +140,14 @@ namespace {
 constexpr unsigned int kMaxWaitingTimeMs = 4500;
 constexpr unsigned int kScoMixPortFixedSampleRate = 32000;
 
+constexpr char kPropertySwOffload[] = "persist.vendor.audio.sw_offload";
+constexpr char kEnableA2dpCodecExtensibility[] = "persist.vendor.audio.a2dp_codec_extensibility";
+
+bool isA2dpSwOffloadAvailable() {
+    return ::android::base::GetBoolProperty(kEnableA2dpCodecExtensibility, false) &&
+           ::android::base::GetBoolProperty(kPropertySwOffload, false);
+}
+
 }  // namespace
 
 BluetoothAudioPortAidl::BluetoothAudioPortAidl(std::optional<bool> supportsLowLatency)
@@ -196,7 +205,9 @@ bool BluetoothAudioPortAidl::initSession(const AudioDeviceDescription& descripti
                      << ": device=AUDIO_DEVICE_OUT_BLUETOOTH_A2DP (HEADPHONES/SPEAKER) ("
                      << description.toString() << ")";
         sessionType = SessionType::A2DP_SOFTWARE_ENCODING_DATAPATH;
-        fallbackSessionType = SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH;
+        if (isA2dpSwOffloadAvailable()) {
+            fallbackSessionType = SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH;
+        }
     } else if (description.connection == AudioDeviceDescription::CONNECTION_WIRELESS &&
                description.type == AudioDeviceType::OUT_HEARING_AID) {
         LOG(VERBOSE) << __func__ << ": device=AUDIO_DEVICE_OUT_HEARING_AID (MEDIA/VOICE) ("
