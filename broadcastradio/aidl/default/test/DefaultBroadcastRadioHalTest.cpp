@@ -19,6 +19,8 @@
 #include <BroadcastRadio.h>
 #include <VirtualRadio.h>
 #include <broadcastradio-utils-aidl/Utils.h>
+#include <broadcastradio-utils-aidl/UtilsV2.h>
+#include <resources.h>
 
 #include <android-base/logging.h>
 #include <gtest/gtest.h>
@@ -283,6 +285,27 @@ TEST_F(DefaultBroadcastRadioHalTest, TuneWithHdSelectorInProgramList) {
 
     ASSERT_TRUE(halResult.isOk());
     verifyUpdatedProgramInfo(kFmHdFreq1Sel2);
+}
+
+TEST_F(DefaultBroadcastRadioHalTest, HdRadioMetadata) {
+    ASSERT_TRUE(mBroadcastRadioHal->setTunerCallback(mTunerCallback).isOk());
+    mTunerCallback->reset();
+
+    auto halResult = mBroadcastRadioHal->tune(kFmHdFreq1Sel1);
+
+    ASSERT_TRUE(halResult.isOk());
+    ASSERT_TRUE(mTunerCallback->waitOnCurrentProgramInfoChangedCallback());
+    ProgramInfo info = mTunerCallback->getCurrentProgramInfo();
+
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::songAlbum).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::genre).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::hdStationNameShort).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::hdStationNameLong).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::commentShortDescription).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::commentActualText).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::commercial).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::ufids).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::hdSubChannelsAvailable).has_value());
 }
 
 TEST_F(DefaultBroadcastRadioHalTest, TuneWitFrequencyOfHdProgramInProgramList) {
