@@ -5754,6 +5754,7 @@ enum {
     NAMED_CMD_CMDS,
     NAMED_CMD_VALIDATE_POS_INCREASE
 };
+// Note: OFFLOAD and PCM_OFFLOAD also assume ASYNC.
 enum class StreamTypeFilter { ANY, SYNC, ASYNC, OFFLOAD /*compress offload*/, PCM_OFFLOAD };
 using NamedCommandSequence =
         std::tuple<std::string, int /*minInterfaceVersion*/, std::string /*featureProperty*/,
@@ -5863,8 +5864,8 @@ class AudioStreamIo : public AudioCoreModuleBase,
                         std::get<NAMED_CMD_STREAM_TYPE>(std::get<PARAM_CMD_SEQ>(GetParam()));
                 (isNonBlocking && streamType == StreamTypeFilter::SYNC) ||
                 (!isNonBlocking && streamType == StreamTypeFilter::ASYNC) ||
-                (!isOffload && (streamType == StreamTypeFilter::OFFLOAD ||
-                                streamType == StreamTypeFilter::PCM_OFFLOAD)) ||
+                (!(isOffload && isNonBlocking) && (streamType == StreamTypeFilter::OFFLOAD ||
+                                                   streamType == StreamTypeFilter::PCM_OFFLOAD)) ||
                 (isMmap && streamType == StreamTypeFilter::PCM_OFFLOAD)) {
                 continue;
             }
@@ -5890,14 +5891,23 @@ class AudioStreamIo : public AudioCoreModuleBase,
             } else {
                 ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig));
             }
+            std::string extraParameter;
             if (isNonBlocking) {
                 // Also try running the same sequence with "aosp.forceTransientBurst" set.
                 // This will only work with the default implementation. When it works, the stream
                 // tries always to move to the 'TRANSFERRING' state after a burst.
                 // This helps to check more paths for our test scenarios.
-                WithModuleParameter forceTransientBurst("aosp.forceTransientBurst", Boolean{true});
-                if (forceTransientBurst.SetUpNoChecks(module.get(), true /*failureExpected*/)
-                            .isOk()) {
+                extraParameter = "aosp.forceTransientBurst";
+            } else if (!IOTraits<Stream>::is_input) {
+                // Also try running the same sequence with "aosp.forceSynchronousDrain" set.
+                // This will only work with the default implementation. When it works, the stream
+                // tries always to move to the 'IDLE' state after a drain.
+                // This helps to check more paths for our test scenarios.
+                extraParameter = "aosp.forceSynchronousDrain";
+            }
+            if (!extraParameter.empty()) {
+                WithModuleParameter param(extraParameter, Boolean{true});
+                if (param.SetUpNoChecks(module.get(), true /*failureExpected*/).isOk()) {
                     if (isEncoded) {
                         for (const auto& fileInfo : mediaFiles) {
                             SCOPED_TRACE(fileInfo.path);
@@ -5906,17 +5916,6 @@ class AudioStreamIo : public AudioCoreModuleBase,
                     } else {
                         ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig));
                     }
-                }
-            } else if (!IOTraits<Stream>::is_input) {
-                // Also try running the same sequence with "aosp.forceSynchronousDrain" set.
-                // This will only work with the default implementation. When it works, the stream
-                // tries always to move to the 'IDLE' state after a drain.
-                // This helps to check more paths for our test scenarios.
-                WithModuleParameter forceSynchronousDrain("aosp.forceSynchronousDrain",
-                                                          Boolean{true});
-                if (forceSynchronousDrain.SetUpNoChecks(module.get(), true /*failureExpected*/)
-                            .isOk()) {
-                    ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig));
                 }
             }
         }
