@@ -283,13 +283,26 @@ ndk::ScopedAStatus ModuleBluetoothBase::populateConnectedDevicePort(AudioPort* a
     // If the device is actually connected, it is configured by the BT stack.
     // Provide the current configuration instead of all possible profiles.
     const auto& pcmConfig = proxy.pcmConfig;
+    std::vector<int> sampleRates = {pcmConfig.sampleRateHz};
+
+    // If bt stack supports only 24k pcm config, audio hal will tell audio framework pcm configs
+    // from stack "supports" 16k and 48k sampling frequency so that when audio framework requests
+    // 16k/48k pcm config, it will not fail. The resampler will handle the 24k -> 16k/48k resampling
+    // process. Same for 8k/16k -> 32k.
+    if (pcmConfig.sampleRateHz == kSamplingFrequency24000) {
+        sampleRates.push_back(kSamplingFrequency16000);
+        sampleRates.push_back(kSamplingFrequency48000);
+    } else if (pcmConfig.sampleRateHz == kSamplingFrequency8000 ||
+               pcmConfig.sampleRateHz == kSamplingFrequency16000) {
+        sampleRates.push_back(kSamplingFrequency32000);
+    }
     audioPort->profiles.assign(
             {AudioProfile{.format = AudioFormatDescription{.type = AudioFormatType::PCM,
                                                            .pcm = pcmTypeFromBitsPerSample(
                                                                    pcmConfig.bitsPerSample)},
                           .channelMasks = std::vector<AudioChannelLayout>(
                                   {channelLayoutFromChannelMode(pcmConfig.channelMode)}),
-                          .sampleRates = std::vector<int>({pcmConfig.sampleRateHz})}});
+                          .sampleRates = sampleRates}});
     LOG(DEBUG) << __func__ << ": " << audioPort->toString();
     return ndk::ScopedAStatus::ok();
 }

@@ -118,6 +118,7 @@ StreamBluetooth::StreamBluetooth(StreamContext* context, const Metadata& metadat
       mBtDeviceProxy(btDeviceProxy) {
     if (mBtDeviceProxy != nullptr) {
         mSessionTypeName = mBtDeviceProxy->getSessionNameForDebug();
+        mBtDeviceProxy->setStreamSampleRate(getContext().getSampleRate());
         if (mCallbacksHandler->hasCallback()) {
             mBtDeviceProxy->setCallbacks(mCallbacksHandler);
         }
@@ -196,10 +197,18 @@ StreamBluetooth::~StreamBluetooth() {
 // static
 bool StreamBluetooth::checkConfigParams(const PcmConfiguration& pcmConfig,
                                         const AudioConfigBase& config) {
-    if ((int)config.sampleRate != pcmConfig.sampleRateHz) {
-        LOG(ERROR) << __func__ << ": sample rate mismatch, stream value=" << config.sampleRate
-                   << ", BT HAL value=" << pcmConfig.sampleRateHz;
-        return false;
+    if (config.sampleRate != pcmConfig.sampleRateHz) {
+        if (config.sampleRate != kSamplingFrequency8000 &&
+            config.sampleRate != kSamplingFrequency16000 &&
+            config.sampleRate != kSamplingFrequency32000 &&
+            config.sampleRate != kSamplingFrequency44100 &&
+            config.sampleRate != kSamplingFrequency48000) {
+            LOG(ERROR) << __func__ << ": sample rate mismatch, stream value=" << config.sampleRate
+                       << ", BT HAL value=" << pcmConfig.sampleRateHz;
+            return false;
+        }
+        LOG(INFO) << __func__ << ": sample rate mismatch allowed for resampling, stream value="
+                  << config.sampleRate << ", BT HAL value=" << pcmConfig.sampleRateHz;
     }
     const auto channelCount =
             aidl::android::hardware::audio::common::getChannelCount(config.channelMask);
