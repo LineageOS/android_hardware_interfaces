@@ -513,6 +513,8 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @VsrTest(requirements = {"VSR-5.4-031"})
     public void testAccessory() throws Exception {
         assumeUsbDeviceModeSupported();
+        Assume.assumeTrue(
+                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
         // This requirement is only mandatory for devices launching with VSR level 202604 or higher.
         // Older devices are checked and a warning logged if failing, but the test is then skipped.
         try {
