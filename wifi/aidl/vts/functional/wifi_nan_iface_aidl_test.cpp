@@ -1020,11 +1020,27 @@ TEST_P(WifiNanIfaceAidlTest, StartSuspendResumeOnPublishRequest) {
     ASSERT_TRUE(receivedCallback(NOTIFY_START_PUBLISH_RESPONSE));
     ASSERT_EQ(id_, inputCmdId + 2);
     ASSERT_EQ(status_.status, NanStatusCode::SUCCESS);
-    // Without NDP, suspend and resume should fail.
+    // Without NDP, suspend and resume should fail. Either sync return or async
+    // callback with failure status.
+    callback_event_bitmap_ = 0;
     status = wifi_nan_iface_->suspendRequest(inputCmdId + 3, session_id_);
-    ASSERT_FALSE(status.isOk());
+    if (status.isOk()) {
+      // If status is Ok, wait for the failure callback.
+      ASSERT_EQ(std::cv_status::no_timeout, wait(NOTIFY_SUSPEND_RESPONSE));
+      ASSERT_TRUE(receivedCallback(NOTIFY_SUSPEND_RESPONSE));
+      ASSERT_EQ(id_, inputCmdId + 3);
+      ASSERT_NE(status_.status, NanStatusCode::SUCCESS);
+    }
+
+    callback_event_bitmap_ = 0;
     status = wifi_nan_iface_->resumeRequest(inputCmdId + 4, session_id_);
-    ASSERT_FALSE(status.isOk());
+    if (status.isOk()) {
+      // If status is Ok, wait for the failure callback.
+      ASSERT_EQ(std::cv_status::no_timeout, wait(NOTIFY_RESUME_RESPONSE));
+      ASSERT_TRUE(receivedCallback(NOTIFY_RESUME_RESPONSE));
+      ASSERT_EQ(id_, inputCmdId + 4);
+      ASSERT_NE(status_.status, NanStatusCode::SUCCESS);
+    }
 }
 
 /*
@@ -1074,11 +1090,27 @@ TEST_P(WifiNanIfaceAidlTest, StartSuspendResumeOnSubscribeRequest) {
     ASSERT_TRUE(receivedCallback(NOTIFY_START_SUBSCRIBE_RESPONSE));
     ASSERT_EQ(id_, inputCmdId + 2);
     ASSERT_EQ(status_.status, NanStatusCode::SUCCESS);
-    // Without NDP, suspend and resume should fail.
+    // Without NDP, suspend and resume should fail. Either sync return or async
+    // callback with failure status.
+    callback_event_bitmap_ = 0;
     status = wifi_nan_iface_->suspendRequest(inputCmdId + 3, session_id_);
-    ASSERT_FALSE(status.isOk());
+    if (status.isOk()) {
+      // If status is Ok, wait for the failure callback.
+      ASSERT_EQ(std::cv_status::no_timeout, wait(NOTIFY_SUSPEND_RESPONSE));
+      ASSERT_TRUE(receivedCallback(NOTIFY_SUSPEND_RESPONSE));
+      ASSERT_EQ(id_, inputCmdId + 3);
+      ASSERT_NE(status_.status, NanStatusCode::SUCCESS);
+    }
+
+    callback_event_bitmap_ = 0;
     status = wifi_nan_iface_->resumeRequest(inputCmdId + 4, session_id_);
-    ASSERT_FALSE(status.isOk());
+    if (status.isOk()) {
+      // If status is Ok, wait for the failure callback.
+      ASSERT_EQ(std::cv_status::no_timeout, wait(NOTIFY_RESUME_RESPONSE));
+      ASSERT_TRUE(receivedCallback(NOTIFY_RESUME_RESPONSE));
+      ASSERT_EQ(id_, inputCmdId + 4);
+      ASSERT_NE(status_.status, NanStatusCode::SUCCESS);
+    }
 }
 
 /*
