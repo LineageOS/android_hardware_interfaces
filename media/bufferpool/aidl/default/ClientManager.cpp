@@ -84,6 +84,21 @@ public:
 
     void cleanUp(bool clearCache = false);
 
+    BufferPoolStatus enableCaching(
+            const ConnectionId connectionId,
+            const std::string &cacheName,
+            std::shared_ptr<BufferPoolCacheKey> *key);
+
+    BufferPoolStatus updateCache(
+            const std::shared_ptr<BufferPoolData> &buffer,
+            const std::shared_ptr<BufferPoolCacheKey> &key,
+            const std::shared_ptr<BufferPoolCachedItem> &item);
+
+    BufferPoolStatus getCache(
+            const std::shared_ptr<BufferPoolData> &buffer,
+            const std::shared_ptr<BufferPoolCacheKey> &key,
+            std::shared_ptr<BufferPoolCachedItem> *item);
+
 private:
     // In order to prevent deadlock between multiple locks,
     // always lock ClientCache.lock before locking ActiveClients.lock.
@@ -109,7 +124,12 @@ private:
                 mClients;
         std::map<uint32_t, ConnectionId> mConIds;
         uint32_t mCurConIdKey = 0;
+
+        std::map<std::shared_ptr<BufferPoolCacheKey>, ConnectionId> mConIdsForCache;
+        std::map<ConnectionId,
+                std::map<std::string, std::shared_ptr<BufferPoolCacheKey>>> mCacheKeys;
     } mActive;
+
 
     std::shared_ptr<Observer> mObserver;
 
@@ -117,6 +137,9 @@ private:
 
     void removeClient(uint32_t key);
     static void onAccessorDied(void *cookie);
+
+    // should have mActive.mMutex being held.
+    void removeCacheKeyLocked(ConnectionId connectionId);
 };
 
 ClientManager::Impl::Impl()
@@ -287,6 +310,7 @@ BufferPoolStatus ClientManager::Impl::close(ConnectionId connectionId) {
         std::shared_ptr<BufferPoolClient> closing = it->second;
         mActive.mClients.erase(connectionId);
         mActive.mConIds.erase(closing->getKey());
+        removeCacheKeyLocked(connectionId);
         for (auto cit = mCache.mClients.begin(); cit != mCache.mClients.end();) {
             // clean up dead client caches
             std::shared_ptr<IAccessor> cAccessor = cit->first.lock();
@@ -417,11 +441,13 @@ void ClientManager::Impl::cleanUp(bool clearCache) {
         for (auto it = mActive.mClients.begin(); it != mActive.mClients.end();) {
             if (!it->second->isActive(&lastTransactionMs, clearCache)) {
                 if (lastTransactionMs + kClientTimeoutMs < now) {
+                    ConnectionId conId = it->first;
                     std::shared_ptr<IAccessor> accessor;
                     it->second->getAccessor(&accessor);
                     uint32_t key = it->second->getKey();
                     mActive.mConIds.erase(key);
                     it = mActive.mClients.erase(it);
+                    removeCacheKeyLocked(conId);
                     ++cleaned;
                     continue;
                 }
@@ -442,6 +468,76 @@ void ClientManager::Impl::cleanUp(bool clearCache) {
     }
 }
 
+BufferPoolStatus ClientManager::Impl::enableCaching(const ConnectionId connectionId,
+        const std::string &cacheName,
+        std::shared_ptr<BufferPoolCacheKey> *key) {
+
+    std::lock_guard<std::mutex> lock(mActive.mMutex);
+    auto it = mActive.mClients.find(connectionId);
+    if (it == mActive.mClients.end()) {
+        ALOGE("The connection(%lld) does not exitst", (long long)connectionId);
+        return ResultStatus::CRITICAL_ERROR;
+    }
+
+    auto keyIt = mActive.mCacheKeys.find(connectionId);
+    if (keyIt != mActive.mCacheKeys.end() &&
+            keyIt->second.find(cacheName) != keyIt->second.end()) {
+        return ResultStatus::ALREADY_EXISTS;
+    }
+
+    *key = std::make_shared<BufferPoolCacheKey>();
+
+    // register cacheName and key
+    mActive.mCacheKeys[connectionId].emplace(cacheName, *key);
+    // register connection(Id)
+    mActive.mConIdsForCache.emplace(*key, connectionId);
+
+    return ResultStatus::OK;
+}
+
+BufferPoolStatus ClientManager::Impl::updateCache(
+        const std::shared_ptr<BufferPoolData> &buffer,
+        const std::shared_ptr<BufferPoolCacheKey> &key,
+        const std::shared_ptr<BufferPoolCachedItem> &item) {
+    std::shared_ptr<BufferPoolClient> client;
+    {
+        std::lock_guard<std::mutex> lock(mActive.mMutex);
+        auto it = mActive.mConIdsForCache.find(key);
+        if (it == mActive.mConIdsForCache.end()) {
+            return ResultStatus::NOT_FOUND;
+        }
+        ConnectionId conId = it->second;
+        auto clientIt = mActive.mClients.find(conId);
+        if (clientIt == mActive.mClients.end()) {
+            return ResultStatus::CRITICAL_ERROR;
+        }
+        client = clientIt->second;
+    }
+
+    return client->updateCache(buffer, key, item);
+}
+
+BufferPoolStatus ClientManager::Impl::getCache(
+        const std::shared_ptr<BufferPoolData> &buffer,
+        const std::shared_ptr<BufferPoolCacheKey> &key,
+        std::shared_ptr<BufferPoolCachedItem> *item) {
+    std::shared_ptr<BufferPoolClient> client;
+    {
+        std::lock_guard<std::mutex> lock(mActive.mMutex);
+        auto it = mActive.mConIdsForCache.find(key);
+        if (it == mActive.mConIdsForCache.end()) {
+            return ResultStatus::NOT_FOUND;
+        }
+        ConnectionId conId = it->second;
+        auto clientIt = mActive.mClients.find(conId);
+        if (clientIt == mActive.mClients.end()) {
+            return ResultStatus::CRITICAL_ERROR;
+        }
+        client = clientIt->second;
+    }
+    return client->getCache(buffer, key, item);
+}
+
 void ClientManager::Impl::removeClient(uint32_t key) {
     std::lock_guard<std::mutex> lock(mActive.mMutex);
     auto it = mActive.mConIds.find(key);
@@ -449,6 +545,18 @@ void ClientManager::Impl::removeClient(uint32_t key) {
         ConnectionId id = it->second;
         mActive.mClients.erase(id);
         mActive.mConIds.erase(it);
+
+        removeCacheKeyLocked(id);
+    }
+}
+
+void ClientManager::Impl::removeCacheKeyLocked(ConnectionId connectionId) {
+    auto keys = mActive.mCacheKeys.find(connectionId);
+    if (keys != mActive.mCacheKeys.end()) {
+        for (auto keyIt = keys->second.begin(); keyIt != keys->second.end(); ++keyIt) {
+            mActive.mConIdsForCache.erase(keyIt->second);
+        }
+        mActive.mCacheKeys.erase(keys);
     }
 }
 
@@ -559,34 +667,30 @@ BufferPoolStatus ClientManager::postSend(
 BufferPoolStatus ClientManager::enableCaching(
         const ConnectionId connectionId, const std::string &cacheName,
         std::shared_ptr<BufferPoolCacheKey> *key) {
-    // TODO
-    (void)connectionId;
-    (void)cacheName;
-    (void)key;
+    if (mImpl) {
+        return mImpl->enableCaching(connectionId, cacheName, key);
+    }
     return ResultStatus::CRITICAL_ERROR;
 }
-
 
 BufferPoolStatus ClientManager::updateCache(
         const std::shared_ptr<BufferPoolData> &buffer,
         const std::shared_ptr<BufferPoolCacheKey> &key,
         const std::shared_ptr<BufferPoolCachedItem> &item) {
-    // TODO
-    (void)buffer;
-    (void)key;
-    (void)item;
-    return ResultStatus::NOT_FOUND;
+    if (mImpl) {
+        return mImpl->updateCache(buffer, key, item);
+    }
+    return ResultStatus::CRITICAL_ERROR;
 }
 
 BufferPoolStatus ClientManager::getCache(
         const std::shared_ptr<BufferPoolData> &buffer,
         const std::shared_ptr<BufferPoolCacheKey> &key,
         std::shared_ptr<BufferPoolCachedItem> *item) {
-    // TODO
-    (void)buffer;
-    (void)key;
-    (void)item;
-    return ResultStatus::NOT_FOUND;
+    if (mImpl && item) {
+        return mImpl->getCache(buffer, key, item);
+    }
+    return ResultStatus::CRITICAL_ERROR;
 }
 
 void ClientManager::cleanUp() {
