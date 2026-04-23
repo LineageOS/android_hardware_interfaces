@@ -145,6 +145,8 @@ class BluetoothAudioPortMock : public BluetoothAudioPort {
 
     void setCallbacks(const std::shared_ptr<BluetoothAudioPortCallbacks>& /*callbacks*/) override {}
 
+    void setStreamSampleRate(uint32_t /*rate*/) override {}
+
   private:
     static std::set<AudioDeviceDescription> mInstances;
 

@@ -29,6 +29,13 @@
 
 namespace aidl::android::hardware::audio::core {
 
+constexpr int32_t kSamplingFrequency8000 = 8000;
+constexpr int32_t kSamplingFrequency16000 = 16000;
+constexpr int32_t kSamplingFrequency24000 = 24000;
+constexpr int32_t kSamplingFrequency32000 = 32000;
+constexpr int32_t kSamplingFrequency44100 = 44100;
+constexpr int32_t kSamplingFrequency48000 = 48000;
+
 class PortCallbacksHandler : public ::android::bluetooth::audio::aidl::BluetoothAudioPortCallbacks {
   public:
     explicit PortCallbacksHandler(std::shared_ptr<IStreamOutEventCallback> streamCallback)

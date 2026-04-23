@@ -17,7 +17,10 @@
 #pragma once
 
 #include <condition_variable>
+#include <cstddef>
+#include <cstdint>
 #include <mutex>
+#include <vector>
 
 #include <android-base/thread_annotations.h>
 #include <audio_utils/resampler.h>
@@ -83,12 +86,16 @@ class BluetoothAudioPortAidl : public BluetoothAudioPort {
 
     std::string getSessionNameForDebug() const override;
 
+    void setStreamSampleRate(uint32_t rate) override { mStreamSampleRate = rate; }
+
   protected:
     uint16_t mCookie;
     BluetoothStreamState mState GUARDED_BY(mCvMutex);
     // WR to support Mono: True if fetching Stereo and mixing into Mono
     bool mIsStereoToMono = false;
-    uint32_t mResampleRatio = 0;
+    uint32_t mChannelCount = 1;
+    double mResampleRatio = 0;
+    uint32_t mStreamSampleRate = 0;
     using Resampler = std::unique_ptr<struct resampler_itfe, decltype(&release_resampler)>;
     Resampler mResampler = {nullptr, nullptr};
     std::shared_ptr<BluetoothAudioPortCallbacks> mCallbacks GUARDED_BY(mCvMutex);
