@@ -109,7 +109,6 @@ class AudioCoreConfig : public testing::TestWithParam<std::string> {
             case AudioStreamType::SYS_RESERVED_DEFAULT:
             case AudioStreamType::SYS_RESERVED_REROUTING:
             case AudioStreamType::SYS_RESERVED_PATCH:
-            case AudioStreamType::CALL_ASSISTANT:
                 return true;
             default:
                 return false;
