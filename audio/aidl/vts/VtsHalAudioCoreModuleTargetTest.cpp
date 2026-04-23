@@ -5866,7 +5866,7 @@ class AudioStreamIo : public AudioCoreModuleBase,
                 (!isNonBlocking && streamType == StreamTypeFilter::ASYNC) ||
                 (!(isOffload && isNonBlocking) && (streamType == StreamTypeFilter::OFFLOAD ||
                                                    streamType == StreamTypeFilter::PCM_OFFLOAD)) ||
-                (isMmap && streamType == StreamTypeFilter::PCM_OFFLOAD)) {
+                ((isEncoded || isMmap) && streamType == StreamTypeFilter::PCM_OFFLOAD)) {
                 continue;
             }
             const auto configBase = AudioConfigBase{portConfig.sampleRate->value,
