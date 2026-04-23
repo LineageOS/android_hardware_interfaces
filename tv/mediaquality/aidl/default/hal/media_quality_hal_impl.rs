@@ -22,7 +22,7 @@ use android_hardware_tv_mediaquality::aidl::android::hardware::tv::mediaquality:
     AmbientBacklightSettings::AmbientBacklightSettings,
     CommonParamCapability::CommonParamCapability,
     IPictureProfileAdjustmentListener::IPictureProfileAdjustmentListener,
-    IPictureProfileChangedListener::IPictureProfileChangedListener,
+    IPictureProfileChangedListener::{BnPictureProfileChangedListener, IPictureProfileChangedListener},
     ParamCapability::ParamCapability,
     ParameterName::ParameterName,
     PictureParameter::PictureParameter,
@@ -30,7 +30,7 @@ use android_hardware_tv_mediaquality::aidl::android::hardware::tv::mediaquality:
     PanelTechnologyType::PanelTechnologyType,
     PictureProfile::PictureProfile,
     ISoundProfileAdjustmentListener::ISoundProfileAdjustmentListener,
-    ISoundProfileChangedListener::ISoundProfileChangedListener,
+    ISoundProfileChangedListener::{BnSoundProfileChangedListener, ISoundProfileChangedListener},
     SoundParameter::SoundParameter,
     SoundParameters::SoundParameters,
     SoundProfile::SoundProfile,
@@ -43,12 +43,30 @@ use android_hardware_tv_mediaquality::aidl::android::hardware::tv::mediaquality:
     DtsVirtualXCapabilities::DtsVirtualXCapabilities,
     DtsVirtualX::DtsVirtualX,
 };
-use binder::{Interface, Strong};
+use binder::{Interface, Strong, BinderFeatures};
 use binder::ExceptionCode;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+
+struct PictureProfileChangedListener;
+impl Interface for PictureProfileChangedListener {}
+impl IPictureProfileChangedListener for PictureProfileChangedListener {
+    fn onPictureProfileChanged(&self, _profile: &PictureProfile) -> binder::Result<()> {
+        Ok(())
+    }
+}
+
+struct SoundProfileChangedListener;
+impl Interface for SoundProfileChangedListener {}
+impl ISoundProfileChangedListener for SoundProfileChangedListener {
+    fn onSoundProfileChanged(&self, _profile: &SoundProfile) -> binder::Result<()> {
+        Ok(())
+    }
+}
+
 /// Defined so we can implement the IMediaQuality AIDL interface.
+
 pub struct MediaQualityService {
     callback: Arc<Mutex<Option<Strong<dyn IMediaQualityCallback>>>>,
     ambient_backlight_supported: Arc<Mutex<bool>>,
@@ -93,8 +111,18 @@ impl MediaQualityService {
             auto_aq_enabled: Arc::new(Mutex::new(false)),
             picture_profile_adjustment_listener: Arc::new(Mutex::new(None)),
             sound_profile_adjustment_listener: Arc::new(Mutex::new(None)),
-            picture_profile_changed_listener: Arc::new(Mutex::new(None)),
-            sound_profile_changed_listener: Arc::new(Mutex::new(None)),
+            picture_profile_changed_listener: Arc::new(Mutex::new(Some(
+                BnPictureProfileChangedListener::new_binder(
+                    PictureProfileChangedListener,
+                    BinderFeatures::default(),
+                )
+            ))),
+            sound_profile_changed_listener: Arc::new(Mutex::new(Some(
+                BnSoundProfileChangedListener::new_binder(
+                    SoundProfileChangedListener,
+                    BinderFeatures::default(),
+                )
+            ))),
             equalizer_capabilities: Arc::new(Mutex::new(EqualizerCapabilities {
                 minLevelDb: -1200,
                 maxLevelDb: 1200,
@@ -300,7 +328,7 @@ impl IMediaQuality for MediaQualityService {
     fn getPictureProfileListener(&self) -> binder::Result<binder::Strong<dyn IPictureProfileChangedListener>> {
         println!("getPictureProfileListener");
         let listener = self.picture_profile_changed_listener.lock().unwrap();
-        Ok(listener.clone().expect("NONE"))
+        listener.clone().ok_or(binder::StatusCode::UNKNOWN_ERROR.into())
     }
 
     fn setPictureProfileAdjustmentListener(
@@ -330,7 +358,8 @@ impl IMediaQuality for MediaQualityService {
     }
 
     fn setMutedColor(&self, color: i32) -> binder::Result<()> {
-        println!("setMutedColor called with color: {}", color);
+        log::info!("HAL: setMutedColor called with color: {:#08X}", color);
+        println!("setMutedColor called with color: {:#08X}", color);
         Ok(())
     }
 
