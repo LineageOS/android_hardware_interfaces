@@ -1204,7 +1204,8 @@ ndk::ScopedAStatus Module::setAudioPatch(const AudioPatch& in_requested, AudioPa
     AudioPatch oldPatch{};
     if (existing == patches.end()) {
         _aidl_return->id = getConfig().nextPatchId++;
-        patches.push_back(*_aidl_return);
+        patches.push_back(*_aidl_return);  // May invalidate iterators.
+        existing = patches.end();
     } else {
         oldPatch = *existing;
         *existing = *_aidl_return;
@@ -1215,6 +1216,7 @@ ndk::ScopedAStatus Module::setAudioPatch(const AudioPatch& in_requested, AudioPa
         mPatches = std::move(*patchesBackup);
         if (existing == patches.end()) {
             patches.pop_back();
+            existing = patches.end();
         } else {
             *existing = oldPatch;
         }
@@ -1390,7 +1392,8 @@ ndk::ScopedAStatus Module::setAudioPortConfigImpl(
 
     if (existing == configs.end() && requestedIsValid && requestedIsFullySpecified) {
         out_suggested->id = getConfig().nextPortId++;
-        configs.push_back(*out_suggested);
+        configs.push_back(*out_suggested);  // May invalidate iterators.
+        existing = configs.end();
         *applied = true;
         LOG(DEBUG) << __func__ << ": " << mType << ": created new port config "
                    << out_suggested->toString();
