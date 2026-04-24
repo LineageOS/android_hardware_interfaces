@@ -124,6 +124,22 @@ HalPacket BuildEnableMode0ChannelMapCommand(uint16_t connection_handle, uint8_t 
     return command;
 }
 
+HalPacket BuildEnablePreferredConnectionIntervalForHandleCommand(uint16_t connection_handle,
+                                                                 uint8_t action) {
+    HalPacket command;
+    command.resize(1 + 3 + kHciVscEnablePreferredConnectionIntervalForHandleParamLength);
+    command[0] = static_cast<uint8_t>(HciPacketType::kCommand);
+    command[1] = kHciVscSpecialRangingSettingOpcode & 0xff;
+    command[2] = (kHciVscSpecialRangingSettingOpcode >> 8u) & 0xff;
+    command[3] = kHciVscEnablePreferredConnectionIntervalForHandleParamLength;
+    command[4] = kHciVscEnablePreferredConnectionIntervalForHandleSubOpCode;
+    command[5] = connection_handle & 0xff;
+    command[6] = (connection_handle >> 8u) & 0xff;
+    command[7] = action;
+
+    return command;
+}
+
 HalPacket BuildSetEventMaskForConnectionCommand(uint16_t connection_handle, uint32_t event_mask) {
     /* Bit masks format:
         Bit 0: LE CS Subevent Result event
