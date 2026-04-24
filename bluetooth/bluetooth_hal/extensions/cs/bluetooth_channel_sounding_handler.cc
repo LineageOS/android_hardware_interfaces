@@ -269,6 +269,14 @@ bool BluetoothChannelSoundingHandler::OpenSession(
         SendCommand(command);
     }
 
+    if (IsFeatureSupported(CsFeature::kPreferredConnectionIntervalForHandle)) {
+        LOG(INFO) << __func__ << ": Enable Preferred Connection Interval For Handle: 0x" << std::hex
+                  << std::setw(4) << std::setfill('0') << in_params.aclHandle;
+        HalPacket command = BuildEnablePreferredConnectionIntervalForHandleCommand(
+                static_cast<uint16_t>(in_params.aclHandle), kCommandValueAddToList);
+        SendCommand(command);
+    }
+
 #ifdef USE_RANGING_V1
     *return_value = std::static_pointer_cast<BluetoothChannelSoundingSessionV1>(session);
 #elif USE_RANGING_V2
@@ -438,6 +446,35 @@ void BluetoothChannelSoundingHandler::OnCommandCallback(const HalPacket& packet)
             return;
         }
 
+        uint32_t capability = 0;
+        for (int i = 0; i < kCommandCompleteReadLocalCapabilityValueLength; i++) {
+            capability |=
+                    static_cast<uint32_t>(packet[kCommandCompleteReadLocalCapabilityOffset + i])
+                    << (8 * i);
+        }
+
+        LOG(INFO) << "[CS Capability Report] Raw Value: 0x" << std::hex << std::setw(8)
+                  << std::setfill('0') << capability;
+        LOG(INFO) << " - Bit 0 (1-sided PCT): "
+                  << ((capability & static_cast<uint8_t>(CsFeature::kInlinePct)) ? "YES" : "NO");
+        LOG(INFO) << " - Bit 1 (mode-0 channel map): "
+                  << ((capability & static_cast<uint8_t>(CsFeature::kMode0ChannelMap)) ? "YES"
+                                                                                       : "NO");
+        LOG(INFO) << " - Bit 2 (Preferred connection interval): "
+                  << ((capability & static_cast<uint8_t>(CsFeature::kPreferredConnectionInterval))
+                              ? "YES"
+                              : "NO");
+        LOG(INFO) << " - Bit 3 (Preferred sniff interval): "
+                  << ((capability & static_cast<uint8_t>(CsFeature::kPreferredSniffInterval))
+                              ? "YES"
+                              : "NO");
+        LOG(INFO) << " - Bit 4 (Preferred connection interval for handle): "
+                  << ((capability &
+                       static_cast<uint8_t>(CsFeature::kPreferredConnectionIntervalForHandle))
+                              ? "YES"
+                              : "NO");
+        LOG(INFO) << " - Bit 5 (Reserved): " << ((capability & 0x20) ? "YES" : "NO");
+
         std::lock_guard<std::mutex> lock(local_cap_mtx_);
 
         local_capabilities_.clear();
@@ -522,5 +559,19 @@ void BluetoothChannelSoundingHandler::OnBluetoothDisabled() {
     std::lock_guard<std::mutex> lock(local_cap_mtx_);
     local_capabilities_.clear();
 };
+
+bool BluetoothChannelSoundingHandler::IsFeatureSupported(CsFeature feature) {
+    std::lock_guard<std::mutex> lock(local_cap_mtx_);
+    if (local_capabilities_.size() < kCommandCompleteReadLocalCapabilityValueLength) {
+        return false;
+    }
+
+    uint32_t capability = 0;
+    for (int i = 0; i < kCommandCompleteReadLocalCapabilityValueLength; i++) {
+        capability |= static_cast<uint32_t>(local_capabilities_[i]) << (8 * i);
+    }
+
+    return (capability & static_cast<uint32_t>(feature)) != 0;
+}
 
 }  // namespace bluetooth_hal::extensions::cs

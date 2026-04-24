@@ -30,6 +30,7 @@
 #include "aidl/android/hardware/bluetooth/ranging/IBluetoothChannelSoundingSessionCallback.h"
 #include "aidl/android/hardware/bluetooth/ranging/SessionType.h"
 #include "aidl/android/hardware/bluetooth/ranging/VendorSpecificData.h"
+#include "bluetooth_hal/extensions/cs/bluetooth_channel_sounding_util.h"
 #include "bluetooth_hal/hal_packet.h"
 #include "bluetooth_hal/hci_monitor.h"
 #include "bluetooth_hal/hci_router_client.h"
@@ -93,6 +94,7 @@ class BluetoothChannelSoundingHandler : public ::bluetooth_hal::hci::HciRouterCl
 
     void HandleCsSubevent(const ::bluetooth_hal::hci::HalPacket& packet);
     void HandleCsProcedureEnableCompleteEvent(const ::bluetooth_hal::hci::HalPacket& packet);
+    bool IsFeatureSupported(CsFeature feature);
 
     ::bluetooth_hal::hci::HciBleMetaEventMonitor cs_data_subevent_monitor_;
     ::bluetooth_hal::hci::HciBleMetaEventMonitor cs_procedure_enable_subevent_monitor_;
