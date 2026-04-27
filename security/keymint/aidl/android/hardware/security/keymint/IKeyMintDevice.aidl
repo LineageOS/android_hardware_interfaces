@@ -494,6 +494,26 @@ interface IKeyMintDevice {
      *     5. Perform the equivalent of calling importKey(keyParams, keyFormat, keyData), except
      *        that the origin tag should be set to SECURELY_IMPORTED.
      *
+     * If the wrapped key is intended to be authentication-bound, then the authentication parameters
+     * should be specified by a combination of the keyParams information in the KeyDescription, and
+     * the passwordSid and biometricSid arguments to importWrappedKey:
+     *
+     * - The userAuthType field in the AuthorizationList specifies the types of user authenticators
+     *   that may be used to authorize use of the imported key.
+     * - The authTimeout field in the AuthorizationList, if present, specifies the time in seconds
+     *   for which the imported key is authorized for use, after user authentication.
+     * - The userSecureId field in the AuthorizationList acts as a bitmask to specify which secure
+     *   ID (SID) values should be bound to the imported key:
+     *   - If the HardwareAuthenticatorType::PASSWORD bit is set in the userSecureId value, the
+     *     key should be bound to the passwordSid argument of importWrappedKey.
+     *   - If the HardwareAuthenticatorType::FINGERPRINT bit is set in the userSecureId value, the
+     *     key should be bound to the biometricSid argument of importWrappedKey.
+     *   - If userSecureId is set to HardwareAuthenticatorType::NONE, then passwordSid and
+     *     biometricSid arguments should be ignored.
+     *   - If userSecureId is set to HardwareAuthenticatorType::ANY, then the key should be bound
+     *     to the passwordSid argument because biometric auth tokens contain both password and
+     *     fingerprint SIDs, while password auth tokens only contain the password SID.
+     *
      * @param wrappingKeyBlob The opaque key descriptor returned by generateKey() or importKey().
      *        This key must have been created with Purpose::WRAP_KEY.
      *
