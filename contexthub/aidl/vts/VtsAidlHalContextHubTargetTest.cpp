@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#define LOG_TAG "VtsContextHubTest"
+
 #include <aidl/Gtest.h>
 #include <aidl/Vintf.h>
 
@@ -107,16 +109,21 @@ constexpr int64_t kDefaultHubId = 1;
 
 class TestEndpointCallback : public BnEndpointCallback {
   public:
-    ScopedAStatus onEndpointStarted(const std::vector<EndpointInfo>& /* endpointInfos */) override {
+    ScopedAStatus onEndpointStarted(const std::vector<EndpointInfo>& endpointInfos) override {
+        ALOGV("onEndpointStarted with %zu endpoints", endpointInfos.size());
         return ScopedAStatus::ok();
     }
 
-    ScopedAStatus onEndpointStopped(const std::vector<EndpointId>& /* endpointIds */,
-                                    Reason /* reason */) override {
+    ScopedAStatus onEndpointStopped(const std::vector<EndpointId>& endpointIds,
+                                    Reason reason) override {
+        ALOGV("onEndpointStopped with %zu endpoints, reason: %d", endpointIds.size(),
+              static_cast<int>(reason));
         return ScopedAStatus::ok();
     }
 
-    ScopedAStatus onMessageReceived(int32_t /* sessionId */, const Message& message) override {
+    ScopedAStatus onMessageReceived(int32_t sessionId, const Message& message) override {
+        ALOGV("onMessageReceived for sessionId %d, message type %" PRId32 ", size %zu", sessionId,
+              message.type, message.content.size());
         {
             std::unique_lock<std::mutex> lock(mMutex);
             mMessages.push_back(message);
@@ -125,23 +132,32 @@ class TestEndpointCallback : public BnEndpointCallback {
         return ScopedAStatus::ok();
     }
 
-    ScopedAStatus onMessageDeliveryStatusReceived(
-            int32_t /* sessionId */, const MessageDeliveryStatus& /* msgStatus */) override {
+    ScopedAStatus onMessageDeliveryStatusReceived(int32_t sessionId,
+                                                  const MessageDeliveryStatus& msgStatus) override {
+        ALOGV("onMessageDeliveryStatusReceived for sessionId %d, sequenceNumber %" PRId32
+              ", errorCode %d",
+              sessionId, msgStatus.messageSequenceNumber, static_cast<int>(msgStatus.errorCode));
         return ScopedAStatus::ok();
     }
 
     ScopedAStatus onEndpointSessionOpenRequest(
-            int32_t /* sessionId */, const EndpointId& /* destination */,
-            const EndpointId& /* initiator */,
-            const std::optional<std::string>& /* serviceDescriptor */) override {
+            int32_t sessionId, const EndpointId& destination, const EndpointId& initiator,
+            const std::optional<std::string>& serviceDescriptor) override {
+        ALOGV("onEndpointSessionOpenRequest: sessionId %d, destination %" PRId64 ":%" PRId64
+              ", initiator %" PRId64 ":%" PRId64 ", service: %s",
+              sessionId, destination.hubId, destination.id, initiator.hubId, initiator.id,
+              serviceDescriptor.value_or("n/a").c_str());
         return ScopedAStatus::ok();
     }
 
-    ScopedAStatus onCloseEndpointSession(int32_t /* sessionId */, Reason /* reason */) override {
+    ScopedAStatus onCloseEndpointSession(int32_t sessionId, Reason reason) override {
+        ALOGV("onCloseEndpointSession: sessionId %d, reason %d", sessionId,
+              static_cast<int>(reason));
         return ScopedAStatus::ok();
     }
 
-    ScopedAStatus onEndpointSessionOpenComplete(int32_t /* sessionId */) override {
+    ScopedAStatus onEndpointSessionOpenComplete(int32_t sessionId) override {
+        ALOGV("onEndpointSessionOpenComplete for sessionId %d", sessionId);
         {
             std::unique_lock<std::mutex> lock(mMutex);
             mWasOnEndpointSessionOpenCompleteCalled = true;
@@ -214,6 +230,10 @@ class TestEndpointCallback : public BnEndpointCallback {
 
     ScopedAStatus onDataFlowHostSinkRegistered(
             const DataFlowSinkRegistrationParams& params) override {
+        ALOGV("onDataFlowHostSinkRegistered: sourceId %" PRId64 ":%" PRId64 ", sinkId %" PRId64
+              ":%" PRId64 ", sessionId %d",
+              params.sourceId.hubId, params.sourceId.id, params.sinkId.hubId, params.sinkId.id,
+              params.sessionId);
         std::unique_lock<std::mutex> lock(mMutex);
         mSinkContext = deepCopyDataFlowSinkContext(params.context);
         mSourceId = params.sourceId;
@@ -224,8 +244,13 @@ class TestEndpointCallback : public BnEndpointCallback {
     }
 
     ScopedAStatus onDataFlowOffloadEndpointUnregistered(
-            const DataFlowId& /*dataFlowId*/, const EndpointId& /*endpointId*/,
-            const std::vector<EndpointId>& /*destinationIds*/) override {
+            const DataFlowId& dataFlowId, const EndpointId& endpointId,
+            const std::vector<EndpointId>& destinationIds) override {
+        ALOGV("onDataFlowOffloadEndpointUnregistered: dataFlowId %" PRId64
+              ":%d"
+              ", endpointId %" PRId64 ":%" PRId64 ", %zu destinations",
+              dataFlowId.hubId, dataFlowId.id, endpointId.hubId, endpointId.id,
+              destinationIds.size());
         // VTS tests act as the host side and no need to implement this function.
         return ScopedAStatus::ok();
     }
@@ -256,10 +281,19 @@ class TestEndpointCallback : public BnEndpointCallback {
 class ContextHubAidl : public testing::TestWithParam<std::tuple<std::string, int32_t>> {
   public:
     void SetUp() override {
+        const ::testing::TestInfo* const test_info =
+                ::testing::UnitTest::GetInstance()->current_test_info();
+        ALOGI("VTS: Starting test %s.%s", test_info->test_suite_name(), test_info->name());
         std::string serviceName = std::get<0>(GetParam());
         SpAIBinder binder(AServiceManager_waitForService(serviceName.c_str()));
         mContextHub = IContextHub::fromBinder(binder);
         ASSERT_NE(mContextHub, nullptr);
+    }
+
+    void TearDown() override {
+        const ::testing::TestInfo* const test_info =
+                ::testing::UnitTest::GetInstance()->current_test_info();
+        ALOGI("VTS: Finished test %s.%s", test_info->test_suite_name(), test_info->name());
     }
 
     uint32_t getHubId() { return std::get<1>(GetParam()); }
@@ -272,6 +306,9 @@ class ContextHubAidl : public testing::TestWithParam<std::tuple<std::string, int
 class ContextHubEndpointAidl : public testing::TestWithParam<std::string> {
   public:
     void SetUp() override {
+        const ::testing::TestInfo* const test_info =
+                ::testing::UnitTest::GetInstance()->current_test_info();
+        ALOGI("VTS: Starting test %s.%s", test_info->test_suite_name(), test_info->name());
         std::string serviceName = GetParam();
         SpAIBinder binder(AServiceManager_waitForService(serviceName.c_str()));
         mContextHub = IContextHub::fromBinder(binder);
@@ -281,6 +318,9 @@ class ContextHubEndpointAidl : public testing::TestWithParam<std::string> {
 
     void TearDown() override {
         if (mHubInterface) mHubInterface->unregister();
+        const ::testing::TestInfo* const test_info =
+                ::testing::UnitTest::GetInstance()->current_test_info();
+        ALOGI("VTS: Finished test %s.%s", test_info->test_suite_name(), test_info->name());
     }
 
     ScopedAStatus registerHub(int64_t id, std::shared_ptr<IEndpointCommunication>* hubInterface) {
@@ -326,12 +366,16 @@ class ContextHubEndpointAidlWithTestMode : public ContextHubEndpointAidl {
 
 TEST_P(ContextHubEndpointAidl, TestGetHubs) {
     std::vector<ContextHubInfo> hubs;
-    ASSERT_TRUE(mContextHub->getContextHubs(&hubs).isOk());
+    ScopedAStatus status = mContextHub->getContextHubs(&hubs);
+    if (!status.isOk()) {
+        ALOGE("TestGetHubs failed: %s", status.getDescription().c_str());
+    }
+    ASSERT_TRUE(status.isOk());
 
-    ALOGD("System reports %zu hubs", hubs.size());
+    ALOGV("System reports %zu hubs", hubs.size());
 
     for (const ContextHubInfo& hub : hubs) {
-        ALOGD("Checking hub ID %" PRIu32, hub.id);
+        ALOGV("Checking hub ID %" PRIu32, hub.id);
 
         EXPECT_GT(hub.name.size(), 0);
         EXPECT_GT(hub.vendor.size(), 0);
@@ -353,6 +397,9 @@ TEST_P(ContextHubEndpointAidl, TestEnableTestMode) {
         status.getStatus() == STATUS_UNKNOWN_TRANSACTION) {
         GTEST_SKIP() << "Not supported -> old API; or not implemented";
     } else {
+        if (!status.isOk()) {
+            ALOGE("TestEnableTestMode failed: %s", status.getDescription().c_str());
+        }
         ASSERT_TRUE(status.isOk());
     }
 }
@@ -363,38 +410,51 @@ TEST_P(ContextHubEndpointAidl, TestDisableTestMode) {
         status.getStatus() == STATUS_UNKNOWN_TRANSACTION) {
         GTEST_SKIP() << "Not supported -> old API; or not implemented";
     } else {
+        if (!status.isOk()) {
+            ALOGE("TestDisableTestMode failed: %s", status.getDescription().c_str());
+        }
         ASSERT_TRUE(status.isOk());
     }
 }
 
 class EmptyContextHubCallback : public BnContextHubCallback {
   public:
-    ScopedAStatus handleNanoappInfo(const std::vector<NanoappInfo>& /* appInfo */) override {
+    ScopedAStatus handleNanoappInfo(const std::vector<NanoappInfo>& appInfo) override {
+        ALOGV("EmptyContextHubCallback: handleNanoappInfo with %zu apps", appInfo.size());
         return ScopedAStatus::ok();
     }
 
     ScopedAStatus handleContextHubMessage(
-            const ContextHubMessage& /* msg */,
-            const std::vector<std::string>& /* msgContentPerms */) override {
+            const ContextHubMessage& msg,
+            const std::vector<std::string>& msgContentPerms) override {
+        ALOGV("EmptyContextHubCallback: handleContextHubMessage from nanoapp 0x%" PRIx64
+              ", type %" PRIu32 ", size %zu, %zu perms",
+              msg.nanoappId, msg.messageType, msg.messageBody.size(), msgContentPerms.size());
         return ScopedAStatus::ok();
     }
 
-    ScopedAStatus handleContextHubAsyncEvent(AsyncEventType /* evt */) override {
+    ScopedAStatus handleContextHubAsyncEvent(AsyncEventType evt) override {
+        ALOGV("EmptyContextHubCallback: handleContextHubAsyncEvent %d", static_cast<int>(evt));
         return ScopedAStatus::ok();
     }
 
-    ScopedAStatus handleTransactionResult(int32_t /* transactionId */,
-                                          bool /* success */) override {
+    ScopedAStatus handleTransactionResult(int32_t transactionId, bool success) override {
+        ALOGV("EmptyContextHubCallback: handleTransactionResult transactionId %d, success %d",
+              transactionId, success);
         return ScopedAStatus::ok();
     }
 
     ScopedAStatus handleNanSessionRequest(const NanSessionRequest& /* request */) override {
+        ALOGV("EmptyContextHubCallback: handleNanSessionRequest");
         return ScopedAStatus::ok();
     }
 
     ScopedAStatus handleMessageDeliveryStatus(
-            char16_t /* hostEndPointId */,
-            const MessageDeliveryStatus& /* messageDeliveryStatus */) override {
+            char16_t hostEndPointId, const MessageDeliveryStatus& messageDeliveryStatus) override {
+        ALOGV("EmptyContextHubCallback: handleMessageDeliveryStatus for hostEndPointId %d, "
+              "sequenceNumber %" PRIu32 ", errorCode %d",
+              static_cast<int>(hostEndPointId), messageDeliveryStatus.messageSequenceNumber,
+              static_cast<int>(messageDeliveryStatus.errorCode));
         return ScopedAStatus::ok();
     }
 
@@ -411,40 +471,53 @@ class EmptyContextHubCallback : public BnContextHubCallback {
 
 TEST_P(ContextHubAidl, TestRegisterCallback) {
     std::shared_ptr<EmptyContextHubCallback> cb = SharedRefBase::make<EmptyContextHubCallback>();
-    ASSERT_TRUE(mContextHub->registerCallback(getHubId(), cb).isOk());
+    ScopedAStatus status = mContextHub->registerCallback(getHubId(), cb);
+    if (!status.isOk()) {
+        ALOGE("TestRegisterCallback failed: %s", status.getDescription().c_str());
+    }
+    ASSERT_TRUE(status.isOk());
 }
 
 // Helper callback that puts the async appInfo callback data into a promise
 class QueryAppsCallback : public BnContextHubCallback {
   public:
     ScopedAStatus handleNanoappInfo(const std::vector<NanoappInfo>& appInfo) override {
-        ALOGD("Got app info callback with %zu apps", appInfo.size());
+        ALOGV("QueryAppsCallback: handleNanoappInfo with %zu apps", appInfo.size());
         promise.set_value(appInfo);
         return ScopedAStatus::ok();
     }
 
     ScopedAStatus handleContextHubMessage(
-            const ContextHubMessage& /* msg */,
-            const std::vector<std::string>& /* msgContentPerms */) override {
+            const ContextHubMessage& msg,
+            const std::vector<std::string>& msgContentPerms) override {
+        ALOGV("QueryAppsCallback: handleContextHubMessage from nanoapp 0x%" PRIx64 ", type %" PRIu32
+              ", size %zu, %zu perms",
+              msg.nanoappId, msg.messageType, msg.messageBody.size(), msgContentPerms.size());
         return ScopedAStatus::ok();
     }
 
-    ScopedAStatus handleContextHubAsyncEvent(AsyncEventType /* evt */) override {
+    ScopedAStatus handleContextHubAsyncEvent(AsyncEventType evt) override {
+        ALOGV("QueryAppsCallback: handleContextHubAsyncEvent %d", static_cast<int>(evt));
         return ScopedAStatus::ok();
     }
 
-    ScopedAStatus handleTransactionResult(int32_t /* transactionId */,
-                                          bool /* success */) override {
+    ScopedAStatus handleTransactionResult(int32_t transactionId, bool success) override {
+        ALOGV("QueryAppsCallback: handleTransactionResult transactionId %d, success %d",
+              transactionId, success);
         return ScopedAStatus::ok();
     }
 
     ScopedAStatus handleNanSessionRequest(const NanSessionRequest& /* request */) override {
+        ALOGV("QueryAppsCallback: handleNanSessionRequest");
         return ScopedAStatus::ok();
     }
 
     ScopedAStatus handleMessageDeliveryStatus(
-            char16_t /* hostEndPointId */,
-            const MessageDeliveryStatus& /* messageDeliveryStatus */) override {
+            char16_t hostEndPointId, const MessageDeliveryStatus& messageDeliveryStatus) override {
+        ALOGV("QueryAppsCallback: handleMessageDeliveryStatus for hostEndPointId %d, "
+              "sequenceNumber %" PRIu32 ", errorCode %d",
+              static_cast<int>(hostEndPointId), messageDeliveryStatus.messageSequenceNumber,
+              static_cast<int>(messageDeliveryStatus.errorCode));
         return ScopedAStatus::ok();
     }
 
@@ -464,8 +537,17 @@ class QueryAppsCallback : public BnContextHubCallback {
 // Calls queryApps() and checks the returned metadata
 TEST_P(ContextHubAidl, TestQueryApps) {
     std::shared_ptr<QueryAppsCallback> cb = SharedRefBase::make<QueryAppsCallback>();
-    ASSERT_TRUE(mContextHub->registerCallback(getHubId(), cb).isOk());
-    ASSERT_TRUE(mContextHub->queryNanoapps(getHubId()).isOk());
+    ScopedAStatus statusCb = mContextHub->registerCallback(getHubId(), cb);
+    if (!statusCb.isOk()) {
+        ALOGE("TestQueryApps (registerCallback) failed: %s", statusCb.getDescription().c_str());
+    }
+    ASSERT_TRUE(statusCb.isOk());
+
+    ScopedAStatus statusQuery = mContextHub->queryNanoapps(getHubId());
+    if (!statusQuery.isOk()) {
+        ALOGE("TestQueryApps (queryNanoapps) failed: %s", statusQuery.getDescription().c_str());
+    }
+    ASSERT_TRUE(statusQuery.isOk());
 
     std::vector<NanoappInfo> appInfoList;
     ASSERT_TRUE(waitForCallback(cb->promise.get_future(), &appInfoList));
@@ -499,23 +581,29 @@ TEST_P(ContextHubAidl, TestGetPreloadedNanoappIds) {
 // promise
 class TransactionResultCallback : public BnContextHubCallback {
   public:
-    ScopedAStatus handleNanoappInfo(const std::vector<NanoappInfo>& /* appInfo */) override {
+    ScopedAStatus handleNanoappInfo(const std::vector<NanoappInfo>& appInfo) override {
+        ALOGV("TransactionResultCallback: handleNanoappInfo with %zu apps", appInfo.size());
         return ScopedAStatus::ok();
     }
 
     ScopedAStatus handleContextHubMessage(
-            const ContextHubMessage& /* msg */,
-            const std::vector<std::string>& /* msgContentPerms */) override {
+            const ContextHubMessage& msg,
+            const std::vector<std::string>& msgContentPerms) override {
+        ALOGV("TransactionResultCallback: handleContextHubMessage from nanoapp 0x%" PRIx64
+              ", type %" PRId32 ", size %zu, %zu perms",
+              static_cast<uint64_t>(msg.nanoappId), msg.messageType, msg.messageBody.size(),
+              msgContentPerms.size());
         return ScopedAStatus::ok();
     }
 
-    ScopedAStatus handleContextHubAsyncEvent(AsyncEventType /* evt */) override {
+    ScopedAStatus handleContextHubAsyncEvent(AsyncEventType evt) override {
+        ALOGV("TransactionResultCallback: handleContextHubAsyncEvent %d", static_cast<int>(evt));
         return ScopedAStatus::ok();
     }
 
     ScopedAStatus handleTransactionResult(int32_t transactionId, bool success) override {
-        ALOGD("Got transaction result callback for transactionId %" PRIu32 " (expecting %" PRIu32
-              ") with success %d",
+        ALOGV("TransactionResultCallback: handleTransactionResult callback for transactionId %d "
+              "(expecting %d) with success %d",
               transactionId, expectedTransactionId, success);
         if (transactionId == expectedTransactionId) {
             promise.set_value(success);
@@ -524,12 +612,16 @@ class TransactionResultCallback : public BnContextHubCallback {
     }
 
     ScopedAStatus handleNanSessionRequest(const NanSessionRequest& /* request */) override {
+        ALOGV("TransactionResultCallback: handleNanSessionRequest");
         return ScopedAStatus::ok();
     }
 
     ScopedAStatus handleMessageDeliveryStatus(
-            char16_t /* hostEndPointId */,
-            const MessageDeliveryStatus& /* messageDeliveryStatus */) override {
+            char16_t hostEndPointId, const MessageDeliveryStatus& messageDeliveryStatus) override {
+        ALOGV("TransactionResultCallback: handleMessageDeliveryStatus for hostEndPointId %d, "
+              "sequenceNumber %" PRId32 ", errorCode %d",
+              static_cast<int>(hostEndPointId), messageDeliveryStatus.messageSequenceNumber,
+              static_cast<int>(messageDeliveryStatus.errorCode));
         return ScopedAStatus::ok();
     }
 
@@ -566,7 +658,7 @@ TEST_P(ContextHubTransactionTest, TestSendMessageToNonExistentNanoapp) {
     message.messageBody.resize(4);
     std::fill(message.messageBody.begin(), message.messageBody.end(), 0);
 
-    ALOGD("Sending message to non-existent nanoapp");
+    ALOGV("Sending message to non-existent nanoapp");
     ASSERT_TRUE(mContextHub->sendMessageToHub(getHubId(), message).isOk());
 }
 
@@ -580,7 +672,7 @@ TEST_P(ContextHubTransactionTest, TestLoadEmptyNanoapp) {
     emptyApp.targetChreApiMajorVersion = 1;
     emptyApp.targetChreApiMinorVersion = 0;
 
-    ALOGD("Loading empty nanoapp");
+    ALOGV("Loading empty nanoapp");
     bool success = mContextHub->loadNanoapp(getHubId(), emptyApp, cb->expectedTransactionId).isOk();
     if (success) {
         bool transactionSuccess;
@@ -592,7 +684,7 @@ TEST_P(ContextHubTransactionTest, TestLoadEmptyNanoapp) {
 TEST_P(ContextHubTransactionTest, TestUnloadNonexistentNanoapp) {
     cb->expectedTransactionId = 1234;
 
-    ALOGD("Unloading nonexistent nanoapp");
+    ALOGV("Unloading nonexistent nanoapp");
     bool success =
             mContextHub->unloadNanoapp(getHubId(), kNonExistentAppId, cb->expectedTransactionId)
                     .isOk();
@@ -606,7 +698,7 @@ TEST_P(ContextHubTransactionTest, TestUnloadNonexistentNanoapp) {
 TEST_P(ContextHubTransactionTest, TestEnableNonexistentNanoapp) {
     cb->expectedTransactionId = 2345;
 
-    ALOGD("Enabling nonexistent nanoapp");
+    ALOGV("Enabling nonexistent nanoapp");
     bool success =
             mContextHub->enableNanoapp(getHubId(), kNonExistentAppId, cb->expectedTransactionId)
                     .isOk();
@@ -620,7 +712,7 @@ TEST_P(ContextHubTransactionTest, TestEnableNonexistentNanoapp) {
 TEST_P(ContextHubTransactionTest, TestDisableNonexistentNanoapp) {
     cb->expectedTransactionId = 3456;
 
-    ALOGD("Disabling nonexistent nanoapp");
+    ALOGV("Disabling nonexistent nanoapp");
     bool success =
             mContextHub->disableNanoapp(getHubId(), kNonExistentAppId, cb->expectedTransactionId)
                     .isOk();
@@ -1183,7 +1275,7 @@ class VtsEpollWaiter : public NotificationManager::EpollWaiter {
     }
 
     void addFd(int fd) override {
-        ALOGD("VTS: Adding FD %d to epoll", fd);
+        ALOGV("VTS: Adding FD %d to epoll", fd);
         epoll_event ev{};
         ev.events = EPOLLIN;
         ev.data.fd = fd;
@@ -1265,7 +1357,7 @@ class RegisterOffloadSinkCallback : public IEndpointCommunication::BnRegisterOff
                   consDescOffsetRes.status().str());
         }
 
-        ALOGD("VTS: Sink Descriptor Added at offset: %u", consDescOffsetRes.value());
+        ALOGV("VTS: Sink Descriptor Added at offset: %u", consDescOffsetRes.value());
 
         *_aidl_return = consDescOffsetRes.value();
 
@@ -1281,6 +1373,7 @@ class RegisterOffloadSinkCallback : public IEndpointCommunication::BnRegisterOff
 };
 
 TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
+    ALOGV("VTS: Starting TestDataFlowEchoVerifyContent");
     if (!registerDefaultHub()) GTEST_SKIP() << "Not implemented";
 
     std::unordered_set<int64_t> dataFlowSupportedHubs;
@@ -1315,6 +1408,7 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
         GTEST_SKIP() << "Endpoint supporting data flow with echo service not implemented.";
         return;
     }
+    ALOGV("VTS: Using Echo Endpoint %" PRId64 ":%" PRId64, halEndpointId.hubId, halEndpointId.id);
 
     // 1. Allocate shared data region and act as source.
     SharedDataRegionRequirements reqs;
@@ -1322,6 +1416,7 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
     reqs.targetHubIds = {kDefaultHubId, halEndpointId.hubId};
 
     SharedDataRegion regionInfo;
+    ALOGV("VTS: Allocating shared data region of size %" PRId64, reqs.sizeBytes);
     auto status = mHubInterface->allocateSharedDataRegion(reqs, &regionInfo);
     if (status.getExceptionCode() == EX_UNSUPPORTED_OPERATION ||
         status.getStatus() == STATUS_UNKNOWN_TRANSACTION) {
@@ -1331,6 +1426,7 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
 
     // Save region ID for later usage.
     auto regionId = regionInfo.id;
+    ALOGV("VTS: Region allocated with ID %d", regionId);
 
     // 2. Map Region
     pw::Result<AllocatorRegion> hostProdRegionRes =
@@ -1338,6 +1434,7 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
     ASSERT_TRUE(hostProdRegionRes.ok())
             << "mapHostProducerRegion failed: " << hostProdRegionRes.status().str();
     AllocatorRegion& hostRegion = hostProdRegionRes.value();
+    ALOGV("VTS: Region mapped successfully");
 
     // 3. Create source
     EndpointId hostEndpoint{.id = 0x1234, .hubId = kDefaultHubId};
@@ -1356,7 +1453,7 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
     std::optional<Producer<uint8_t>> producerOpt;
     producerOpt.emplace(std::move(producerRes.value()));
     size_t queueOffset = producerOpt->getQueueOffset();
-    ALOGD("VTS: Queue allocated at offset: %zu", queueOffset);
+    ALOGV("VTS: Producer created, Queue allocated at offset: %zu", queueOffset);
 
     // 4. Setup Notifications
     auto prepRes = mNotificationManager->prepareHostProducerDataFlowInfo();
@@ -1369,14 +1466,15 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
     // 5. Register source
     int32_t flowIdVal = -1;
     ASSERT_TRUE(mHubInterface->registerDataFlowHostSource(hostEndpoint, dfInfo, &flowIdVal).isOk());
-    ALOGD("VTS: Host Source Registered (FlowID=%d)", flowIdVal);
+    ALOGV("VTS: Host Source Registered (FlowID=%d)", flowIdVal);
 
     ASSERT_TRUE(mNotificationManager->activateHostProducerDataFlow(flowIdVal, notifyHandle).ok());
     ASSERT_TRUE(mRegionManager->linkHostProducerDataFlowToRegion(regionId, flowIdVal).ok());
-    ALOGD("VTS: Host Producer Activated and Linked");
+    ALOGV("VTS: Host Producer Activated and Linked");
 
     // 6. Register Sink (HAL)
-    ALOGD("VTS: Attempting to add sink");
+    ALOGV("VTS: Attempting to add sink for halEndpointId %" PRId64 ":%" PRId64, halEndpointId.hubId,
+          halEndpointId.id);
     pw::Result<DataFlowSinkContext> halSinkContextRes =
             mNotificationManager->addOffloadConsumerAndCreateHandle(flowIdVal, halEndpointId);
     ASSERT_TRUE(halSinkContextRes.ok());
@@ -1394,7 +1492,7 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
     ASSERT_TRUE(mHubInterface->registerDataFlowOffloadSink(params, callback).isOk());
 
     // 7. Wait for Echo Setup
-    ALOGD("VTS: Waiting for Echo Callback...");
+    ALOGV("VTS: Waiting for Echo Callback...");
     {
         std::unique_lock<std::mutex> lock(mEndpointCb->getMutex());
         bool signaled = mEndpointCb->getCondVar().wait_for(lock, std::chrono::seconds(5), [&] {
@@ -1402,13 +1500,13 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
         });
         ASSERT_TRUE(signaled) << "Timeout waiting for HAL to register echo sink";
     }
-    ALOGD("VTS: Received Echo Callback");
+    ALOGV("VTS: Received Echo Callback");
 
     // Setup sink
     const DataFlowSinkContext& echoHandle = mEndpointCb->getSinkContext();
     ASSERT_TRUE(echoHandle.info.has_value());
 
-    ALOGD("VTS: FDs Check - ConsWake: %d, ConsNonWake: %d, Ack: %d, ProdWake: %d, ProdNonWake: %d",
+    ALOGV("VTS: FDs Check - ConsWake: %d, ConsNonWake: %d, Ack: %d, ProdWake: %d, ProdNonWake: %d",
           echoHandle.alertFds.waking.get(), echoHandle.alertFds.nonWaking.get(),
           echoHandle.alertFds.halAck.get(), echoHandle.info->alertFds.waking.get(),
           echoHandle.info->alertFds.nonWaking.get());
@@ -1437,14 +1535,16 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
 
     // 8. Verify Echo
     uint8_t testVal = 0x42;
+    ALOGV("VTS: Pushing test value 0x%02x to producer", testVal);
     producerOpt->push(testVal);
     mNotificationManager->notifyOffloadConsumer(halEndpointId, true);
 
     bool received = false;
+    ALOGV("VTS: Waiting for echo notification...");
     mWaiterPtr->waitAndDispatch(5000);
     std::lock_guard<std::mutex> lock(mEventMutex);
     for (auto& ev : mReceivedEvents) {
-        ALOGD("VTS: Received Event for Flow ID: %d", ev.id);
+        ALOGV("VTS: Received Event for Flow ID: %d", ev.id);
         if (ev.id == echoHandle.id.id) {
             received = true;
             break;
@@ -1455,8 +1555,10 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
     auto popRes = consumerOpt->pop();
     ASSERT_TRUE(popRes.ok());
     EXPECT_EQ(popRes.value(), testVal);
+    ALOGV("VTS: Successfully popped test value 0x%02x from consumer", testVal);
 
     // Cleanup
+    ALOGV("VTS: Cleaning up data flow");
     consumerOpt->disable();
     // Reset the std::optional to explicitly deconstruct sink and source.
     // This should happen before the queue deallocation, or else if will have segmentation fault.
@@ -1470,6 +1572,7 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
     mHubInterface->unregisterDataFlowHostSource(flowIdVal);
     mRegionManager->unmapHostProducerRegion(regionId);
     mHubInterface->freeSharedDataRegion(regionId);
+    ALOGV("VTS: TestDataFlowEchoVerifyContent finished successfully");
 }
 
 std::string PrintGeneratedTest(const testing::TestParamInfo<ContextHubAidl::ParamType>& info) {
