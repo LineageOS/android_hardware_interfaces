@@ -50,9 +50,11 @@ parcelable RttConfig {
   @nullable android.hardware.wifi.common.OuiKeyedData[] vendorData;
   @nullable android.hardware.wifi.supplicant.RttSecureConfig secureConfig;
   @nullable android.hardware.wifi.supplicant.ProximityRangingConfig pdConfig;
+  @nullable android.hardware.wifi.supplicant.WifiChannelInfo channel;
   @Backing(type="int") @VintfStability
   enum RttPeerType {
     INVALID = 0,
     STA = 1,
+    AWARE = 2,
   }
 }
