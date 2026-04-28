@@ -353,6 +353,16 @@ BufferPoolClient::Impl::Impl(const std::shared_ptr<Accessor> &accessor,
                 mReleasing.mStatusChannel->isValid() &&
                 mInvalidationListener &&
                 mInvalidationListener->isValid();
+        if (!mValid) {
+            ALOGE("Failed to initialize BufferPoolClient (local): "
+                  "statusChannel=%d, statusChannelValid=%d, listener=%d, listenerValid=%d",
+                  mReleasing.mStatusChannel != nullptr,
+                  mReleasing.mStatusChannel ? mReleasing.mStatusChannel->isValid() : false,
+                  mInvalidationListener != nullptr,
+                  mInvalidationListener ? mInvalidationListener->isValid() : false);
+        }
+    } else {
+        ALOGE("Accessor connect failed: %d", (int)status);
     }
 }
 
@@ -374,7 +384,16 @@ BufferPoolClient::Impl::Impl(const std::shared_ptr<IAccessor> &accessor,
             mReleasing.mStatusChannel = std::move(channel);
             mInvalidationListener = std::move(observer);
             valid = true;
+        } else {
+            ALOGE("Failed to initialize BufferPoolClient (remote): "
+                  "channel=%d, channelValid=%d, observer=%d, observerValid=%d",
+                  channel != nullptr,
+                  channel ? channel->isValid() : false,
+                  observer != nullptr,
+                  observer ? observer->isValid() : false);
         }
+    } else {
+        ALOGE("Remote accessor(%d) connect failed", (bool)accessor);
     }
     mValid = valid;
 }
