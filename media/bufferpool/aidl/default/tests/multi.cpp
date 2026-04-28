@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#define LOG_TAG "buffferpool_unit_test"
+#define LOG_TAG "bufferpool_unit_test"
 
 #include <gtest/gtest.h>
 
@@ -75,6 +75,10 @@ class BufferpoolMultiTest : public ::testing::Test {
     BufferPoolStatus status;
     mReceiverPid = -1;
     mConnectionValid = false;
+    mCommandPipeFds[0] = -1;
+    mCommandPipeFds[1] = -1;
+    mResultPipeFds[0] = -1;
+    mResultPipeFds[1] = -1;
 
     ASSERT_TRUE(pipe(mCommandPipeFds) == 0);
     ASSERT_TRUE(pipe(mResultPipeFds) == 0);
@@ -108,6 +112,19 @@ class BufferpoolMultiTest : public ::testing::Test {
 
     if (mConnectionValid) {
       mManager->close(mConnectionId);
+    }
+
+    if (mCommandPipeFds[0] >= 0) {
+        close(mCommandPipeFds[0]);
+    }
+    if (mCommandPipeFds[1] >= 0) {
+        close(mCommandPipeFds[1]);
+    }
+    if (mResultPipeFds[0] >= 0) {
+        close(mResultPipeFds[0]);
+    }
+    if (mResultPipeFds[1] >= 0) {
+        close(mResultPipeFds[1]);
     }
   }
 
