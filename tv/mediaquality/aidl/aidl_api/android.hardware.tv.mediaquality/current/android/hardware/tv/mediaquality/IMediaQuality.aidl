@@ -69,4 +69,6 @@ interface IMediaQuality {
   android.hardware.tv.mediaquality.DtsVirtualXCapabilities getDtsVirtualXCapabilities();
   android.hardware.tv.mediaquality.DtsVirtualX getDtsVirtualXSettings();
   void setDtsVirtualXSettings(in android.hardware.tv.mediaquality.DtsVirtualX settings);
+  boolean setPanelMute(boolean mute);
+  boolean isPanelMuted();
 }

@@ -1071,6 +1071,53 @@ TEST_P(MediaQualityAidl, TestSetDtsVirtualXSettings) {
     }
 }
 
+TEST_P(MediaQualityAidl, TestSetPanelMute) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+
+    if (version >= 3) {
+        bool result = false;
+
+        auto status_enable = mediaquality->setPanelMute(true, &result);
+        ASSERT_TRUE(status_enable.isOk());
+        EXPECT_TRUE(result);
+
+        auto status_disable = mediaquality->setPanelMute(false, &result);
+        ASSERT_TRUE(status_disable.isOk());
+        EXPECT_TRUE(result);
+    } else {
+        ALOGD("TestSetPanelMute skipped due to interface version %d", version);
+    }
+}
+
+TEST_P(MediaQualityAidl, TestIsPanelMuted) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+
+    if (version >= 3) {
+        bool expectedMute = true;
+        bool result = false;
+
+        auto result_set = mediaquality->setPanelMute(expectedMute, &result);
+        ASSERT_TRUE(result_set.isOk());
+        EXPECT_TRUE(result);
+
+        bool currentMute = false;
+        auto result_get = mediaquality->isPanelMuted(&currentMute);
+        ASSERT_TRUE(result_get.isOk());
+        EXPECT_EQ(expectedMute, currentMute);
+
+        expectedMute = false;
+        ASSERT_OK(mediaquality->setPanelMute(expectedMute, &result));
+        EXPECT_TRUE(result);
+
+        ASSERT_OK(mediaquality->isPanelMuted(&currentMute));
+        EXPECT_EQ(expectedMute, currentMute);
+    } else {
+        ALOGD("TestIsPanelMuted skipped due to interface version %d", version);
+    }
+}
+
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(MediaQualityAidl);
 
 INSTANTIATE_TEST_SUITE_P(
