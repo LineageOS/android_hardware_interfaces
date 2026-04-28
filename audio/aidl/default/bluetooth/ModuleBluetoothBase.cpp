@@ -318,19 +318,47 @@ ndk::ScopedAStatus ModuleBluetoothBase::onMasterVolumeChanged(float) {
 }
 
 int32_t ModuleBluetoothBase::getNominalLatencyMs(const AudioPortConfig& portConfig) {
+    if (portConfig.ext.getTag() != AudioPortExt::mix) {
+        LOG(ERROR) << __func__ << ": not a mix port config: " << portConfig.toString();
+        return Module::getNominalLatencyMs(portConfig);
+    }
+
+    size_t dataIntervalUs = 0;
+    bool foundInterval = false;
+    const bool isInput = portConfig.flags->getTag() == AudioIoFlags::input;
+    // 1. Check staging map (valid before the stream is opened)
     const auto connectionsIt = mConnections.find(portConfig.ext.get<AudioPortExt::mix>().handle);
     if (connectionsIt != mConnections.end()) {
         const auto proxyIt = mProxies.find(connectionsIt->second);
         if (proxyIt != mProxies.end()) {
-            auto proxy = proxyIt->second.ptr;
-            size_t dataIntervalUs = 0;
-            if (!proxy->getPreferredDataIntervalUs(dataIntervalUs)) {
-                LOG(WARNING) << __func__ << ": could not fetch preferred data interval";
-            }
-            const bool isInput = portConfig.flags->getTag() == AudioIoFlags::input;
-            return isInput ? StreamInBluetooth::getNominalLatencyMs(dataIntervalUs)
-                           : StreamOutBluetooth::getNominalLatencyMs(dataIntervalUs);
+            foundInterval = proxyIt->second.ptr->getPreferredDataIntervalUs(dataIntervalUs);
         }
+    }
+    // 2. Check Streams storage (works after the stream is opened)
+    if (!foundInterval) {
+        ndk::SpAIBinder binder = getStreams().getBinder(portConfig.id);
+        if (binder.get() != nullptr) {
+            StreamBluetooth* btStream = nullptr;
+            if (isInput) {
+                if (auto iStream = IStreamIn::fromBinder(binder)) {
+                    btStream = static_cast<StreamInBluetooth*>(
+                            static_cast<BnStreamIn*>(iStream.get()));
+                }
+            } else {
+                if (auto iStream = IStreamOut::fromBinder(binder)) {
+                    btStream = static_cast<StreamOutBluetooth*>(
+                            static_cast<BnStreamOut*>(iStream.get()));
+                }
+            }
+            if (btStream != nullptr) {
+                dataIntervalUs = btStream->getPreferredDataIntervalUs();
+                foundInterval = true;
+            }
+        }
+    }
+    if (foundInterval) {
+        return isInput ? StreamInBluetooth::getNominalLatencyMs(dataIntervalUs)
+                       : StreamOutBluetooth::getNominalLatencyMs(dataIntervalUs);
     }
     LOG(ERROR) << __func__ << ": no connection or proxy found for " << portConfig.toString();
     return Module::getNominalLatencyMs(portConfig);
