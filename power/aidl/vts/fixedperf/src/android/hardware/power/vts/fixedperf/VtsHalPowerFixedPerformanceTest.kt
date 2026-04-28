@@ -16,9 +16,9 @@
 
 package android.hardware.power.vts.fixedperf
 
-import android.graphics.gpuprofiling.cts.TraceParser
-import android.graphics.gpuprofiling.cts.TraceValidator
-import android.graphics.gpuprofiling.cts.buildConfig
+import com.android.cts.profiling.utils.TraceParser
+import com.android.cts.profiling.utils.TraceValidator
+import com.android.cts.profiling.utils.buildConfig
 import com.android.tradefed.log.Log
 import com.android.tradefed.log.LogUtil.CLog
 import com.android.tradefed.result.FileInputStreamSource
