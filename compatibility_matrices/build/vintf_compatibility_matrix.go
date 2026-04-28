@@ -35,18 +35,20 @@ type dependencyTag struct {
 var (
 	pctx = android.NewPackageContext("android/vintf")
 
+	assembleVintf = pctx.HostTool("assemble_vintf")
+	avbtool       = pctx.HostTool("avbtool")
+
 	assembleVintfRule = pctx.AndroidStaticRule("assemble_vintf", blueprint.RuleParams{
-		Command:         `${assembleVintfEnv} ${assembleVintfCmd} -i ${inputs} -o ${out} ${extraArgs}`,
-		CommandDeps:     []string{"${assembleVintfCmd}", "${AvbToolCmd}"},
-		Description:     "assemble_vintf -i ${inputs}",
-		SandboxDisabled: true,
+		Command2:         blueprint.NewCommand(`${assembleVintfEnv} `, assembleVintf, ` -i ${inputs} -o ${out} ${extraArgs}`),
+		CommandDepsTools: []blueprint.HostTool{avbtool},
+		Description:      "assemble_vintf -i ${inputs}",
 	}, "inputs", "extraArgs", "assembleVintfEnv")
 
+	xmlLint = pctx.HostTool("xmllint")
+
 	xmllintXsd = pctx.AndroidStaticRule("xmllint-xsd", blueprint.RuleParams{
-		Command:         `$XmlLintCmd --quiet --schema $xsd $in > /dev/null && touch -a $out`,
-		CommandDeps:     []string{"$XmlLintCmd"},
-		Restat:          true,
-		SandboxDisabled: true,
+		Command2: blueprint.NewCommand(xmlLint, ` --quiet --schema $xsd $in > /dev/null && `, android.Touch, ` -a $out`),
+		Restat:   true,
 	}, "xsd")
 
 	kernelConfigTag  = dependencyTag{name: "kernel-config"}
@@ -85,8 +87,6 @@ type vintfCompatibilityMatrixRule struct {
 }
 
 func init() {
-	pctx.HostBinToolVariable("assembleVintfCmd", "assemble_vintf")
-	pctx.HostBinToolVariable("XmlLintCmd", "xmllint")
 	pctx.HostBinToolVariable("AvbToolCmd", "avbtool")
 	android.RegisterModuleType("vintf_compatibility_matrix", vintfCompatibilityMatrixFactory)
 }
