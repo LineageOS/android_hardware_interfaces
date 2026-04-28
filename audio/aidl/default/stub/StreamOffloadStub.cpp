@@ -30,13 +30,13 @@ using aidl::android::media::audio::common::AudioFormatType;
 using aidl::android::media::audio::common::AudioOffloadInfo;
 using aidl::android::media::audio::common::FlushFromFrameAccuracy;
 using aidl::android::media::audio::common::MicrophoneInfo;
+using android::hardware::audio::common::DspClipState;
 
 namespace aidl::android::hardware::audio::core {
 
 namespace offload {
 
 static constexpr int32_t SAFE_FLUSH_FROM_MARGIN_IN_MS = 100;
-static constexpr int32_t SAFE_DRAIN_METADATA_MARGIN_IN_MS = 10;
 
 std::string DspSimulatorLogic::init() {
     return "";
@@ -44,111 +44,78 @@ std::string DspSimulatorLogic::init() {
 
 DspSimulatorLogic::Status DspSimulatorLogic::cycle() {
     using DrainMode = StreamDescriptor::DrainMode;
-    std::vector<std::pair<int64_t, bool>> clipNotifies;
-    DrainMode emptyDrainNotify = DrainMode::DRAIN_UNSPECIFIED;
+    std::optional<std::pair<int64_t, bool>> clipNotify;
+    int64_t bufferNotify = DspSimulatorState::kSkipBufferNotifyFrames;
+
     // Simulate playback.
     const int64_t timeBeginNs = ::android::uptimeNanos();
-    usleep(1000);
-    const int64_t clipFramesPlayed =
-            (::android::uptimeNanos() - timeBeginNs) * mSharedState.sampleRate / NANOS_PER_SECOND;
-
-    int64_t bufferFramesConsumed = 0, bufferFramesLeft = 0,
-            bufferNotifyFrames = DspSimulatorState::kSkipBufferNotifyFrames;
-    bool isEmpty = false;
+    usleep(5000);
     {
         std::lock_guard l(mSharedState.lock);
-        int64_t bytesPerSecond = 0;
+        LOG(VERBOSE) << __func__ << ": " << mSharedState.clips.log();
 
-        if (mSharedState.format.type == AudioFormatType::PCM) {
-            bytesPerSecond = mSharedState.sampleRate;
-        } else {
-            bytesPerSecond = mSharedState.bitRatePerSecond / 8;
-
-            if (bytesPerSecond <= 0) {
-                bytesPerSecond = mSharedState.fallbackBitRatePerSecond / 8;
-            }
-            if (bytesPerSecond <= 0) {
-                // Fallback to a 1:2 compression ratio
-                bytesPerSecond = mSharedState.sampleRate / 2LL;
-            }
+        int64_t framesToPlay = (::android::uptimeNanos() - timeBeginNs) * mSharedState.sampleRate /
+                               NANOS_PER_SECOND;
+        if (!mSharedState.clips.empty()) {
+            int64_t framesBefore = framesToPlay;
+            int64_t unitsConsumed = mSharedState.clips.consumeCurrent(&framesToPlay);
+            int64_t played = framesBefore - framesToPlay;
+            mSharedState.totalFramesPlayed += played;
+            mSharedState.bufferFramesLeft = mSharedState.bufferFramesLeft > unitsConsumed
+                                                    ? mSharedState.bufferFramesLeft - unitsConsumed
+                                                    : 0;
         }
 
-        bufferFramesConsumed = clipFramesPlayed * bytesPerSecond / mSharedState.sampleRate;
-
-        if (mSharedState.clips.empty()) {
-            isEmpty = true;
-            emptyDrainNotify = mSharedState.draining;
-            if (mSharedState.draining != DrainMode::DRAIN_EARLY_NOTIFY) {
-                mSharedState.draining = DrainMode::DRAIN_UNSPECIFIED;
-            }
-        }
-        mSharedState.bufferFramesLeft =
-                mSharedState.bufferFramesLeft > bufferFramesConsumed
-                        ? mSharedState.bufferFramesLeft - bufferFramesConsumed
-                        : 0;
-        int64_t framesPlayed = clipFramesPlayed;
-        while (framesPlayed > 0 && !mSharedState.clips.empty()) {
-            LOG(VERBOSE) << __func__ << ": " << mSharedState.clips.log();
-            const bool hasNextClip = mSharedState.clips.hasNext();
-            if (mSharedState.clips.currentFrames() > framesPlayed) {
-                mSharedState.clips.updateCurrentFrames(-framesPlayed);
-                mSharedState.mTotalFramesPlayed += framesPlayed;
-                framesPlayed = 0;
-                if (auto clipFramesLeft = mSharedState.clips.currentFrames();
-                    mSharedState.draining == DrainMode::DRAIN_EARLY_NOTIFY &&
-                    clipFramesLeft <= mSharedState.earlyNotifyFrames) {
-                    clipNotifies.emplace_back(clipFramesLeft, hasNextClip);
+        int64_t clipFramesLeft = mSharedState.clips.currentFrames();
+        bool hasNextClip = mSharedState.clips.hasNext();
+        if (mSharedState.draining == DrainMode::DRAIN_EARLY_NOTIFY ||
+            mSharedState.draining == DrainMode::DRAIN_ALL) {
+            if (mSharedState.clips.empty()) {
+                if (!mSharedState.isClipStateNotifySent) {
+                    clipNotify = std::make_pair(static_cast<int64_t>(0), false);
+                    mSharedState.isClipStateNotifySent = true;
+                    mSharedState.draining = DrainMode::DRAIN_UNSPECIFIED;
                 }
             } else {
-                mSharedState.mTotalFramesPlayed += mSharedState.clips.currentFrames();
-                if (mSharedState.format.type == AudioFormatType::PCM) {
-                    // There is not enough data to be full played, set `framesPlayed` to 0 so that
-                    // it can exit the while loop.
-                    framesPlayed = 0;
-                    mSharedState.clips.trimCurrentFrames(0);
-                    clipNotifies.emplace_back(0 /*clipFramesLeft*/, false /*hasNextClip*/);
+                const bool isEarly = (mSharedState.draining == DrainMode::DRAIN_EARLY_NOTIFY);
+                if (isEarly && !mSharedState.isClipStateNotifySent) {
+                    if (clipFramesLeft <= mSharedState.earlyNotifyFrames) {
+                        clipNotify = std::make_pair(clipFramesLeft, hasNextClip);
+                        mSharedState.isClipStateNotifySent = true;
+                    }
                 } else {
-                    clipNotifies.emplace_back(0 /*clipFramesLeft*/, hasNextClip);
-                    framesPlayed -= mSharedState.clips.removeCurrent();
+                    if (clipFramesLeft == 0) {
+                        clipNotify = std::make_pair(clipFramesLeft, hasNextClip);
+                        mSharedState.clips.removeCurrent();
+                        // DRAIN_EARLY stops after one clip; DRAIN_ALL stops after the last clip.
+                        if (isEarly || !hasNextClip) {
+                            mSharedState.draining = DrainMode::DRAIN_UNSPECIFIED;
+                            mSharedState.isClipStateNotifySent = false;
+                        }
+                    }
+                    if (mSharedState.bufferFramesLeft <= mSharedState.bufferNotifyFrames) {
+                        bufferNotify = mSharedState.bufferFramesLeft;
+                        mSharedState.bufferNotifyFrames =
+                                DspSimulatorState::kSkipBufferNotifyFrames;
+                    }
                 }
             }
-        }
-        bufferFramesLeft = mSharedState.bufferFramesLeft;
-        bufferNotifyFrames = mSharedState.bufferNotifyFrames;
-        if (bufferFramesLeft <= bufferNotifyFrames) {
-            // Suppress further notifications.
-            mSharedState.bufferNotifyFrames = DspSimulatorState::kSkipBufferNotifyFrames;
+        } else {
+            if (mSharedState.bufferFramesLeft <= mSharedState.bufferNotifyFrames) {
+                bufferNotify = mSharedState.bufferFramesLeft;
+                mSharedState.bufferNotifyFrames = DspSimulatorState::kSkipBufferNotifyFrames;
+            }
         }
     }
-    if (bufferFramesLeft <= bufferNotifyFrames) {
-        LOG(DEBUG) << __func__ << ": sending onBufferStateChange: " << bufferFramesLeft;
-        mSharedState.callback->onBufferStateChange(bufferFramesLeft);
+
+    if (bufferNotify != DspSimulatorState::kSkipBufferNotifyFrames) {
+        LOG(DEBUG) << __func__ << ": sending onBufferStateChange: " << bufferNotify;
+        mSharedState.callback->onBufferStateChange(bufferNotify);
     }
-    if (!clipNotifies.empty()) {
-        for (const auto& notify : clipNotifies) {
-            LOG(DEBUG) << __func__ << ": sending onClipStateChange: " << notify.first << ", "
-                       << notify.second;
-            mSharedState.callback->onClipStateChange(notify.first, notify.second);
-        }
-    } else if (emptyDrainNotify != DrainMode::DRAIN_UNSPECIFIED) {
-        bool alreadySent;
-        {
-            std::lock_guard l(mSharedState.lock);
-            alreadySent = mSharedState.isDrainCompleteClipStateChangeSent;
-            if (!alreadySent) mSharedState.isDrainCompleteClipStateChangeSent = true;
-        }
-        if (!alreadySent) {
-            LOG(DEBUG) << __func__ << ": sending onClipStateChange with no clips for "
-                       << toString(emptyDrainNotify);
-            // Regardless of the drain mode, the buffer is now empty, so we signal completion (0
-            // frames).
-            mSharedState.callback->onClipStateChange(0 /*clipFramesLeft*/, false /*hasNextClip*/);
-            std::lock_guard l(mSharedState.lock);
-            mSharedState.draining = DrainMode::DRAIN_UNSPECIFIED;
-        }
-    } else if (isEmpty) {
-        // Sleep when idle to avoid busy-waiting and reduce CPU usage.
-        usleep(10000);
+    if (clipNotify.has_value()) {
+        LOG(DEBUG) << __func__ << ": sending onClipStateChange: " << clipNotify->first << ", "
+                   << clipNotify->second;
+        mSharedState.callback->onClipStateChange(clipNotify->first, clipNotify->second);
     }
     return Status::CONTINUE;
 }
@@ -158,16 +125,14 @@ DspSimulatorLogic::Status DspSimulatorLogic::cycle() {
 using offload::DspSimulatorState;
 
 DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
-                                             const std::optional<AudioOffloadInfo>& offloadInfo)
+                                             const std::optional<AudioOffloadInfo>&)
     : DriverStubImpl(context, 0 /*asyncSleepTimeUs*/),
-      mBufferNotifyFrames(static_cast<int64_t>(context.getBufferSizeInFrames()) / 2),
+      // Use quick notification: 9/10 of the buffer size as the watermark.
+      mBufferNotifyFrames(static_cast<int64_t>(context.getBufferSizeInFrames()) * 9 / 10),
       mSafeMarginForFlushFromFrames(offload::SAFE_FLUSH_FROM_MARGIN_IN_MS *
                                     context.getSampleRate() / MILLIS_PER_SECOND),
-      mSafeMarginForDrainMetadataFrames(offload::SAFE_DRAIN_METADATA_MARGIN_IN_MS *
-                                        context.getSampleRate() / MILLIS_PER_SECOND),
       mState{context.getFormat(), context.getSampleRate(),
-             250 /*earlyNotifyMs*/ * context.getSampleRate() / MILLIS_PER_SECOND,
-             offloadInfo.has_value() ? offloadInfo->bitRatePerSecond : 0},
+             250 /*earlyNotifyMs*/ * context.getSampleRate() / MILLIS_PER_SECOND},
       mDspWorker(mState) {
     LOG_IF(FATAL, !mIsAsynchronous) << "The steam must be used in asynchronous mode";
 
@@ -177,9 +142,6 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
         mTransferHandler = &DriverOffloadStubImpl::handleMpegTransfer;
     } else if (mState.format.type == AudioFormatType::PCM) {
         mTransferHandler = &DriverOffloadStubImpl::handlePcmTransfer;
-        // For PCM offload, there is no way for the HAL to know where is the end of a clip.
-        // In that case, it assumes there is only one clip.
-        LOG_IF(FATAL, !mState.clips.add(0)) << "Cannot initialize for PCM offload";
     }
 }
 
@@ -199,14 +161,24 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
     RETURN_STATUS_IF_ERROR(DriverStubImpl::drain(drainMode));
     std::lock_guard l(mState.lock);
     if (!mState.clips.empty()) {
-        mState.clips.trimCurrentFrames(mState.earlyNotifyFrames * 2);
-        if (drainMode == StreamDescriptor::DrainMode::DRAIN_ALL) {
-            mState.clips.eraseAllNext();
+        int64_t trimmedUnits = mState.clips.trimCurrentFrames(mState.earlyNotifyFrames * 2);
+        if (trimmedUnits == DspClipState::kError) {
+            LOG(ERROR) << __func__ << ": trimming failed, clips: " << mState.clips.log();
+            return ::android::INVALID_OPERATION;
         }
+        mState.bufferFramesLeft -= trimmedUnits;
+        if (mState.bufferFramesLeft < 0) mState.bufferFramesLeft = 0;
+        if (drainMode == StreamDescriptor::DrainMode::DRAIN_ALL) {
+            mState.bufferFramesLeft -= mState.clips.eraseAllNext();
+            if (mState.bufferFramesLeft < 0) mState.bufferFramesLeft = 0;
+        }
+    }
+    if (drainMode == StreamDescriptor::DrainMode::DRAIN_EARLY_NOTIFY) {
+        mNextTransferStartsNewClip = true;
     }
     mState.bufferNotifyFrames = DspSimulatorState::kSkipBufferNotifyFrames;
     mState.draining = drainMode;
-    mState.isDrainCompleteClipStateChangeSent = false;
+    mState.isClipStateNotifySent = false;
     return ::android::OK;
 }
 
@@ -219,8 +191,9 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
         mState.bufferFramesLeft = 0;
         mState.bufferNotifyFrames = DspSimulatorState::kSkipBufferNotifyFrames;
         mState.draining = StreamDescriptor::DrainMode::DRAIN_UNSPECIFIED;
-        mState.isDrainCompleteClipStateChangeSent = false;
+        mState.isClipStateNotifySent = false;
     }
+    mNextTransferStartsNewClip = true;
     return ::android::OK;
 }
 
@@ -244,11 +217,15 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
         bool isDraining = mState.draining != StreamDescriptor::DrainMode::DRAIN_UNSPECIFIED;
         // Allow notifications if resuming into a drain with an empty buffer.
         if (isDraining && !hasClips) {
-            mState.isDrainCompleteClipStateChangeSent = false;
+            mState.isClipStateNotifySent = false;
         }
-        LOG(DEBUG) << __func__ << ": " << mState.clips.log();
-        mState.bufferNotifyFrames = DspSimulatorState::kSkipBufferNotifyFrames;
+        // Allow buffer notifications when resuming transfer after a pause.
+        mState.bufferNotifyFrames = (hasClips && !isDraining)
+                                            ? mBufferNotifyFrames
+                                            : DspSimulatorState::kSkipBufferNotifyFrames;
         shouldResume = hasClips || isDraining;
+        LOG(DEBUG) << __func__ << ": " << mState.clips.log() << "; isDraining? " << isDraining
+                   << ", shouldResume? " << shouldResume;
     }
     if (shouldResume) {
         mDspWorker.resume();
@@ -261,20 +238,50 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
     RETURN_STATUS_IF_ERROR(
             DriverStubImpl::transfer(buffer, frameCount, actualFrameCount, latencyMs));
     RETURN_STATUS_IF_ERROR(startWorkerIfNeeded());
-
-    if (mTransferHandler != nullptr) {
-        const ::android::status_t status =
-                (this->*mTransferHandler)(buffer, frameCount, actualFrameCount);
-        if (status != ::android::OK) {
-            return status;
-        }
-    } else {
-        LOG(FATAL) << __func__ << ": unsupported format for offload: " << mState.format.toString();
-        *actualFrameCount = 0;
-    }
-
     {
+        // Keep the lock during entire parsing sequence to avoid racing with the DSP thread.
         std::lock_guard l(mState.lock);
+
+        if (mState.draining != StreamDescriptor::DrainMode::DRAIN_UNSPECIFIED) {
+            if (!mState.isClipStateNotifySent) {
+                // If a burst is received before clip notification is sent, drain is canceled.
+                LOG(DEBUG) << __func__ << ": drain is canceled by a burst";
+                mState.draining = StreamDescriptor::DrainMode::DRAIN_UNSPECIFIED;
+                mNextTransferStartsNewClip = false;
+            }
+        }
+        if (mNextTransferStartsNewClip || mState.clips.empty()) {
+            if (!mState.clips.addClip()) {
+                LOG(ERROR) << __func__ << ": not ready for a new clip: " << mState.clips.log();
+                return ::android::INVALID_OPERATION;
+            }
+            mNextTransferStartsNewClip = false;
+        }
+
+        // Simulate limited size hardware FIFO buffer for incoming compressed data.
+        size_t availableCapacity = 0;
+        {
+            const int64_t bufferSizeFrames = static_cast<int64_t>(mBufferSizeFrames);
+            if (bufferSizeFrames > mState.bufferFramesLeft) {
+                availableCapacity = bufferSizeFrames - mState.bufferFramesLeft;
+            }
+        }
+        size_t framesToProcess = std::min(frameCount, availableCapacity);
+        LOG(VERBOSE) << __func__ << ": frameCount " << frameCount << ", framesToProcess "
+                     << framesToProcess << ", availableCapacity " << availableCapacity;
+        if (framesToProcess == 0) {
+            *actualFrameCount = 0;
+        } else if (mTransferHandler != nullptr) {
+            const ::android::status_t status =
+                    (this->*mTransferHandler)(buffer, framesToProcess, actualFrameCount);
+            if (status != ::android::OK) {
+                return status;
+            }
+        } else {
+            LOG(FATAL) << __func__
+                       << ": unsupported format for offload: " << mState.format.toString();
+            *actualFrameCount = 0;
+        }
         mState.bufferFramesLeft += *actualFrameCount;
         mState.bufferNotifyFrames = mBufferNotifyFrames;
     }
@@ -302,68 +309,82 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
     }
     {
         std::lock_guard l(mState.lock);
-        const int64_t requestedPosition = position + mState.mLastReportedFrames;
+        const int64_t requestedPosition = position + mState.lastReportedFrames;
         const int64_t safeFlushedPosition =
-                mState.mTotalFramesPlayed +
+                mState.totalFramesPlayed +
                 std::min((int64_t)mSafeMarginForFlushFromFrames, mState.clips.currentFrames());
-        const int64_t totalWrittenFrames = mState.mTotalFramesPlayed + mState.clips.currentFrames();
+        const int64_t totalWrittenFrames = mState.totalFramesPlayed + mState.clips.currentFrames();
         if (accuracy == FlushFromFrameAccuracy::BEST_EFFORT) {
             if (requestedPosition < safeFlushedPosition) {
-                *flushFromPosition = safeFlushedPosition - mState.mLastReportedFrames;
-                mState.clips.trimCurrentFrames(safeFlushedPosition - mState.mTotalFramesPlayed);
+                *flushFromPosition = safeFlushedPosition - mState.lastReportedFrames;
+                int64_t unitsTrimmed = mState.clips.trimCurrentFrames(safeFlushedPosition -
+                                                                      mState.totalFramesPlayed);
+                mState.bufferFramesLeft -= unitsTrimmed;
             } else if (requestedPosition > totalWrittenFrames) {
-                *flushFromPosition = totalWrittenFrames - mState.mLastReportedFrames;
+                *flushFromPosition = totalWrittenFrames - mState.lastReportedFrames;
             } else {
-                *flushFromPosition = requestedPosition - mState.mLastReportedFrames;
-                mState.clips.trimCurrentFrames(requestedPosition - mState.mTotalFramesPlayed);
+                *flushFromPosition = requestedPosition - mState.lastReportedFrames;
+                int64_t unitsTrimmed = mState.clips.trimCurrentFrames(requestedPosition -
+                                                                      mState.totalFramesPlayed);
+                mState.bufferFramesLeft -= unitsTrimmed;
             }
         } else {  // accuracy == FlushFromFrameAccuracy::EXACT
             if (requestedPosition < safeFlushedPosition || requestedPosition > totalWrittenFrames) {
-                *flushFromPosition = safeFlushedPosition - mState.mLastReportedFrames;
+                *flushFromPosition = safeFlushedPosition - mState.lastReportedFrames;
                 return ::android::BAD_VALUE;
             } else {
-                *flushFromPosition = requestedPosition - mState.mLastReportedFrames;
-                mState.clips.trimCurrentFrames(requestedPosition - mState.mTotalFramesPlayed);
+                *flushFromPosition = requestedPosition - mState.lastReportedFrames;
+                int64_t unitsTrimmed = mState.clips.trimCurrentFrames(requestedPosition -
+                                                                      mState.totalFramesPlayed);
+                mState.bufferFramesLeft -= unitsTrimmed;
             }
         }
+        if (mState.bufferFramesLeft < 0) mState.bufferFramesLeft = 0;
     }
     return ::android::OK;
 }
 
 ::android::status_t DriverOffloadStubImpl::handleApeTransfer(void* buffer, size_t frameCount,
                                                              size_t* actualFrameCount) {
-    // Scan the buffer for clip headers.
     *actualFrameCount = frameCount;
-    while (buffer != nullptr && frameCount > 0) {
-        ApeHeader* apeHeader = nullptr;
-        void* prevBuffer = buffer;
-        buffer = findApeHeader(prevBuffer, frameCount * mFrameSizeBytes, &apeHeader);
-        if (buffer != nullptr && apeHeader != nullptr) {
-            // Frame count does not include the size of the header data.
-            const size_t headerSizeFrames =
-                    (static_cast<uint8_t*>(buffer) - static_cast<uint8_t*>(prevBuffer)) /
-                    mFrameSizeBytes;
-            frameCount -= headerSizeFrames;
-            *actualFrameCount = frameCount;
-            // Stage the clip duration into the DSP worker's queue.
-            const int64_t clipDurationFrames = getApeClipDurationFrames(apeHeader);
-            const int32_t clipSampleRate = apeHeader->sampleRate;
-            LOG(DEBUG) << __func__ << ": found APE clip of " << clipDurationFrames << " frames, "
-                       << "sample rate: " << clipSampleRate;
-            if (clipSampleRate == mState.sampleRate) {
-                std::lock_guard l(mState.lock);
-                if (!mState.clips.add(clipDurationFrames)) {
-                    LOG(ERROR) << __func__
-                               << ": not ready for the next clip, clips: " << mState.clips.log();
-                    return ::android::INVALID_OPERATION;
-                }
-            } else {
-                LOG(ERROR) << __func__ << ": clip sample rate " << clipSampleRate
-                           << " does not match stream sample rate " << mState.sampleRate;
+    ApeHeader* apeHeader = nullptr;
+    void* prevBuffer = buffer;
+    // At most one header is expected in the buffer. When the client adds next clip, it
+    // must first drain the previous one.
+    buffer = findApeHeader(prevBuffer, frameCount * mFrameSizeBytes, &apeHeader);
+    if (buffer != nullptr && apeHeader != nullptr) {
+        const size_t headerSizeFrames =
+                (static_cast<uint8_t*>(buffer) - static_cast<uint8_t*>(prevBuffer)) /
+                mFrameSizeBytes;
+        if (headerSizeFrames != 0) {
+            if (!mState.clips.addChunk(headerSizeFrames, 0)) {
+                LOG(ERROR) << __func__
+                           << ": not ready for the next clip, clips: " << mState.clips.log();
                 return ::android::BAD_VALUE;
             }
+        }
+        frameCount -= headerSizeFrames;
+        const int64_t clipDurationFrames = getApeClipDurationFrames(apeHeader);
+        const int32_t clipSampleRate = apeHeader->sampleRate;
+        LOG(DEBUG) << __func__ << ": found APE clip of " << clipDurationFrames << " frames, "
+                   << "sample rate: " << clipSampleRate;
+        if (clipSampleRate == mState.sampleRate) {
+            // We start with frameCount, but it gets increased with following transfers.
+            if (!mState.clips.addChunk(frameCount, clipDurationFrames)) {
+                LOG(ERROR) << __func__
+                           << ": not ready for the next clip, clips: " << mState.clips.log();
+                return ::android::INVALID_OPERATION;
+            }
         } else {
-            frameCount = 0;
+            LOG(ERROR) << __func__ << ": clip sample rate " << clipSampleRate
+                       << " does not match stream sample rate " << mState.sampleRate;
+            return ::android::BAD_VALUE;
+        }
+    } else {
+        // A regular buffer, just add up its frameCount to the last chunk's sourceCount.
+        if (mState.clips.updateLastSourceCount(frameCount) == DspClipState::kError) {
+            LOG(ERROR) << __func__ << ": not ready for data, clips: " << mState.clips.log();
+            return ::android::INVALID_OPERATION;
         }
     }
     return ::android::OK;
@@ -376,70 +397,61 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
     const uint8_t* const endPtr = currentPtr + bufferSizeBytes;
     const uint8_t* const beginPtr = currentPtr;
 
-    // Track total audio payload bytes to distinguish from metadata.
-    size_t totalAudioBytes = 0;
-
     if (mMpegFrameState.bytesPending > 0) {
         size_t processBytes =
                 std::min(mMpegFrameState.bytesPending, static_cast<size_t>(endPtr - currentPtr));
         currentPtr += processBytes;
         mMpegFrameState.bytesPending -= processBytes;
+        size_t processUnits = processBytes / mFrameSizeBytes;
+
         if (mMpegFrameState.isAudioFrame) {
-            totalAudioBytes += processBytes;
-            // Incremental Timing: Update duration based on ratio of bytes processed to fix time
-            // jump.
             if (mMpegFrameState.totalFrameLengthBytes > 0) {
-                std::lock_guard l(mState.lock);
                 const int64_t processedFrames = mMpegFrameState.frameSize * (int64_t)processBytes /
                                                 mMpegFrameState.totalFrameLengthBytes;
-                mState.clips.updateLastFrames(processedFrames);
-                LOG(DEBUG) << __func__ << ": added samples=" << processedFrames;
+                if (!mState.clips.addChunk(processUnits, processedFrames)) {
+                    LOG(ERROR) << __func__ << ": not ready for data, clips: " << mState.clips.log();
+                    return ::android::INVALID_OPERATION;
+                }
+            }
+        } else {
+            if (!mState.clips.addChunk(processUnits, 0)) {
+                return ::android::INVALID_OPERATION;
             }
         }
     }
+
     while (currentPtr < endPtr) {
         const uint8_t* const frameBeginning = currentPtr;
         std::optional<MpegFrame> frameOpt = findMpegFrame(&currentPtr, endPtr);
         if (!frameOpt.has_value()) {
-            // Could not find a header in the input buffer.
             mMpegFrameState.bytesPending = 0;
             break;
         }
-
         const MpegFrame& frame = frameOpt.value();
-        LOG(DEBUG) << __func__ << ": Found at offset " << frameBeginning - beginPtr << " " << frame;
+        LOG(VERBOSE) << __func__ << ": Found at offset " << frameBeginning - beginPtr << " "
+                     << frame;
         mMpegFrameState.isAudioFrame = !(frame.isID3v2 || frame.isID3v1);
-        if (frame.isID3v1) {
-            mMpegFrameState.clipEnded = true;
-        } else {
-            if (frame.sampleRate != mState.sampleRate) {
+
+        size_t bytesInThisBuffer = currentPtr - frameBeginning;
+        size_t unitsInThisBuffer = bytesInThisBuffer / mFrameSizeBytes;
+        if (!frame.isID3v1 && !frame.isID3v2) {
+            if (frame.sampleRate != 0 && frame.sampleRate != mState.sampleRate) {
                 LOG(ERROR) << __func__ << ": clip sample rate " << frame.sampleRate
                            << " does not match stream sample rate " << mState.sampleRate;
                 return ::android::BAD_VALUE;
             }
 
-            // Calculate physical bytes consumed in this iteration
-            size_t bytesInThisBuffer = currentPtr - frameBeginning;
-            if (mMpegFrameState.isAudioFrame) {
-                totalAudioBytes += bytesInThisBuffer;
-            }
-
-            std::lock_guard l(mState.lock);
-            if (frame.bitRate > 0) mState.bitRatePerSecond = frame.bitRate;
-            if (frame.isID3v2 || mState.clips.empty() || mMpegFrameState.clipEnded) {
-                if (!mState.clips.add(0)) {
-                    LOG(ERROR) << __func__
-                               << ": not ready for the next clip, clips: " << mState.clips.log();
-                    return ::android::INVALID_OPERATION;
-                }
-                mMpegFrameState.clipEnded = false;
-            }
-            // Proportional timing fix: satisfy PauseAsync by adding time for bytes delivered only.
-            if (mMpegFrameState.isAudioFrame && frame.frameLengthBytes > 0) {
+            if (frame.frameLengthBytes > 0) {
                 const int64_t processedFrames =
                         frame.frameSize * (int64_t)bytesInThisBuffer / frame.frameLengthBytes;
-                mState.clips.updateLastFrames(processedFrames);
-                LOG(DEBUG) << __func__ << ": added samples=" << processedFrames;
+                if (!mState.clips.addChunk(unitsInThisBuffer, processedFrames)) {
+                    LOG(ERROR) << __func__ << ": not ready for data, clips: " << mState.clips.log();
+                    return ::android::INVALID_OPERATION;
+                }
+            }
+        } else {
+            if (!mState.clips.addChunk(unitsInThisBuffer, 0)) {
+                return ::android::INVALID_OPERATION;
             }
         }
         if (currentPtr == endPtr) {
@@ -450,43 +462,18 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
         }
     }
     *actualFrameCount = static_cast<size_t>(currentPtr - beginPtr) / mFrameSizeBytes;
-
-    // If totalAudioBytes > 0, we have mixed content, so we subtract metadata bytes.
-    // If totalAudioBytes == 0 (Header Only), we SKIP subtraction to keep buffer non-empty.
-    // The fallback bitrate in cycle() ensures it eventually drains.
-    if (*actualFrameCount > totalAudioBytes) {
-        size_t nonAudioBytes = *actualFrameCount - totalAudioBytes;
-        if (totalAudioBytes > 0) {
-            std::lock_guard l(mState.lock);
-
-            // Calculate the anticipated buffer size once the caller adds the frames.
-            int64_t projectedBufferLevel = mState.bufferFramesLeft + totalAudioBytes;
-
-            // Ensure the buffer level does not dip below mBufferNotifyFrames after subtraction.
-            // An instant drop triggers the worker thread to fire onTransferReady prematurely...
-            const int64_t safeThreshold = mBufferNotifyFrames + mSafeMarginForDrainMetadataFrames;
-
-            if (projectedBufferLevel < safeThreshold) {
-                // Subtract only enough to perfectly land on the safeThreshold
-                int64_t allowedSubtract =
-                        (mState.bufferFramesLeft + *actualFrameCount) - safeThreshold;
-                if (allowedSubtract > 0) {
-                    mState.bufferFramesLeft -= allowedSubtract;
-                }
-            } else {
-                // Safe to subtract all nonAudioBytes without triggering the race condition
-                mState.bufferFramesLeft -= nonAudioBytes;
-            }
-        }
-    }
+    LOG(DEBUG) << __func__ << ": clips: " << mState.clips.log()
+               << ", bytes pending: " << mMpegFrameState.bytesPending;
     return ::android::OK;
 }
 
 ::android::status_t DriverOffloadStubImpl::handlePcmTransfer(void* /*buffer*/, size_t frameCount,
                                                              size_t* actualFrameCount) {
     *actualFrameCount = frameCount;
-    std::lock_guard l(mState.lock);
-    mState.clips.updateLastFrames(frameCount);
+    if (!mState.clips.addChunk(frameCount, frameCount)) {
+        LOG(ERROR) << __func__ << ": not ready for data, clips: " << mState.clips.log();
+        return ::android::INVALID_OPERATION;
+    }
     return ::android::OK;
 }
 
@@ -509,7 +496,7 @@ void DriverOffloadStubImpl::shutdown() {
 
 ::android::status_t DriverOffloadStubImpl::refinePosition(StreamDescriptor::Position* position) {
     std::lock_guard l(mState.lock);
-    position->frames = mState.mTotalFramesPlayed;
+    position->frames = mState.totalFramesPlayed;
     return ::android::OK;
 }
 
