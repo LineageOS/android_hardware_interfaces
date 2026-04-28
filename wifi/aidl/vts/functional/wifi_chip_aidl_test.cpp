@@ -880,7 +880,7 @@ TEST_P(WifiChipAidlTest, CreateRttController) {
 /**
  * CreateBridgedApIface & RemoveIfaceInstanceFromBridgedApIface
  */
-TEST_P(WifiChipAidlTest, CreateBridgedApIfaceAndremoveIfaceInstanceFromBridgedApIfaceTest) {
+TEST_P(WifiChipAidlTest, CreateBridgedApIfaceAndRemoveIfaceInstanceFromBridgedApIfaceTest) {
     bool isBridgedSupport = testing::checkSubstringInCommandOutput(
             "/system/bin/cmd wifi get-softap-supported-features",
             "wifi_softap_bridged_ap_supported");
@@ -888,16 +888,20 @@ TEST_P(WifiChipAidlTest, CreateBridgedApIfaceAndremoveIfaceInstanceFromBridgedAp
         GTEST_SKIP() << "Missing Bridged AP support";
     }
 
-    std::shared_ptr<IWifiChip> wifi_chip = getWifiChip(getInstanceName());
-    ASSERT_NE(nullptr, wifi_chip.get());
-    std::shared_ptr<IWifiApIface> wifi_ap_iface = getBridgedWifiApIface(wifi_chip);
+    std::shared_ptr<IWifiApIface> wifi_ap_iface = getBridgedWifiApIface(getInstanceName());
     ASSERT_NE(nullptr, wifi_ap_iface.get());
 
     std::string br_name;
-    std::vector<std::string> instances;
     EXPECT_TRUE(wifi_ap_iface->getName(&br_name).isOk());
+
+    std::vector<std::string> instances;
     EXPECT_TRUE(wifi_ap_iface->getBridgedInstances(&instances).isOk());
     EXPECT_EQ(instances.size(), 2);
+
+    // Get the Wifi chip on which the AP interface was created.
+    std::shared_ptr<IWifiChip> wifi_chip =
+            getWifiChipForApIface(getInstanceName(), br_name.c_str());
+    ASSERT_NE(nullptr, wifi_chip.get());
 
     std::vector<std::string> instances_after_remove;
     EXPECT_TRUE(wifi_chip->removeIfaceInstanceFromBridgedApIface(br_name, instances[0]).isOk());
