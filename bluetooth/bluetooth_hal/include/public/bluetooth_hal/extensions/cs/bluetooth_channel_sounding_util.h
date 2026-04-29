@@ -44,6 +44,8 @@ inline constexpr uint8_t kDataTypeReply = 0x01;
 inline constexpr uint8_t kCommandValueDisable = 0x00;
 inline constexpr uint8_t kCommandValueEnable = 0x01;
 inline constexpr uint8_t kCommandValueIgnore = 0x02;
+inline constexpr uint8_t kCommandValueAddToList = 0x00;
+inline constexpr uint8_t kCommandValueDeleteFromList = 0x01;
 
 inline constexpr uint8_t kCommandCompleteSubOpcodeOffset =
         ::bluetooth_hal::hci::HciConstants::kHciCommandCompleteResultOffset + 1;
@@ -64,6 +66,9 @@ inline constexpr uint8_t kHciVscSetEventMaskForConnectionParamLength = 0x07;
 
 inline constexpr uint8_t kHciVscEnableMode0ChannelMapSubOpCode = 0x04;
 inline constexpr uint8_t kHciVscEnableMode0ChannelMapParamLength = 0x04;
+
+inline constexpr uint8_t kHciVscEnablePreferredConnectionIntervalForHandleSubOpCode = 0x07;
+inline constexpr uint8_t kHciVscEnablePreferredConnectionIntervalForHandleParamLength = 0x04;
 
 inline constexpr uint8_t kLeCsProcedureEnableCompleteCode = 0x30;
 inline constexpr uint8_t kLeCsSubEventResultCode = 0x31;
@@ -109,6 +114,7 @@ enum class CsFeature : uint8_t {
     kMode0ChannelMap = 0x02,
     kPreferredConnectionInterval = 0x04,
     kPreferredSniffInterval = 0x08,
+    kPreferredConnectionIntervalForHandle = 0x10,
 };
 
 std::string ToHex(const std::span<const uint8_t> data);
@@ -127,6 +133,9 @@ bool IsUuidMatched(
 
 ::bluetooth_hal::hci::HalPacket BuildEnableMode0ChannelMapCommand(uint16_t connection_handle,
                                                                   uint8_t enable);
+
+::bluetooth_hal::hci::HalPacket BuildEnablePreferredConnectionIntervalForHandleCommand(
+        uint16_t connection_handle, uint8_t action);
 
 ::bluetooth_hal::hci::HalPacket BuildRasNotification(
         const ::aidl::android::hardware::bluetooth::ranging::BluetoothChannelSoundingParameters&
