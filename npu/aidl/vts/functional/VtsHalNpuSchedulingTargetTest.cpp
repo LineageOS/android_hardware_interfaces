@@ -524,7 +524,10 @@ TEST_P(NpuSchedulingAidl, RunInferenceNoConfig) {
     auto callback = ndk::SharedRefBase::make<SchedulingCallback>();
     ASSERT_TRUE(scheduling->setCallback(callback).isOk());
 
-    ASSERT_TRUE(runner->runInference({.priority = 500}));
+    // Test UID 10,000 in UID app range
+    const int test_uid = 10000;
+    callback->setUidFilter(test_uid);
+    ASSERT_TRUE(runner->runInference({.priority = 500, .uid = test_uid}));
 
     // Ensure debouncing has completed
     std::this_thread::sleep_for(100ms);
