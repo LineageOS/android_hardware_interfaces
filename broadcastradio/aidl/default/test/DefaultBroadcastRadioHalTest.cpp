@@ -228,6 +228,39 @@ TEST_F(DefaultBroadcastRadioHalTest, GetImage) {
     ASSERT_TRUE(img.empty());
 }
 
+TEST_F(DefaultBroadcastRadioHalTest, UpdateAndGetImage) {
+    // hex data for a tiny 1x1 image or just some arbitrary bytes
+    const char* args[] = {"--updateImage", "123", "deadbeef"};
+    binder_status_t dumpResult = mBroadcastRadioHal->dump(-1, args, 3);
+    ASSERT_EQ(dumpResult, STATUS_OK);
+
+    vector<uint8_t> img;
+    auto halResult = mBroadcastRadioHal->getImage(123, &img);
+
+    ASSERT_TRUE(halResult.isOk());
+    ASSERT_FALSE(img.empty());
+    std::vector<uint8_t> expected = {0xde, 0xad, 0xbe, 0xef};
+    EXPECT_EQ(img, expected);
+}
+
+TEST_F(DefaultBroadcastRadioHalTest, UpdateImageInvalidArguments) {
+    const char* argsInvalidNum[] = {"--updateImage", "123"};
+    binder_status_t dumpResult = mBroadcastRadioHal->dump(-1, argsInvalidNum, 2);
+    ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
+
+    const char* argsInvalidId[] = {"--updateImage", "not_an_int", "deadbeef"};
+    dumpResult = mBroadcastRadioHal->dump(-1, argsInvalidId, 3);
+    ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
+
+    const char* argsInvalidHex[] = {"--updateImage", "123", "deadbee"};
+    dumpResult = mBroadcastRadioHal->dump(-1, argsInvalidHex, 3);
+    ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
+
+    const char* argsInvalidHexChars[] = {"--updateImage", "123", "deadbeez"};
+    dumpResult = mBroadcastRadioHal->dump(-1, argsInvalidHexChars, 3);
+    ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
+}
+
 TEST_F(DefaultBroadcastRadioHalTest, GetProperties) {
     vector<VirtualProgram> mockPrograms = getAmFmMockTestRadio().getProgramList();
     Properties prop;

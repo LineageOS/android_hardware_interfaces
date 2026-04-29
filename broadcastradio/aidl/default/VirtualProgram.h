@@ -20,6 +20,8 @@
 #include <aidl/android/hardware/broadcastradio/ProgramInfo.h>
 #include <aidl/android/hardware/broadcastradio/ProgramSelector.h>
 
+#include "resources.h"
+
 namespace aidl::android::hardware::broadcastradio {
 
 constexpr int kSignalQualityDigital = 100;
@@ -49,6 +51,8 @@ struct VirtualProgram {
     std::string hdStationNameShort = "";       // HD Radio
     std::string hdStationNameLong = "";        // HD Radio
     int32_t hdSubChannelsAvailable = 0;        // Available subchannels bitmask (HD Radio)
+    int32_t stationIconId = resources::kDemoPngId;  // HD Radio, DAB
+    int32_t albumArtId = resources::kDemoPngId;     // HD Radio, DAB
 
     operator ProgramInfo() const;
 
