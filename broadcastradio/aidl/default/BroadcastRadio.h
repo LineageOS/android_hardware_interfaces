@@ -72,8 +72,8 @@ class BroadcastRadio final : public BnBroadcastRadio {
     binder_status_t dump(int fd, const char** args, uint32_t numArgs) EXCLUDES(mMutex) override;
 
   private:
-    const VirtualRadio& mVirtualRadio;
     std::mutex mMutex;
+    VirtualRadio mVirtualRadio GUARDED_BY(mMutex);
     AmFmRegionConfig mAmFmConfig GUARDED_BY(mMutex);
     std::unique_ptr<::android::WorkerThread> mTuningThread GUARDED_BY(mMutex) =
             std::unique_ptr<::android::WorkerThread>(new ::android::WorkerThread());
@@ -86,6 +86,8 @@ class BroadcastRadio final : public BnBroadcastRadio {
     std::vector<VirtualProgram> mProgramList GUARDED_BY(mMutex) = {};
     std::optional<AmFmBandRange> mCurrentAmFmBandRange GUARDED_BY(mMutex);
     std::shared_ptr<ITunerCallback> mCallback GUARDED_BY(mMutex);
+    bool mProgramListUpdatesStarted GUARDED_BY(mMutex) = false;
+    ProgramFilter mProgramListFilter GUARDED_BY(mMutex) = {};
 
     // Bitmap for all ConfigFlag values
     int mConfigFlagValues GUARDED_BY(mMutex) = 0;
@@ -114,6 +116,9 @@ class BroadcastRadio final : public BnBroadcastRadio {
     binder_status_t cmdStopProgramListUpdates(int fd, uint32_t numArgs);
     binder_status_t cmdSimulateAlert(int fd, const char** args, uint32_t numArgs);
     binder_status_t cmdUpdateImage(int fd, const char** args, uint32_t numArgs);
+    binder_status_t cmdUpdateMetadata(int fd, const char** args, uint32_t numArgs);
+    binder_status_t cmdAddStation(int fd, const char** args, uint32_t numArgs);
+    binder_status_t cmdRemoveStation(int fd, const char** args, uint32_t numArgs);
 
     binder_status_t dumpsys(int fd) EXCLUDES(mMutex);
 
