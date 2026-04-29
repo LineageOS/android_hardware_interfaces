@@ -19,7 +19,7 @@ MODULE := $(LOCAL_DIR)
 
 MODULE_AIDL_STABLE := true
 
-MODULE_AIDL_VERSION := 4
+MODULE_AIDL_VERSION := 5
 
 AIDL_DIR = $(LOCAL_DIR)/aidl_api/android.hardware.security.keymint/$(MODULE_AIDL_VERSION)
 SECURECLOCK_AIDL_DIR := hardware/interfaces/security/secureclock/aidl
@@ -58,6 +58,7 @@ MODULE_AIDLS := \
     $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/KeyParameter.aidl     \
     $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/KeyParameterValue.aidl     \
     $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/KeyPurpose.aidl     \
+    $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/MlDsaVariant.aidl     \
     $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/PaddingMode.aidl     \
     $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/SecurityLevel.aidl     \
     $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/Tag.aidl     \
