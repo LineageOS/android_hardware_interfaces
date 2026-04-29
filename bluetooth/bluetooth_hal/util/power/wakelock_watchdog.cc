@@ -64,6 +64,7 @@ class WakelockWatchdogImpl : public WakelockWatchdog {
 };
 
 const std::unordered_map<WakeSource, int> WakelockWatchdogImpl::kWatchdogMs = {
+        {WakeSource::kSnoopLogger, 4000},  //  4 seconds for Snoop Logger timeout.
         {WakeSource::kTx, 5000},           //  5 seconds for TX timeout.
         {WakeSource::kRx, 5000},           //  5 seconds for RX timeout.
         {WakeSource::kHciBusy, 10000},     // 10 seconds for HCI timeout.
@@ -74,6 +75,7 @@ const std::unordered_map<WakeSource, int> WakelockWatchdogImpl::kWatchdogMs = {
 };
 
 const std::unordered_map<WakeSource, std::string> WakelockWatchdogImpl::kWatchdogBiteMessage = {
+        {WakeSource::kSnoopLogger, "wakelock watchdog BITE due to Snoop Logger timeout!"},
         {WakeSource::kTx, "wakelock watchdog BITE due to TX timeout!"},
         {WakeSource::kRx, "wakelock watchdog BITE due to unable to complete RX!"},
         {WakeSource::kHciBusy, "wakelock watchdog BITE due to HCI timeout!"},

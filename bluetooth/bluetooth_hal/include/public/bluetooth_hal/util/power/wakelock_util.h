@@ -26,6 +26,8 @@ class WakelockUtil {
   public:
     static std::string WakeSourceToString(WakeSource source) {
         switch (source) {
+            case WakeSource::kSnoopLogger:
+                return "SnoopLogger";
             case WakeSource::kTx:
                 return "TX";
             case WakeSource::kRx:

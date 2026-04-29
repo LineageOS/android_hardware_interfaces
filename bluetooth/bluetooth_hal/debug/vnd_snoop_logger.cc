@@ -44,6 +44,7 @@
 #include "bluetooth_hal/hal_packet.h"
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/util/files.h"
+#include "bluetooth_hal/util/power/wakelock.h"
 #include "bluetooth_hal/util/worker.h"
 
 namespace bluetooth_hal::debug {
@@ -53,6 +54,8 @@ using ::bluetooth_hal::config::HalConfigLoader;
 using ::bluetooth_hal::hci::HalPacket;
 using ::bluetooth_hal::hci::HciPacketType;
 using ::bluetooth_hal::util::Worker;
+using ::bluetooth_hal::util::power::ScopedWakelock;
+using ::bluetooth_hal::util::power::WakeSource;
 
 using ::bluetooth_hal::util::CloseLogFileStream;
 using ::bluetooth_hal::util::DeleteOldestFiles;
@@ -262,6 +265,7 @@ class LoggerHandler {
             return;
         }
 
+        ScopedWakelock wakelock(WakeSource::kSnoopLogger, packet.GetType());
         const HciPacketType type = packet.GetType();
         const std::vector<uint8_t> payload = packet.GetBody();
 
