@@ -358,6 +358,9 @@ namespace power {
  * ╔═══════════════╦═══════════════╦═══════════════════════════════════════╗
  * ║ WakeSource    ║ Used By       ║ Description                           ║
  * ╠═══════════════╬═══════════════╬═══════════════════════════════════════╣
+ * ║ kSnoopLogger  ║ Logger thread ║ Acquired when capturing packets into  ║
+ * ║               ║               ║ the vendor snoop log.                 ║
+ * ╠═══════════════╬═══════════════╬═══════════════════════════════════════╣
  * ║ kTx           ║ TX thread     ║ Used in all TX tasks, released after  ║
  * ║               ║               ║ the packet is written to transport.   ║
  * ╠═══════════════╬═══════════════╬═══════════════════════════════════════╣
@@ -384,6 +387,7 @@ namespace power {
  * ╚═══════════════╩═══════════════╩═══════════════════════════════════════╝
  */
 enum class WakeSource : uint8_t {
+    kSnoopLogger,
     kTx,
     kRx,
     kHciBusy,
