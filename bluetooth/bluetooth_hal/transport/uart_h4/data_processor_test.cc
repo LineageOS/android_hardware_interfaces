@@ -28,6 +28,7 @@
 #include "bluetooth_hal/test/common/test_helper.h"
 #include "bluetooth_hal/test/mock/mock_debug_central.h"
 #include "bluetooth_hal/test/mock/mock_hal_config_loader.h"
+#include "bluetooth_hal/test/mock/mock_hci_router.h"
 #include "bluetooth_hal/test/mock/mock_system_call_wrapper.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -43,12 +44,14 @@ using ::testing::Test;
 using ::testing::Values;
 using ::testing::WithParamInterface;
 
+using ::bluetooth_hal::HalState;
 using ::bluetooth_hal::config::MockHalConfigLoader;
 using ::bluetooth_hal::debug::CoredumpErrorCode;
 using ::bluetooth_hal::debug::MockDebugCentral;
 using ::bluetooth_hal::hci::HalPacket;
 using ::bluetooth_hal::hci::HalPacketCallback;
 using ::bluetooth_hal::hci::HciPacketType;
+using ::bluetooth_hal::hci::MockHciRouter;
 using ::bluetooth_hal::util::MatcherFactory;
 using ::bluetooth_hal::util::MockPacketHandler;
 using ::bluetooth_hal::util::MockSystemCallWrapper;
@@ -59,18 +62,23 @@ class DataProcessorTest : public Test {
         MockSystemCallWrapper::SetMockWrapper(&mock_system_call_wrapper_);
         MockHalConfigLoader::SetMockLoader(&mock_hal_config_loader_);
         MockDebugCentral::SetMockDebugCentral(&mock_debug_central_);
+        MockHciRouter::SetMockRouter(&mock_hci_router_);
+
+        ON_CALL(mock_hci_router_, GetHalState()).WillByDefault(Return(HalState::kRunning));
+
         data_processor_ = std::make_unique<DataProcessor>(
                 test_fd_,
                 std::bind_front(&MockPacketHandler::HalPacketCallback, &mock_packet_handler_));
     }
 
-    void TearDown() override {}
+    void TearDown() override { MockHciRouter::SetMockRouter(nullptr); }
 
     std::unique_ptr<DataProcessor> data_processor_;
     MockSystemCallWrapper mock_system_call_wrapper_;
     MockPacketHandler mock_packet_handler_;
     MockHalConfigLoader mock_hal_config_loader_;
     MockDebugCentral mock_debug_central_;
+    MockHciRouter mock_hci_router_;
     int test_fd_ = 1;
 };
 
@@ -136,6 +144,22 @@ TEST_F(DataProcessorTest, ReadInavlidHciPacketNoCallbackInvoked) {
     EXPECT_CALL(mock_debug_central_,
                 GenerateCoredump(CoredumpErrorCode::kControllerUnimplementedPacketType))
             .Times(1);
+    data_processor_->Recv(test_fd_);
+}
+
+TEST_F(DataProcessorTest, ReadInvalidHciPacketDuringShutdownNoCoredump) {
+    EXPECT_CALL(mock_hci_router_, GetHalState()).WillRepeatedly(Return(HalState::kShutdown));
+
+    std::vector<uint8_t> packet = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05};
+    ON_CALL(mock_system_call_wrapper_, Read(test_fd_, _, _))
+            .WillByDefault(DoAll(Invoke([&]([[maybe_unused]] int fd, [[maybe_unused]] void* buffer,
+                                            [[maybe_unused]] size_t count) {
+                                     buffer = static_cast<void*>(packet.data());
+                                 }),
+                                 Return(6)));
+    EXPECT_CALL(mock_packet_handler_, HalPacketCallback(_)).Times(0);
+    EXPECT_CALL(mock_debug_central_, GenerateCoredump(_)).Times(0);
+
     data_processor_->Recv(test_fd_);
 }
 

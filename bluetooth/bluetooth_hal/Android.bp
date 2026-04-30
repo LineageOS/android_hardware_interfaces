@@ -687,6 +687,7 @@ cc_test {
         "transport/uart_h4/hci_packetizer.cc",
         "transport/uart_h4/hci_packetizer_test.cc",
         ":test_mock_debug_srcs",
+        ":test_mock_router_srcs",
         ":test_mock_hal_config_srcs",
     ],
     static_libs: [
@@ -734,6 +735,7 @@ cc_test {
         "util/fd_watcher.cc",
         "util/timer_manager.cc",
         ":test_mock_util_srcs",
+        ":test_mock_router_srcs",
         ":test_mock_debug_srcs",
         ":test_mock_hal_config_srcs",
     ],
@@ -767,6 +769,7 @@ cc_test {
         "util/fd_watcher.cc",
         "util/timer_manager.cc",
         ":test_mock_util_srcs",
+        ":test_mock_router_srcs",
         ":test_mock_debug_srcs",
     ],
     static_libs: [
@@ -794,6 +797,7 @@ cc_test {
         "util/fd_watcher.cc",
         ":test_mock_debug_srcs",
         ":test_mock_hal_config_srcs",
+        ":test_mock_router_srcs",
         ":test_mock_util_srcs",
     ],
     static_libs: [
