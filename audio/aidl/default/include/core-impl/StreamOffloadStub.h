@@ -17,6 +17,7 @@
 #pragma once
 
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -29,6 +30,8 @@ namespace aidl::android::hardware::audio::core {
 namespace offload {
 
 struct DspSimulatorState {
+    int64_t simulatePlayback(int64_t timeBeginNs, int64_t timeEndNs) REQUIRES(lock);
+
     static constexpr int64_t kSkipBufferNotifyFrames = -1;
 
     const ::aidl::android::media::audio::common::AudioFormatDescription format;
@@ -107,10 +110,11 @@ class DriverOffloadStubImpl : public DriverStubImpl {
     const int64_t mBufferNotifyFrames;
     const int32_t mSafeMarginForFlushFromFrames;
     offload::DspSimulatorState mState;
-    offload::DspSimulatorWorker mDspWorker;
+    std::optional<offload::DspSimulatorWorker> mDspWorker;
     bool mDspWorkerStarted = false;
     MpegFrameState mMpegFrameState;
     bool mNextTransferStartsNewClip = true;
+    int64_t mPreviousTransferNs = -1;
 };
 
 class StreamOffloadStub : public StreamCommonImpl, public DriverOffloadStubImpl {

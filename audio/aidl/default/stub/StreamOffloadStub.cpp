@@ -37,6 +37,18 @@ namespace aidl::android::hardware::audio::core {
 namespace offload {
 
 static constexpr int32_t SAFE_FLUSH_FROM_MARGIN_IN_MS = 100;
+static constexpr useconds_t PROCESSING_SLEEP_US = 5000;
+
+int64_t DspSimulatorState::simulatePlayback(int64_t timeBeginNs, int64_t timeEndNs) {
+    if (clips.empty()) return 0;
+    int64_t framesToPlay = (timeEndNs - timeBeginNs) * sampleRate / NANOS_PER_SECOND;
+    int64_t framesBefore = framesToPlay;
+    int64_t unitsConsumed = clips.consumeCurrent(&framesToPlay);
+    int64_t played = framesBefore - framesToPlay;
+    totalFramesPlayed += played;
+    bufferFramesLeft = bufferFramesLeft > unitsConsumed ? bufferFramesLeft - unitsConsumed : 0;
+    return played;
+}
 
 std::string DspSimulatorLogic::init() {
     return "";
@@ -49,23 +61,12 @@ DspSimulatorLogic::Status DspSimulatorLogic::cycle() {
 
     // Simulate playback.
     const int64_t timeBeginNs = ::android::uptimeNanos();
-    usleep(5000);
+    usleep(PROCESSING_SLEEP_US);
     {
         std::lock_guard l(mSharedState.lock);
         LOG(VERBOSE) << __func__ << ": " << mSharedState.clips.log();
 
-        int64_t framesToPlay = (::android::uptimeNanos() - timeBeginNs) * mSharedState.sampleRate /
-                               NANOS_PER_SECOND;
-        if (!mSharedState.clips.empty()) {
-            int64_t framesBefore = framesToPlay;
-            int64_t unitsConsumed = mSharedState.clips.consumeCurrent(&framesToPlay);
-            int64_t played = framesBefore - framesToPlay;
-            mSharedState.totalFramesPlayed += played;
-            mSharedState.bufferFramesLeft = mSharedState.bufferFramesLeft > unitsConsumed
-                                                    ? mSharedState.bufferFramesLeft - unitsConsumed
-                                                    : 0;
-        }
-
+        mSharedState.simulatePlayback(timeBeginNs, ::android::uptimeNanos());
         int64_t clipFramesLeft = mSharedState.clips.currentFrames();
         bool hasNextClip = mSharedState.clips.hasNext();
         if (mSharedState.draining == DrainMode::DRAIN_EARLY_NOTIFY ||
@@ -132,9 +133,11 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
       mSafeMarginForFlushFromFrames(offload::SAFE_FLUSH_FROM_MARGIN_IN_MS *
                                     context.getSampleRate() / MILLIS_PER_SECOND),
       mState{context.getFormat(), context.getSampleRate(),
-             250 /*earlyNotifyMs*/ * context.getSampleRate() / MILLIS_PER_SECOND},
-      mDspWorker(mState) {
-    LOG_IF(FATAL, !mIsAsynchronous) << "The steam must be used in asynchronous mode";
+             250 /*earlyNotifyMs*/ * context.getSampleRate() / MILLIS_PER_SECOND} {
+    if (mIsAsynchronous) {
+        mDspWorker.emplace(mState);
+    }
+    LOG(INFO) << __func__ << " asynchronous? " << mIsAsynchronous;
 
     if (mState.format.encoding == "audio/x-ape") {
         mTransferHandler = &DriverOffloadStubImpl::handleApeTransfer;
@@ -158,6 +161,10 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
 }
 
 ::android::status_t DriverOffloadStubImpl::drain(StreamDescriptor::DrainMode drainMode) {
+    if (!mIsAsynchronous && drainMode != StreamDescriptor::DrainMode::DRAIN_ALL) {
+        LOG(ERROR) << __func__ << ": unsupported drain mode: " << toString(drainMode);
+        return ::android::INVALID_OPERATION;
+    }
     RETURN_STATUS_IF_ERROR(DriverStubImpl::drain(drainMode));
     std::lock_guard l(mState.lock);
     if (!mState.clips.empty()) {
@@ -184,7 +191,7 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
 
 ::android::status_t DriverOffloadStubImpl::flush() {
     RETURN_STATUS_IF_ERROR(DriverStubImpl::flush());
-    mDspWorker.pause();
+    if (mDspWorker) mDspWorker->pause();
     {
         std::lock_guard l(mState.lock);
         mState.clips.erase();
@@ -199,7 +206,7 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
 
 ::android::status_t DriverOffloadStubImpl::pause() {
     RETURN_STATUS_IF_ERROR(DriverStubImpl::pause());
-    mDspWorker.pause();
+    if (mDspWorker) mDspWorker->pause();
     {
         std::lock_guard l(mState.lock);
         mState.bufferNotifyFrames = DspSimulatorState::kSkipBufferNotifyFrames;
@@ -227,17 +234,20 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
         LOG(DEBUG) << __func__ << ": " << mState.clips.log() << "; isDraining? " << isDraining
                    << ", shouldResume? " << shouldResume;
     }
-    if (shouldResume) {
-        mDspWorker.resume();
+    if (shouldResume && mDspWorker) {
+        mDspWorker->resume();
     }
     return ::android::OK;
 }
 
 ::android::status_t DriverOffloadStubImpl::transfer(void* buffer, size_t frameCount,
                                                     size_t* actualFrameCount, int32_t* latencyMs) {
-    RETURN_STATUS_IF_ERROR(
-            DriverStubImpl::transfer(buffer, frameCount, actualFrameCount, latencyMs));
-    RETURN_STATUS_IF_ERROR(startWorkerIfNeeded());
+    if (mDspWorker) {
+        // Calling 'transfer' just for checks.
+        RETURN_STATUS_IF_ERROR(
+                DriverStubImpl::transfer(buffer, frameCount, actualFrameCount, latencyMs));
+        RETURN_STATUS_IF_ERROR(startWorkerIfNeeded());
+    }
     {
         // Keep the lock during entire parsing sequence to avoid racing with the DSP thread.
         std::lock_guard l(mState.lock);
@@ -285,7 +295,25 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
         mState.bufferFramesLeft += *actualFrameCount;
         mState.bufferNotifyFrames = mBufferNotifyFrames;
     }
-    mDspWorker.resume();
+    if (mDspWorker) {
+        mDspWorker->resume();
+    } else {
+        const int64_t nowNs = ::android::uptimeNanos();
+        size_t frameCount = 0;
+        if (mPreviousTransferNs != -1) {
+            std::lock_guard l(mState.lock);
+            frameCount = mState.simulatePlayback(mPreviousTransferNs, nowNs);
+        }
+        mPreviousTransferNs = nowNs;
+        if (frameCount > 0) {
+            size_t ignored;
+            // Calling 'transfer' to sleep for the decompressed frames duration.
+            RETURN_STATUS_IF_ERROR(
+                    DriverStubImpl::transfer(buffer, frameCount, &ignored, latencyMs));
+        } else {
+            usleep(offload::PROCESSING_SLEEP_US);
+        }
+    }
     return ::android::OK;
 }
 
@@ -479,14 +507,14 @@ DriverOffloadStubImpl::DriverOffloadStubImpl(const StreamContext& context,
 
 void DriverOffloadStubImpl::shutdown() {
     LOG(DEBUG) << __func__ << ": stopping the DSP simulator worker";
-    mDspWorker.stop();
+    if (mDspWorker) mDspWorker->stop();
     DriverStubImpl::shutdown();
 }
 
 ::android::status_t DriverOffloadStubImpl::startWorkerIfNeeded() {
-    if (!mDspWorkerStarted) {
+    if (!mDspWorkerStarted && mDspWorker) {
         // This is an "audio service thread," must have elevated priority.
-        if (!mDspWorker.start("dsp_sim", ANDROID_PRIORITY_URGENT_AUDIO)) {
+        if (!mDspWorker->start("dsp_sim", ANDROID_PRIORITY_URGENT_AUDIO)) {
             return ::android::NO_INIT;
         }
         mDspWorkerStarted = true;

@@ -28,8 +28,8 @@
 #include "core-impl/StreamStub.h"
 #include "core-impl/Telephony.h"
 
-using aidl::android::hardware::audio::common::areAllBitPositionFlagsSet;
 using aidl::android::hardware::audio::common::hasMmapFlag;
+using aidl::android::hardware::audio::common::isBitPositionFlagSet;
 using aidl::android::hardware::audio::common::SinkMetadata;
 using aidl::android::hardware::audio::common::SourceMetadata;
 using aidl::android::hardware::audio::core::StreamDescriptor;
@@ -89,11 +89,10 @@ ndk::ScopedAStatus ModulePrimary::createOutputStream(
         // "Stub" is used because there is no support for MMAP audio I/O on CVD.
         return createStreamInstance<StreamOutMmapStub>(result, std::move(context), sourceMetadata,
                                                        offloadInfo);
-    } else if (areAllBitPositionFlagsSet(
-                       context.getFlags().get<AudioIoFlags::output>(),
-                       {AudioOutputFlags::COMPRESS_OFFLOAD, AudioOutputFlags::NON_BLOCKING})) {
+    } else if (isBitPositionFlagSet(context.getFlags().get<AudioIoFlags::output>(),
+                                    AudioOutputFlags::COMPRESS_OFFLOAD)) {
         // "Stub" is used because there is no actual decoder. The stream just
-        // extracts the clip duration from the media file header and simulates
+        // extracts the clip duration from the media file metadata and simulates
         // playback over time.
         if (context.getSampleRate() <= 0) {
             LOG(ERROR) << __func__
