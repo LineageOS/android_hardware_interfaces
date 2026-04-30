@@ -724,6 +724,12 @@ class Streams {
         erase_if(mStreams, [](const auto& pair) { return !pair.second.isStreamOpen(); });
         return mStreams.count(id);
     }
+    ndk::SpAIBinder getBinder(int32_t portConfigId) const {
+        if (auto it = mStreams.find(portConfigId); it != mStreams.end()) {
+            return it->second.getBinder();
+        }
+        return nullptr;
+    }
     void insert(int32_t portId, int32_t portConfigId, StreamWrapper sw) {
         mStreams.insert(std::pair{portConfigId, sw});
         mStreams.insert(std::pair{portId, std::move(sw)});

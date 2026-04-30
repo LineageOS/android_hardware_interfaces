@@ -63,6 +63,8 @@ namespace android::bluetooth::audio::aidl {
 
 class BluetoothAudioPortMock : public BluetoothAudioPort {
   public:
+    static constexpr int32_t kLatencyMs = 11;
+
     static std::atomic<bool> sSuspendCalled;
 
     BluetoothAudioPortMock() = default;
@@ -89,7 +91,9 @@ class BluetoothAudioPortMock : public BluetoothAudioPort {
         audio_cfg.sampleRateHz = 44100;
         audio_cfg.channelMode = ::aidl::android::hardware::bluetooth::audio::ChannelMode::STEREO;
         audio_cfg.bitsPerSample = 16;
-        audio_cfg.dataIntervalUs = 10000;
+        size_t intervalUs;
+        getPreferredDataIntervalUs(intervalUs);
+        audio_cfg.dataIntervalUs = intervalUs;
         return true;
     }
 
@@ -132,7 +136,7 @@ class BluetoothAudioPortMock : public BluetoothAudioPort {
     bool isHfp() const override { return false; }
 
     bool getPreferredDataIntervalUs(size_t& interval_us) const override {
-        interval_us = 10000;  // Default 10ms
+        interval_us = kLatencyMs * 1000;
         return true;
     }
 
@@ -169,6 +173,7 @@ class ModuleBluetoothMock : public ModuleBluetoothBase {
         : ModuleBluetoothBase(std::move(config)) {}
 
     using ModuleBluetoothBase::connectExternalDevice;
+    using ModuleBluetoothBase::getNominalLatencyMs;
     using ModuleBluetoothBase::openInputStream;
     using ModuleBluetoothBase::openOutputStream;
     using ModuleBluetoothBase::resetAudioPatch;
@@ -419,6 +424,55 @@ TEST_F(ModuleBluetoothTest, SuspendOnPatchReset) {
 
     // Cleanup
     closeStream(ret.stream);
+}
+
+TEST_F(ModuleBluetoothTest, GetNominalLatency) {
+    // 1. Connect a Bluetooth device
+    auto ports = moduleConfig->getExternalDevicePorts();
+    auto portIt = std::find_if(ports.begin(), ports.end(), [](const auto& p) {
+        return p.ext.template get<AudioPortExt::Tag::device>().device.type.type ==
+               AudioDeviceType::OUT_HEADSET;
+    });
+    AudioPort connectedPort;
+    ASSERT_NO_FATAL_FAILURE(connectExternalDevice(*portIt, &connectedPort));
+
+    // 2. Configure Device and Mix Ports
+    auto devicePortConfig = moduleConfig->getSingleConfigForDevicePort(connectedPort);
+    AudioPortConfig appliedDeviceConfig;
+    bool applied = false;
+    ASSERT_IS_OK(module->setAudioPortConfig(devicePortConfig, &appliedDeviceConfig, &applied));
+    auto mixPorts = moduleConfig->getRoutableMixPortsForDevicePort(connectedPort, true);
+    auto mixPortConfig = moduleConfig->getSingleConfigForMixPort(false, mixPorts[0]);
+    const int mixPortHandle = 1669;
+    mixPortConfig->ext.get<AudioPortExt::mix>().handle = mixPortHandle;
+    AudioPortConfig appliedMixConfig;
+    ASSERT_IS_OK(module->setAudioPortConfig(*mixPortConfig, &appliedMixConfig, &applied));
+
+    // 3. Set Audio Patch
+    AudioPatch patch;
+    patch.sourcePortConfigIds = {appliedMixConfig.id};
+    patch.sinkPortConfigIds = {appliedDeviceConfig.id};
+    AudioPatch appliedPatch;
+    ASSERT_IS_OK(module->setAudioPatch(patch, &appliedPatch));
+    // Verify patch created a valid buffer requirement
+    ASSERT_GT(appliedPatch.minimumStreamBufferSizeFrames, 0);
+
+    // 4. Check validity of getNominalLatencyMs before opening a stream
+    int32_t actualLatencyMs = module->getNominalLatencyMs(appliedMixConfig);
+    EXPECT_EQ(actualLatencyMs, BluetoothAudioPortMock::kLatencyMs);
+
+    // 5. Open a stream with a large buffer (200 ms)
+    ASSERT_TRUE(appliedMixConfig.sampleRate.has_value());
+    const int32_t kLargeBufferSizeFrames = (200 * appliedMixConfig.sampleRate->value) / 1000;
+    OpenOutputStreamArguments args;
+    args.portConfigId = appliedMixConfig.id;
+    args.bufferSizeFrames = kLargeBufferSizeFrames;
+    OpenOutputStreamReturn ret;
+    ASSERT_IS_OK(module->openOutputStream(args, &ret));
+
+    // 6. Check validity of getNominalLatencyMs after opening a stream
+    actualLatencyMs = module->getNominalLatencyMs(appliedMixConfig);
+    EXPECT_EQ(actualLatencyMs, BluetoothAudioPortMock::kLatencyMs);
 }
 
 int main(int argc, char** argv) {

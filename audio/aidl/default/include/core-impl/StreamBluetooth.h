@@ -23,7 +23,6 @@
 #include <aidl/android/hardware/audio/core/IBluetoothA2dp.h>
 #include <aidl/android/hardware/audio/core/IBluetoothLe.h>
 
-#include "core-impl/DevicePortProxy.h"
 #include "core-impl/ModuleBluetooth.h"
 #include "core-impl/Stream.h"
 
@@ -80,6 +79,8 @@ class StreamBluetooth : public StreamCommonImpl {
             const std::vector<::aidl::android::media::audio::common::AudioDevice>& devices)
             override;
     ndk::ScopedAStatus updateMetadataCommon(const Metadata& metadata) override;
+
+    size_t getPreferredDataIntervalUs() const { return mPreferredDataIntervalUs; }
 
   protected:
     ndk::ScopedAStatus getRecommendedLatencyModes(
