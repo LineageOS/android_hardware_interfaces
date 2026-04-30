@@ -70,11 +70,11 @@ pub fn build_ta_with(rpc: Box<dyn kmr_ta::device::RetrieveRpcArtifacts>) -> kmr_
         supported_num_of_keys_in_csr: MINIMUM_SUPPORTED_KEYS_IN_CSR,
     };
 
-    let sign_info = attest::CertSignInfo::new();
     let keys: Box<dyn kmr_ta::device::RetrieveKeyMaterial> = Box::new(soft::Keys);
     let dev = Implementation {
         keys,
-        sign_info: Some(Box::new(sign_info)),
+        // Act as an RKP-only device that has no batch attestation keys.
+        sign_info: None,
         // HAL populates attestation IDs from properties.
         attest_ids: None,
         sdd_mgr: None,
