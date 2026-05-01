@@ -29,7 +29,7 @@
 
 std::unique_ptr<DrmHalVTSVendorModule_V1::ContentConfiguration> gContentConfig;
 
-static void BM_ColdStart_KeyRequest(benchmark::State& state) {
+static void BM_ColdStart_GetKeyRequest(benchmark::State& state) {
     const char* drmInstance = "android.hardware.drm.IDrmFactory/widevine";
     if (!gContentConfig) {
         state.SkipWithError("Global content configuration is null");
@@ -110,7 +110,7 @@ static void BM_ColdStart_KeyRequest(benchmark::State& state) {
     state.counters["Total_Iterations"] = state.iterations();
 }
 
-BENCHMARK(BM_ColdStart_KeyRequest)->Unit(benchmark::kMillisecond)->Iterations(10);
+BENCHMARK(BM_ColdStart_GetKeyRequest)->Unit(benchmark::kMillisecond)->Iterations(10);
 
 int main(int argc, char** argv) {
     ::benchmark::Initialize(&argc, argv);
