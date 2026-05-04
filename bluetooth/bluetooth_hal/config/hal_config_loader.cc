@@ -271,7 +271,7 @@ bool HalConfigLoaderImpl::IsEnhancedPacketValidationSupported() const {
 }
 
 bool HalConfigLoaderImpl::IsUsingRealtimeThread() const {
-    return (hal_flags::using_realtime_priority() && is_using_realtime_thread_);
+    return hal_flags::using_rt_priority() && is_using_realtime_thread_;
 }
 
 void HalConfigLoaderImpl::UpdateBqrEventMask(const std::string& mask) {
