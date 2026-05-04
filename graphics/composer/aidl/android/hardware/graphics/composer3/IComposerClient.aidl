@@ -969,10 +969,14 @@ interface IComposerClient {
     Luts[] getLuts(long display, in Buffer[] buffers);
 
     /**
-     * Returns the most recently known vsync sample (timestamp and vsync period).
-     * This timestamp is expected to be close to the time this function was called.
-     * The client would call this function to get a recent vsync sample and to
-     * predict future vsync timestamps.
+     * Retrieves the latest vsync sample (timestamp and period) to establish a
+     * baseline for predicting future vsync events.
+     *
+     * The implementation must return a sample aligned with the target display
+     * cadence, establishing the phase for the vsync timeline. The next hardware
+     * vsync from `onVsync` should align with the timeline derived from this
+     * sample. A valid sample must be returned regardless of the
+     * `setVsyncEnabled` state.
      *
      * WARNING: The returned vsync period may be unreliable during
      * display mode transitions (e.g., refresh rate changes). It might not yet
