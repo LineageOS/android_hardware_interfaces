@@ -240,7 +240,7 @@ TEST_F(WorkerTest, StopUnblocksPost) {
 }
 
 TEST_F(WorkerTest, EnableRealTimePriority) {
-    set_com_android_bluetooth_bluetooth_hal_flags_using_realtime_priority(true);
+    set_com_android_bluetooth_bluetooth_hal_flags_using_rt_priority(true);
 
     MockSystemCallWrapper mock_system_call_wrapper;
     MockSystemCallWrapper::SetMockWrapper(&mock_system_call_wrapper);

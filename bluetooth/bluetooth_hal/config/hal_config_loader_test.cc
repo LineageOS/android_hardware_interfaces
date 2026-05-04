@@ -213,7 +213,7 @@ TEST_F(ConfigLoaderTestBase, IsEnhancedPacketValidationSupported) {
 }
 
 TEST_F(ConfigLoaderTestBase, IsUsingRealtimeThreadOnInit) {
-    set_com_android_bluetooth_bluetooth_hal_flags_using_realtime_priority(true);
+    set_com_android_bluetooth_bluetooth_hal_flags_using_rt_priority(true);
     EXPECT_FALSE(HalConfigLoader::GetLoader().IsUsingRealtimeThread());
 }
 
@@ -324,7 +324,7 @@ TEST_F(ConfigLoaderProtoTest, IsEnhancedPacketValidationSupported) {
 }
 
 TEST_F(ConfigLoaderProtoTest, IsUsingRealtimeThread) {
-    set_com_android_bluetooth_bluetooth_hal_flags_using_realtime_priority(true);
+    set_com_android_bluetooth_bluetooth_hal_flags_using_rt_priority(true);
     EXPECT_TRUE(HalConfigLoader::GetLoader().IsUsingRealtimeThread());
 }
 
