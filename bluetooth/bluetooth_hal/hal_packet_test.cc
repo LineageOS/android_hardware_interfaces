@@ -23,6 +23,7 @@ namespace {
 
 using ::bluetooth_hal::hci::HalPacket;
 using ::bluetooth_hal::hci::HciPacketType;
+using ::bluetooth_hal::transport::TransportType;
 
 enum class TestEnumInt : int {
     kTest = 0,
@@ -395,6 +396,14 @@ TEST(HalPacketTest, HandlePacketSource) {
         packet.SetSource(source_to_test);
         EXPECT_EQ(packet.GetSource(), source_to_test);
     }
+}
+
+TEST(HalPacketTest, HandlePacketTransport) {
+    HalPacket packet({0x01, 0x02, 0x03, 0x04});
+    EXPECT_EQ(packet.GetTransport(), TransportType::kDefault);
+
+    packet.SetTransport(TransportType::kUartH4);
+    EXPECT_EQ(packet.GetTransport(), TransportType::kUartH4);
 }
 
 }  // namespace

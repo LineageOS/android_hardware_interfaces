@@ -79,6 +79,25 @@ class HalPacket : public std::vector<uint8_t> {
     PacketDestination GetDestination() const { return direction_; }
 
     /**
+     * @brief Set the transport of the packet. The transport is
+     * TransportType::kDefault by default.
+     *
+     * @param transport The transport of the packet.
+     *
+     */
+    void SetTransport(::bluetooth_hal::transport::TransportType transport) const {
+        transport_ = transport;
+    }
+
+    /**
+     * @brief Get the transport of the packet.
+     *
+     * @return The transport of the packet.
+     *
+     */
+    ::bluetooth_hal::transport::TransportType GetTransport() const { return transport_; }
+
+    /**
      * @brief Set the source of the packet. The source is
      * PacketSource::kNone by default.
      *
@@ -436,6 +455,8 @@ class HalPacket : public std::vector<uint8_t> {
 
     mutable PacketDestination direction_ = PacketDestination::kNone;
     mutable PacketSource source_ = PacketSource::kNone;
+    mutable ::bluetooth_hal::transport::TransportType transport_ =
+            ::bluetooth_hal::transport::TransportType::kDefault;
 };
 
 /**
