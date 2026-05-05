@@ -33,9 +33,22 @@ constexpr int kSignalQualityNonDigital = 80;
 struct VirtualProgram {
     ProgramSelector selector;
 
-    std::string programName = "";
-    std::string songArtist = "";
-    std::string songTitle = "";
+    std::string programName = "";              // Station name: RDS PS, DAB ensemble/service label
+    std::string songArtist = "";               // RDS, HD Radio, DAB
+    std::string songTitle = "";                // RDS, HD Radio, DAB
+    std::string songAlbum = "";                // RDS, HD Radio, DAB
+    int32_t rdsPty = 0;                        // Program type (RDS)
+    int32_t rbdsPty = 0;                       // Program type (RBDS)
+    std::string rdsPs = "";                    // Program Service name (RDS)
+    std::string rdsRt = "";                    // Radio Text (RDS)
+    std::string genre = "";                    // HD Radio, DAB (NRSC-G200-A, id3v2.3.0)
+    std::string commentShortDescription = "";  // HD Radio, DAB
+    std::string commentActualText = "";        // HD Radio, DAB
+    std::string commercial = "";               // HD Radio, DAB
+    std::vector<std::string> ufids = {};       // Unique File Identifiers (HD Radio)
+    std::string hdStationNameShort = "";       // HD Radio
+    std::string hdStationNameLong = "";        // HD Radio
+    int32_t hdSubChannelsAvailable = 0;        // Available subchannels bitmask (HD Radio)
 
     operator ProgramInfo() const;
 
