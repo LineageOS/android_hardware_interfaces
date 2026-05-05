@@ -28,6 +28,7 @@
 #include "bluetooth_hal/test/mock/mock_vnd_snoop_logger.h"
 #include "bluetooth_hal/test/mock/mock_wakelock.h"
 #include "bluetooth_hal/transport/transport_instance.h"
+#include "com_android_bluetooth_bluetooth_hal_flags.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -78,7 +79,7 @@ class HciRouterAsyncTest : public Test {
         MockWakelock::SetMockWakelock(&mock_wakelock_);
         MockVndSnoopLogger::SetMockVndSnoopLogger(&mock_vnd_snoop_logger_);
 
-        ON_CALL(mock_transport_factory_, GetCurrentTransport())
+        ON_CALL(mock_transport_factory_, GetMainTransport())
                 .WillByDefault(ReturnRef(mock_transport_instance_));
         ON_CALL(mock_transport_factory_, CleanupTransports())
                 .WillByDefault(Invoke([&mock_transport_instance = mock_transport_instance_]() {
@@ -675,6 +676,47 @@ TEST_F(HciRouterAsyncTest, CloseMultiple) {
     // Explicit expectation to have CleanupTransport not getting called
     EXPECT_CALL(mock_transport_factory_, CleanupTransports()).Times(0);
     router_->Close();
+}
+
+TEST_F(HciRouterAsyncTest, SendToSpecificTransport) {
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_multi_transport(true);
+
+    MockTransportInstance mock_vendor_transport;
+    EXPECT_CALL(mock_transport_factory_, GetTransport(transport::TransportType::kVendorStart))
+            .WillRepeatedly(ReturnRef(mock_vendor_transport));
+
+    EXPECT_CALL(mock_vendor_transport, IsTransportActive()).WillOnce(Return(true));
+
+    HalPacket packet({0x01, 0x02, 0x03});
+    packet.SetSource(PacketSource::kStack);
+    packet.SetTransport(transport::TransportType::kVendorStart);
+
+    EXPECT_CALL(mock_vendor_transport, Send(packet)).WillOnce(Return(true));
+
+    router_->Send(packet);
+
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_multi_transport(false);
+}
+
+TEST_F(HciRouterAsyncTest, SendToSpecificTransportNotActive) {
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_multi_transport(true);
+
+    MockTransportInstance mock_vendor_transport;
+    EXPECT_CALL(mock_transport_factory_, GetTransport(transport::TransportType::kVendorStart))
+            .WillRepeatedly(ReturnRef(mock_vendor_transport));
+
+    EXPECT_CALL(mock_vendor_transport, IsTransportActive()).WillOnce(Return(false));
+    EXPECT_CALL(mock_vendor_transport, Initialize(_)).WillOnce(Return(true));
+
+    HalPacket packet({0x01, 0x02, 0x03});
+    packet.SetSource(PacketSource::kStack);
+    packet.SetTransport(transport::TransportType::kVendorStart);
+
+    EXPECT_CALL(mock_vendor_transport, Send(packet)).WillOnce(Return(true));
+
+    router_->Send(packet);
+
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_multi_transport(false);
 }
 
 }  // namespace

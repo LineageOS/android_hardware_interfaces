@@ -89,7 +89,7 @@ class HciRouterTest : public Test {
         MockWakelock::SetMockWakelock(&mock_wakelock_);
         MockVndSnoopLogger::SetMockVndSnoopLogger(&mock_vnd_snoop_logger_);
 
-        ON_CALL(mock_transport_factory_, GetCurrentTransport())
+        ON_CALL(mock_transport_factory_, GetMainTransport())
                 .WillByDefault(ReturnRef(mock_transport_instance_));
         ON_CALL(mock_transport_factory_, CleanupTransports())
                 .WillByDefault(Invoke([&mock_transport_instance = mock_transport_instance_]() {
@@ -980,10 +980,10 @@ TEST_F(HciRouterTest, HandleComplexInterceptScenarioB) {
 }
 
 TEST_F(HciRouterTest, HandleSendToTransportWhenClosed) {
-    EXPECT_CALL(mock_transport_factory_, GetCurrentTransportType())
+    EXPECT_CALL(mock_transport_factory_, GetMainTransportType())
             .WillRepeatedly(Return(TransportType::kUnknown));
 
-    EXPECT_CALL(mock_transport_factory_, GetCurrentTransport()).Times(0);
+    EXPECT_CALL(mock_transport_factory_, GetMainTransport()).Times(0);
 
     HalPacket packet({0x02, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07});
     EXPECT_TRUE(router_->Send(packet));
@@ -993,10 +993,10 @@ TEST_F(HciRouterTest, HandleSendToTransportWhenClosed) {
 }
 
 TEST_F(HciRouterTest, HandleSetBusyWhenClosed) {
-    EXPECT_CALL(mock_transport_factory_, GetCurrentTransportType())
+    EXPECT_CALL(mock_transport_factory_, GetMainTransportType())
             .WillRepeatedly(Return(TransportType::kUnknown));
 
-    EXPECT_CALL(mock_transport_factory_, GetCurrentTransport()).Times(0);
+    EXPECT_CALL(mock_transport_factory_, GetMainTransport()).Times(0);
 
     // Trigger Cleanup, which resets tx_handler_ and calls SetBusy(false) internally.
     router_->Cleanup();

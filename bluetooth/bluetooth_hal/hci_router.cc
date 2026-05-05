@@ -225,18 +225,18 @@ class TxHandler {
     bool SendToTransport(const HalPacket& packet) {
         ScopedWakelock wakelock(WakeSource::kTx, packet.GetType());
         HAL_LOG(VERBOSE) << __func__ << ": " << packet.ToString();
-        if (TransportFactory::GetCurrentTransportType() == TransportType::kUnknown) {
+        if (TransportFactory::GetMainTransportType() == TransportType::kUnknown) {
             HAL_LOG(WARNING) << "Transport is closed. Drop packet: " << packet.ToString();
             return false;
         }
 
-        if (!TransportFactory::GetCurrentTransport().IsTransportActive()) {
+        if (!TransportFactory::GetMainTransport().IsTransportActive()) {
             HAL_LOG(ERROR) << "Transport not active! packet: " << packet.ToString();
             return false;
         }
         VndSnoopLogger::GetLogger().Capture(packet, VndSnoopLogger::Direction::kOutgoing);
 
-        return TransportFactory::GetCurrentTransport().Send(packet);
+        return TransportFactory::GetMainTransport().Send(packet);
     }
 
     void SetBusy(bool busy) {
@@ -247,10 +247,10 @@ class TxHandler {
         }
 
         is_busy_ = busy;
-        if (TransportFactory::GetCurrentTransportType() == TransportType::kUnknown) {
+        if (TransportFactory::GetMainTransportType() == TransportType::kUnknown) {
             return;
         }
-        TransportFactory::GetCurrentTransport().SetHciRouterBusy(busy);
+        TransportFactory::GetMainTransport().SetHciRouterBusy(busy);
     }
 
     void VoteRouterTaskWakelock() {
@@ -533,7 +533,7 @@ void HciRouterImpl::SendPacketToStack(const HalPacket& packet) {
 
 bool HciRouterImpl::InitializeTransport() {
     HAL_LOG(INFO) << "Initializing Bluetooth transport.";
-    return TransportFactory::GetCurrentTransport().Initialize(this);
+    return TransportFactory::GetMainTransport().Initialize(this);
 }
 
 void HciRouterImpl::UpdateHalState(HalState state) {
