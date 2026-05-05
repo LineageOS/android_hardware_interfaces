@@ -23,6 +23,13 @@ flag {
 }
 
 flag {
+    name: "bluetooth_hal_multi_transport"
+    namespace: "pixel_bluetooth"
+    description: "Support multi-transport in libbluetooth_hal"
+    bug: "509674617"
+}
+
+flag {
     name: "bluetooth_hal_rust"
     namespace: "pixel_bluetooth"
     description: "Transform the Bluetooth HAL to rust"
