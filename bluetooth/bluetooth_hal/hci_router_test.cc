@@ -89,9 +89,9 @@ class HciRouterTest : public Test {
         MockWakelock::SetMockWakelock(&mock_wakelock_);
         MockVndSnoopLogger::SetMockVndSnoopLogger(&mock_vnd_snoop_logger_);
 
-        ON_CALL(mock_transport_factory_, GetTransport())
+        ON_CALL(mock_transport_factory_, GetCurrentTransport())
                 .WillByDefault(ReturnRef(mock_transport_instance_));
-        ON_CALL(mock_transport_factory_, CleanupTransport())
+        ON_CALL(mock_transport_factory_, CleanupTransports())
                 .WillByDefault(Invoke([&mock_transport_instance = mock_transport_instance_]() {
                     mock_transport_instance.Cleanup();
                 }));
@@ -131,7 +131,7 @@ class HciRouterTest : public Test {
 
     void CleanupHciRouter() {
         if (router_->GetHalState() != HalState::kShutdown) {
-          EXPECT_CALL(mock_transport_factory_, CleanupTransport()).Times(AtLeast(1));
+            EXPECT_CALL(mock_transport_factory_, CleanupTransports()).Times(AtLeast(1));
         }
         router_->Cleanup();
         ASSERT_EQ(new_state_, HalState::kShutdown);
@@ -793,7 +793,7 @@ TEST_F(HciRouterTest, HandleCleanupAndRxAtTheSameTime) {
     bool rx_dispatched = false;
 
     // Override CleanupTransport(), force it wait for the next RX to be completed.
-    ON_CALL(mock_transport_factory_, CleanupTransport())
+    ON_CALL(mock_transport_factory_, CleanupTransports())
             .WillByDefault(Invoke([&m, &cv, &rx_dispatched]() {
                 std::unique_lock<std::mutex> lock(m);
                 bool result =
@@ -819,7 +819,7 @@ TEST_F(HciRouterTest, HandleCleanupAndRxAtTheSameTime) {
     cleanup_thread.join();
 
     // Reset CleanupTransport() for TearDown.
-    ON_CALL(mock_transport_factory_, CleanupTransport()).WillByDefault(Invoke([]() {}));
+    ON_CALL(mock_transport_factory_, CleanupTransports()).WillByDefault(Invoke([]() {}));
 }
 
 TEST_F(HciRouterTest, HandleTxAfterAnotherThreadCallingCleanup) {
@@ -829,7 +829,7 @@ TEST_F(HciRouterTest, HandleTxAfterAnotherThreadCallingCleanup) {
     std::condition_variable cv_cleanup_started;
 
     // Override CleanupTransport(), force it wait for the send to be attempted.
-    ON_CALL(mock_transport_factory_, CleanupTransport()).WillByDefault(Invoke([&]() {
+    ON_CALL(mock_transport_factory_, CleanupTransports()).WillByDefault(Invoke([&]() {
         std::lock_guard<std::mutex> lock(m);
         cv_cleanup_started.notify_one();
     }));
@@ -848,7 +848,7 @@ TEST_F(HciRouterTest, HandleTxAfterAnotherThreadCallingCleanup) {
 
     cleanup_thread.join();
 
-    ON_CALL(mock_transport_factory_, CleanupTransport()).WillByDefault(Invoke([]() {}));
+    ON_CALL(mock_transport_factory_, CleanupTransports()).WillByDefault(Invoke([]() {}));
 }
 
 TEST_F(HciRouterTest, HandleReplaceHciEventByClient) {
@@ -980,10 +980,10 @@ TEST_F(HciRouterTest, HandleComplexInterceptScenarioB) {
 }
 
 TEST_F(HciRouterTest, HandleSendToTransportWhenClosed) {
-    EXPECT_CALL(mock_transport_factory_, GetTransportType())
+    EXPECT_CALL(mock_transport_factory_, GetCurrentTransportType())
             .WillRepeatedly(Return(TransportType::kUnknown));
 
-    EXPECT_CALL(mock_transport_factory_, GetTransport()).Times(0);
+    EXPECT_CALL(mock_transport_factory_, GetCurrentTransport()).Times(0);
 
     HalPacket packet({0x02, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07});
     EXPECT_TRUE(router_->Send(packet));
@@ -993,10 +993,10 @@ TEST_F(HciRouterTest, HandleSendToTransportWhenClosed) {
 }
 
 TEST_F(HciRouterTest, HandleSetBusyWhenClosed) {
-    EXPECT_CALL(mock_transport_factory_, GetTransportType())
+    EXPECT_CALL(mock_transport_factory_, GetCurrentTransportType())
             .WillRepeatedly(Return(TransportType::kUnknown));
 
-    EXPECT_CALL(mock_transport_factory_, GetTransport()).Times(0);
+    EXPECT_CALL(mock_transport_factory_, GetCurrentTransport()).Times(0);
 
     // Trigger Cleanup, which resets tx_handler_ and calls SetBusy(false) internally.
     router_->Cleanup();
@@ -1005,13 +1005,13 @@ TEST_F(HciRouterTest, HandleSetBusyWhenClosed) {
 TEST_F(HciRouterTest, HandleMultipleClose) {
      // First call to Close() should transition the HAL to kShutdown.
      // And a single call to CleanupTransport should occur
-     EXPECT_CALL(mock_transport_factory_, CleanupTransport()).Times(1);
+     EXPECT_CALL(mock_transport_factory_, CleanupTransports()).Times(1);
      router_->Close();
      EXPECT_EQ(router_->GetHalState(), HalState::kShutdown);
 
      // Subsequent calls should be no-ops and not crash.
      // At this point no calls to CleanupTransport should occur
-     EXPECT_CALL(mock_transport_factory_, CleanupTransport()).Times(0);
+     EXPECT_CALL(mock_transport_factory_, CleanupTransports()).Times(0);
      router_->Close();
      EXPECT_EQ(router_->GetHalState(), HalState::kShutdown);
 }

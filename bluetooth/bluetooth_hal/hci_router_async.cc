@@ -233,7 +233,7 @@ void HciRouterAsync::Cleanup() {
         ThreadHandler::Cleanup();
     }
 
-    TransportFactory::CleanupTransport();
+    TransportFactory::CleanupTransports();
 
     HciRouterAsync::UpdateHalState(HalState::kShutdown);
     hci_callback_ = nullptr;
@@ -399,17 +399,17 @@ bool HciRouterAsync::SendOrQueueCommand(const HalPacket& packet,
 bool HciRouterAsync::SendToTransport(const HalPacket& packet) {
     ScopedWakelock wakelock(WakeSource::kTx, packet.GetType());
     HAL_LOG(VERBOSE) << __func__ << ": " << packet.ToString();
-    if (TransportFactory::GetTransportType() == TransportType::kUnknown) {
+    if (TransportFactory::GetCurrentTransportType() == TransportType::kUnknown) {
         HAL_LOG(WARNING) << "Transport is closed. Drop packet: " << packet.ToString();
         return false;
     }
-    if (!TransportFactory::GetTransport().IsTransportActive()) {
+    if (!TransportFactory::GetCurrentTransport().IsTransportActive()) {
         HAL_LOG(ERROR) << "Transport not active! packet: " << packet.ToString();
         return false;
     }
     VndSnoopLogger::GetLogger().Capture(packet, VndSnoopLogger::Direction::kOutgoing);
 
-    return TransportFactory::GetTransport().Send(packet);
+    return TransportFactory::GetCurrentTransport().Send(packet);
 }
 
 void HciRouterAsync::HandleReceivedPacket(const HalPacket& packet) {
@@ -485,7 +485,7 @@ bool HciRouterAsync::InitializeTransport() {
         HAL_LOG(ERROR) << "Bluetooth transport is null!";
         return false;
     }
-    return TransportFactory::GetTransport().Initialize(transport_callback_);
+    return TransportFactory::GetCurrentTransport().Initialize(transport_callback_);
 }
 
 bool HciRouterAsync::IsHalStateValid(HalState new_state) {
@@ -500,10 +500,10 @@ void HciRouterAsync::SetBusy(bool busy) {
     }
 
     is_busy_ = busy;
-    if (TransportFactory::GetTransportType() == TransportType::kUnknown) {
+    if (TransportFactory::GetCurrentTransportType() == TransportType::kUnknown) {
         return;
     }
-    TransportFactory::GetTransport().SetHciRouterBusy(busy);
+    TransportFactory::GetCurrentTransport().SetHciRouterBusy(busy);
 }
 
 }  // namespace bluetooth_hal::hci

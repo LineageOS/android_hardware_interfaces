@@ -225,18 +225,18 @@ class TxHandler {
     bool SendToTransport(const HalPacket& packet) {
         ScopedWakelock wakelock(WakeSource::kTx, packet.GetType());
         HAL_LOG(VERBOSE) << __func__ << ": " << packet.ToString();
-        if (TransportFactory::GetTransportType() == TransportType::kUnknown) {
+        if (TransportFactory::GetCurrentTransportType() == TransportType::kUnknown) {
             HAL_LOG(WARNING) << "Transport is closed. Drop packet: " << packet.ToString();
             return false;
         }
 
-        if (!TransportFactory::GetTransport().IsTransportActive()) {
+        if (!TransportFactory::GetCurrentTransport().IsTransportActive()) {
             HAL_LOG(ERROR) << "Transport not active! packet: " << packet.ToString();
             return false;
         }
         VndSnoopLogger::GetLogger().Capture(packet, VndSnoopLogger::Direction::kOutgoing);
 
-        return TransportFactory::GetTransport().Send(packet);
+        return TransportFactory::GetCurrentTransport().Send(packet);
     }
 
     void SetBusy(bool busy) {
@@ -247,10 +247,10 @@ class TxHandler {
         }
 
         is_busy_ = busy;
-        if (TransportFactory::GetTransportType() == TransportType::kUnknown) {
+        if (TransportFactory::GetCurrentTransportType() == TransportType::kUnknown) {
             return;
         }
-        TransportFactory::GetTransport().SetHciRouterBusy(busy);
+        TransportFactory::GetCurrentTransport().SetHciRouterBusy(busy);
     }
 
     void VoteRouterTaskWakelock() {
@@ -459,7 +459,7 @@ void HciRouterImpl::Cleanup() {
         ThreadHandler::Cleanup();
     }
 
-    TransportFactory::CleanupTransport();
+    TransportFactory::CleanupTransports();
 
     // Set HAL state back to the default state (kShutdown).
     UpdateHalState(HalState::kShutdown);
@@ -533,7 +533,7 @@ void HciRouterImpl::SendPacketToStack(const HalPacket& packet) {
 
 bool HciRouterImpl::InitializeTransport() {
     HAL_LOG(INFO) << "Initializing Bluetooth transport.";
-    return TransportFactory::GetTransport().Initialize(this);
+    return TransportFactory::GetCurrentTransport().Initialize(this);
 }
 
 void HciRouterImpl::UpdateHalState(HalState state) {
