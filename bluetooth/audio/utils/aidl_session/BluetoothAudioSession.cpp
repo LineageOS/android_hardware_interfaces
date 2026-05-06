@@ -245,7 +245,8 @@ std::optional<AudioConfiguration> convertToOpusAudioConfiguration(
                                 LeAudioSwOffloadInstance::sw_offload_streams_ =
                                         std::make_shared<swoff::LeAudioStream>(
                                                 iso_streams, audio_config_sw_off,
-                                                LeAudioSwOffloadInstance::sw_offload_cbacks_);
+                                                LeAudioSwOffloadInstance::sw_offload_cbacks_,
+                                                swoff::SwoffDirection::INPUT);
                             } else {
                                 LOG(WARNING) << __func__
                                              << ": ISO stream handle is 0, do not initialte "
