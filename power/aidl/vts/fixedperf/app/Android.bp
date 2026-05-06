@@ -37,7 +37,7 @@ cc_test_library {
     ],
     static_libs: [
         "android_native_app_glue",
-        "libvulkan_renderer_common",
+        "libvulkan_workload_common",
     ],
     ldflags: [
         "-uANativeActivity_onCreate",
