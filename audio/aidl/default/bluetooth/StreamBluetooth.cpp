@@ -102,7 +102,7 @@ void PortCallbacksHandler::onRecommendedLatencyModeChanged(const std::vector<Lat
 StreamBluetooth::StreamBluetooth(StreamContext* context, const Metadata& metadata,
                                  ModuleBluetooth::BtProfileHandles&& btHandles,
                                  const std::shared_ptr<BluetoothAudioPort>& btDeviceProxy,
-                                 const PcmConfiguration& pcmConfig)
+                                 const PcmConfiguration& pcmConfig, bool isScoManagedByAudio)
     : StreamCommonImpl(context, metadata),
       mFrameSizeBytes(getContext().getFrameSize()),
       mIsInput(isInput(metadata)),
@@ -114,6 +114,7 @@ StreamBluetooth::StreamBluetooth(StreamContext* context, const Metadata& metadat
                                        : (mIsInput ? kBluetoothDefaultInputBufferMs
                                                    : kBluetoothDefaultOutputBufferMs) *
                                                  1000),
+      mIsScoManagedByAudio(isScoManagedByAudio),
       mCallbacksHandler(new PortCallbacksHandler(getContext().getOutEventCallback())),
       mBtDeviceProxy(btDeviceProxy) {
     if (mBtDeviceProxy != nullptr) {
@@ -292,6 +293,10 @@ ndk::ScopedAStatus StreamBluetooth::bluetoothParametersUpdated() {
     if (mIsInput) {
         return ndk::ScopedAStatus::ok();
     }
+    if (mIsScoManagedByAudio) {
+        LOG(DEBUG) << __func__ << ": bluetooth.sco.managed_by_audio=true, skip parameter updates";
+        return ndk::ScopedAStatus::ok();
+    }
     auto applyParam = [](const std::shared_ptr<BluetoothAudioPort>& proxy, bool isEnabled) -> bool {
         if (!isEnabled) {
             if (proxy->suspend()) return proxy->setState(BluetoothStreamState::DISABLED);
@@ -376,10 +381,10 @@ StreamInBluetooth::StreamInBluetooth(StreamContext&& context, const SinkMetadata
                                      const std::vector<MicrophoneInfo>& microphones,
                                      ModuleBluetooth::BtProfileHandles&& btProfileHandles,
                                      const std::shared_ptr<BluetoothAudioPort>& btDeviceProxy,
-                                     const PcmConfiguration& pcmConfig)
+                                     const PcmConfiguration& pcmConfig, bool isScoManagedByAudio)
     : StreamIn(std::move(context), microphones),
       StreamBluetooth(&mContextInstance, sinkMetadata, std::move(btProfileHandles), btDeviceProxy,
-                      pcmConfig) {}
+                      pcmConfig, isScoManagedByAudio) {}
 
 ndk::ScopedAStatus StreamInBluetooth::getActiveMicrophones(
         std::vector<MicrophoneDynamicInfo>* _aidl_return __unused) {
@@ -403,10 +408,10 @@ StreamOutBluetooth::StreamOutBluetooth(StreamContext&& context,
                                        const std::optional<AudioOffloadInfo>& offloadInfo,
                                        ModuleBluetooth::BtProfileHandles&& btProfileHandles,
                                        const std::shared_ptr<BluetoothAudioPort>& btDeviceProxy,
-                                       const PcmConfiguration& pcmConfig)
+                                       const PcmConfiguration& pcmConfig, bool isScoManagedByAudio)
     : StreamOut(std::move(context), offloadInfo),
       StreamBluetooth(&mContextInstance, sourceMetadata, std::move(btProfileHandles), btDeviceProxy,
-                      pcmConfig) {}
+                      pcmConfig, isScoManagedByAudio) {}
 
 ndk::ScopedAStatus StreamOutBluetooth::getRecommendedLatencyModes(
         std::vector<AudioLatencyMode>* _aidl_return) {

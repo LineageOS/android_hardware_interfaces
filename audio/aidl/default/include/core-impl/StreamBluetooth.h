@@ -58,7 +58,8 @@ class StreamBluetooth : public StreamCommonImpl {
                     ModuleBluetooth::BtProfileHandles&& btHandles,
                     const std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort>&
                             btDeviceProxy,
-                    const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& pcmConfig);
+                    const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& pcmConfig,
+                    bool isScoManagedByAudio);
     ~StreamBluetooth();
 
     // Methods of 'DriverInterface'.
@@ -97,6 +98,7 @@ class StreamBluetooth : public StreamCommonImpl {
     const std::weak_ptr<IBluetoothLe> mBluetoothLe;
     const std::weak_ptr<IBluetooth> mBluetoothHfp;
     const size_t mPreferredDataIntervalUs;
+    const bool mIsScoManagedByAudio;
     std::shared_ptr<PortCallbacksHandler> mCallbacksHandler;
     std::string mSessionTypeName;
     mutable std::mutex mLock;
@@ -121,7 +123,8 @@ class StreamInBluetooth final : public StreamIn, public StreamBluetooth {
             ModuleBluetooth::BtProfileHandles&& btHandles,
             const std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort>&
                     btDeviceProxy,
-            const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& pcmConfig);
+            const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& pcmConfig,
+            bool isScoManagedByAudio);
 
   private:
     void onClose(StreamDescriptor::State) override { defaultOnClose(); }
@@ -146,7 +149,8 @@ class StreamOutBluetooth final : public StreamOut, public StreamBluetooth {
             ModuleBluetooth::BtProfileHandles&& btHandles,
             const std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort>&
                     btDeviceProxy,
-            const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& pcmConfig);
+            const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& pcmConfig,
+            bool isScoManagedByAudio);
 
   private:
     void onClose(StreamDescriptor::State) override { defaultOnClose(); }

@@ -635,7 +635,7 @@ std::unique_ptr<Configuration> getStubConfiguration() {
 //  * "BLE Headset Out", "BLE Headset In"
 //    - profile PCM 16-bit; STEREO; 44100, 48000
 //
-std::unique_ptr<Configuration> getBluetoothConfiguration() {
+std::unique_ptr<Configuration> getBluetoothConfiguration(bool enableExtraPorts) {
     static const Configuration configuration = []() {
         const std::vector<AudioProfile> standardPcmAudioProfiles = {
                 createProfile(PcmType::INT_16_BIT, {AudioChannelLayout::LAYOUT_STEREO},
@@ -724,7 +724,26 @@ std::unique_ptr<Configuration> getBluetoothConfiguration() {
 
         return c;
     }();
-    return std::make_unique<Configuration>(configuration);
+    auto config = std::make_unique<Configuration>(configuration);
+    if (enableExtraPorts) {
+        const std::vector<AudioProfile> hfpAudioProfiles = {
+                createProfile(PcmType::INT_16_BIT, {AudioChannelLayout::LAYOUT_MONO}, {16000})};
+        AudioPort btScoOutDevice =
+                createPort(config->nextPortId++, "BT SCO Headset Out", 0, false,
+                           createDeviceExt(AudioDeviceType::OUT_HEADSET, 0,
+                                           AudioDeviceDescription::CONNECTION_BT_SCO));
+        btScoOutDevice.profiles = hfpAudioProfiles;
+        config->ports.push_back(btScoOutDevice);
+        config->connectedProfiles[btScoOutDevice.id] = hfpAudioProfiles;
+
+        AudioPort hfpOutMix =
+                createPort(config->nextPortId++, "hfp output", 0, false, createPortMixExt(1, 1));
+        hfpOutMix.profiles = hfpAudioProfiles;
+        config->ports.push_back(hfpOutMix);
+
+        config->routes.push_back(createRoute({hfpOutMix}, btScoOutDevice));
+    }
+    return config;
 }
 
 std::unique_ptr<Module::Configuration> getConfiguration(Module::Type moduleType) {

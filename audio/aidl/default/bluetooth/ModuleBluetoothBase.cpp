@@ -72,8 +72,9 @@ AudioChannelLayout channelLayoutFromChannelMode(ChannelMode mode) {
 
 }  // namespace
 
-ModuleBluetoothBase::ModuleBluetoothBase(std::unique_ptr<Module::Configuration>&& config)
-    : Module(Type::BLUETOOTH, std::move(config)) {}
+ModuleBluetoothBase::ModuleBluetoothBase(std::unique_ptr<Module::Configuration>&& config,
+                                         bool isScoManagedByAudio)
+    : Module(Type::BLUETOOTH, std::move(config)), mIsScoManagedByAudio(isScoManagedByAudio) {}
 
 ndk::ScopedAStatus ModuleBluetoothBase::getBluetoothA2dp(
         std::shared_ptr<IBluetoothA2dp>* _aidl_return) {
@@ -244,9 +245,9 @@ ndk::ScopedAStatus ModuleBluetoothBase::createInputStream(
         const std::vector<MicrophoneInfo>& microphones, std::shared_ptr<StreamIn>* result) {
     CachedProxy proxy;
     RETURN_STATUS_IF_ERROR(fetchAndCheckProxy(context, proxy));
-    return createStreamInstance<StreamInBluetooth>(result, std::move(context), sinkMetadata,
-                                                   microphones, getBtProfileManagerHandles(),
-                                                   proxy.ptr, proxy.pcmConfig);
+    return createStreamInstance<StreamInBluetooth>(
+            result, std::move(context), sinkMetadata, microphones, getBtProfileManagerHandles(),
+            proxy.ptr, proxy.pcmConfig, mIsScoManagedByAudio);
 }
 
 ndk::ScopedAStatus ModuleBluetoothBase::createOutputStream(
@@ -254,9 +255,9 @@ ndk::ScopedAStatus ModuleBluetoothBase::createOutputStream(
         const std::optional<AudioOffloadInfo>& offloadInfo, std::shared_ptr<StreamOut>* result) {
     CachedProxy proxy;
     RETURN_STATUS_IF_ERROR(fetchAndCheckProxy(context, proxy));
-    return createStreamInstance<StreamOutBluetooth>(result, std::move(context), sourceMetadata,
-                                                    offloadInfo, getBtProfileManagerHandles(),
-                                                    proxy.ptr, proxy.pcmConfig);
+    return createStreamInstance<StreamOutBluetooth>(
+            result, std::move(context), sourceMetadata, offloadInfo, getBtProfileManagerHandles(),
+            proxy.ptr, proxy.pcmConfig, mIsScoManagedByAudio);
 }
 
 ndk::ScopedAStatus ModuleBluetoothBase::populateConnectedDevicePort(AudioPort* audioPort,

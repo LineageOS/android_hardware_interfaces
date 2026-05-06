@@ -10,6 +10,9 @@ package {
 
 cc_defaults {
     name: "aidlaudioservice_defaults",
+    defaults: [
+        "aconfig_lib_cc_shared_link.defaults",
+    ],
     vendor: true,
     shared_libs: [
         "libalsautilsv2",
@@ -118,6 +121,9 @@ cc_library {
         "libmedia_helper",
         "libmediautils_vendor",
         "libstagefright_foundation",
+    ],
+    whole_static_libs: [
+        "android.media.audio-aconfig-cc",
     ],
     export_shared_lib_headers: [
         "libaudio_aidl_conversion_common_ndk",

@@ -32,7 +32,7 @@ class ModuleBluetoothBase : public Module {
                        std::weak_ptr<IBluetoothLe>>
             BtProfileHandles;
 
-    ModuleBluetoothBase(std::unique_ptr<Configuration>&& config);
+    ModuleBluetoothBase(std::unique_ptr<Configuration>&& config, bool isScoManagedByAudio);
 
   protected:
     ndk::ScopedAStatus getBluetoothA2dp(std::shared_ptr<IBluetoothA2dp>* _aidl_return) override;
@@ -101,6 +101,7 @@ class ModuleBluetoothBase : public Module {
     ChildInterface<BluetoothA2dp> mBluetoothA2dp;
     ChildInterface<BluetoothLe> mBluetoothLe;
     ChildInterface<Bluetooth> mBluetooth;
+    const bool mIsScoManagedByAudio;
     std::map<int32_t /*instantiated device port ID*/, CachedProxy> mProxies;
     std::map<int32_t /*mix port handle*/, int32_t /*instantiated device port ID*/> mConnections;
     std::map<::aidl::android::media::audio::common::AudioDeviceDescription,
