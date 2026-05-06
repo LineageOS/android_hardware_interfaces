@@ -321,7 +321,7 @@ ErrMsgOr<std::vector<BccEntryData>> validateBcc(const cppbor::Array* bcc,
 
     auto chain =
             hwtrust::DiceChain::Verify(encodedBcc, kind, allowAnyMode, deviceSuffix(instanceName));
-    if (!chain.ok()) {
+    if (!chain.has_value()) {
         return chain.error().message();
     }
     if (!allowDegenerate && !chain->IsProper()) {
@@ -329,7 +329,7 @@ ErrMsgOr<std::vector<BccEntryData>> validateBcc(const cppbor::Array* bcc,
     }
 
     auto keys = chain->CosePublicKeys();
-    if (!keys.ok()) {
+    if (!keys.has_value()) {
         return keys.error().message();
     }
     std::vector<BccEntryData> result;
@@ -791,13 +791,13 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyCsr(
     auto csr = hwtrust::Csr::validate(encodedCsr, *diceChainKind, isFactory, allowAnyMode,
                                       deviceSuffix(instanceName));
 
-    if (!csr.ok()) {
+    if (!csr.has_value()) {
         return csr.error().message();
     }
 
     if (!allowDegenerate) {
         auto diceChain = csr->getDiceChain();
-        if (!diceChain.ok()) {
+        if (!diceChain.has_value()) {
             return diceChain.error().message();
         }
 
@@ -811,7 +811,7 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyCsr(
     }
 
     auto equalChallenges = csr->compareChallenge(challenge);
-    if (!equalChallenges.ok()) {
+    if (!equalChallenges.has_value()) {
         return equalChallenges.error().message();
     }
 
@@ -820,7 +820,7 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyCsr(
     }
 
     auto equalKeysToSign = csr->compareKeysToSign(keysToSign.encode());
-    if (!equalKeysToSign.ok()) {
+    if (!equalKeysToSign.has_value()) {
         return equalKeysToSign.error().message();
     }
 
@@ -876,12 +876,12 @@ ErrMsgOr<hwtrust::DiceChain> getDiceChain(const std::vector<uint8_t>& encodedCsr
 
     auto csr = hwtrust::Csr::validate(encodedCsr, *diceChainKind, isFactory, allowAnyMode,
                                       deviceSuffix(instanceName));
-    if (!csr.ok()) {
+    if (!csr.has_value()) {
         return csr.error().message();
     }
 
     auto diceChain = csr->getDiceChain();
-    if (!diceChain.ok()) {
+    if (!diceChain.has_value()) {
         return diceChain.error().message();
     }
 
@@ -938,7 +938,7 @@ ErrMsgOr<bool> compareRootPublicKeysInDiceChains(const std::vector<uint8_t>& enc
     }
 
     auto result = diceChain1->compareRootPublicKey(*diceChain2);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return result.error().message();
     }
 
@@ -954,7 +954,7 @@ ErrMsgOr<std::string> getLeafComponentNameFromDiceChain(const std::vector<uint8_
     }
 
     auto leafComponentName = diceChain->leafComponentName();
-    if (!leafComponentName.ok()) {
+    if (!leafComponentName.has_value()) {
         return ErrMsgOr<std::string>::Err(leafComponentName.error().message());
     }
 
@@ -978,7 +978,7 @@ ErrMsgOr<bool> hasNonNormalModeInDiceChain(const std::vector<uint8_t>& encodedCs
     }
 
     auto hasNonNormalModeInDiceChain = diceChain->hasNonNormalMode();
-    if (!hasNonNormalModeInDiceChain.ok()) {
+    if (!hasNonNormalModeInDiceChain.has_value()) {
         return hasNonNormalModeInDiceChain.error().message();
     }
 
@@ -994,17 +994,17 @@ ErrMsgOr<int> countTrailingRkpVmMarkersInCsr(const std::vector<uint8_t>& encoded
 
     auto csr = hwtrust::Csr::validate(encodedCsr, *diceChainKind, /*isFactory=*/false,
                                       /*allowAnyMode=*/true, deviceSuffix(instanceName));
-    if (!csr.ok()) {
+    if (!csr.has_value()) {
         return csr.error().message();
     }
 
     auto diceChain = csr->getDiceChain();
-    if (!diceChain.ok()) {
+    if (!diceChain.has_value()) {
         return diceChain.error().message();
     }
 
     auto result = diceChain->countTrailingRkpVmMarkers(deviceSuffix(instanceName));
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return result.error().message();
     }
 
