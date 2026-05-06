@@ -127,9 +127,9 @@ TEST_F(DataProcessorTest, ReadDataReturnFailWithConnectionClosedNoCallbackInvoke
 TEST_F(DataProcessorTest, ReadInavlidHciPacketNoCallbackInvoked) {
     std::vector<uint8_t> packet = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05};
     ON_CALL(mock_system_call_wrapper_, Read(test_fd_, _, _))
-            .WillByDefault(DoAll(Invoke([&]([[maybe_unused]] int fd, [[maybe_unused]] void* buffer,
+            .WillByDefault(DoAll(Invoke([&]([[maybe_unused]] int fd, void* buffer,
                                             [[maybe_unused]] size_t count) {
-                                     buffer = static_cast<void*>(packet.data());
+                                     memcpy(buffer, packet.data(), packet.size());
                                  }),
                                  Return(6)));
     EXPECT_CALL(mock_packet_handler_, HalPacketCallback(_)).Times(0);
