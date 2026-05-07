@@ -133,6 +133,7 @@ class BluetoothSession {
                mSessionType == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH ||
                mSessionType == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_DECODING_DATAPATH ||
                mSessionType == SessionType::LE_AUDIO_BROADCAST_SOFTWARE_ENCODING_DATAPATH ||
+               mSessionType == SessionType::LE_AUDIO_BROADCAST_SOFTWARE_DECODING_DATAPATH ||
                mSessionType == SessionType::LE_AUDIO_BROADCAST_HARDWARE_OFFLOAD_ENCODING_DATAPATH;
     }
 
@@ -252,6 +253,11 @@ bool BluetoothAudioPortAidl::initSession(const AudioDeviceDescription& descripti
         LOG(VERBOSE) << __func__ << ": device=AUDIO_DEVICE_OUT_SCO (HEADSET/OUT_CARKIT) ("
                      << description.toString() << ")";
         sessionType = SessionType::HFP_SOFTWARE_ENCODING_DATAPATH;
+    } else if (description.connection == AudioDeviceDescription::CONNECTION_BT_LE &&
+               description.type == AudioDeviceType::IN_CENTRAL_BROADCAST_DEVICE) {
+        LOG(INFO) << __func__ << ": device=AUDIO_DEVICE_IN_BLE_BROADCAST (MEDIA) ("
+                  << description.toString() << ")";
+        sessionType = SessionType::LE_AUDIO_BROADCAST_SOFTWARE_DECODING_DATAPATH;
     } else {
         LOG(ERROR) << __func__ << ": unknown device=" << description.toString();
         return false;
