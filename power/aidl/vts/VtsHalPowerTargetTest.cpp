@@ -352,7 +352,7 @@ TEST_P(PowerAidl, getGpuHeadroom) {
 }
 
 // FIXED_PERFORMANCE mode is required for all devices which ship on Android 11
-// or later, other than Wear devices.
+// or later, other than Wear devices (see b/489422865).
 TEST_P(PowerAidl, hasFixedPerformance) {
     if (::android::base::GetProperty("ro.build.characteristics", "").find("watch") !=
         std::string::npos) {
