@@ -108,7 +108,7 @@ bool parseAudioAttributeUsageString(const std::string& usageString, AudioUsage& 
     }
     ConversionResult<AudioUsage> result =
             ::aidl::android::legacy2aidl_audio_usage_t_AudioUsage(legacyUsage);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         LOG(ERROR) << __func__ << " could not parse usage legacy type " << legacyUsage;
         return false;
     }
@@ -147,7 +147,7 @@ bool parseContentTypeString(const std::string& typeString, AudioContentType& typ
     }
     ConversionResult<AudioContentType> result =
             ::aidl::android::legacy2aidl_audio_content_type_t_AudioContentType(legacyContentType);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         LOG(ERROR) << __func__ << " could not convert legacy content type " << legacyContentType;
         return false;
     }
@@ -255,7 +255,7 @@ bool createAudioDevice(const std::string& address, const std::string& type, Audi
     ::android::DeviceConverter::toString(legacyDeviceType, tempString);
     ConversionResult<AudioDeviceDescription> result =
             ::aidl::android::legacy2aidl_audio_devices_t_AudioDeviceDescription(legacyDeviceType);
-    if (legacyDeviceType == AUDIO_DEVICE_NONE || !result.ok()) {
+    if (legacyDeviceType == AUDIO_DEVICE_NONE || !result.has_value()) {
         LOG(ERROR) << __func__ << " could not parse legacy device type";
         return false;
     }
