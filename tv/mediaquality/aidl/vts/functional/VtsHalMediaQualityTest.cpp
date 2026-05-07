@@ -856,7 +856,7 @@ TEST_P(MediaQualityAidl, TestSetEqualizerSettings_MismatchedBands) {
 
         auto result = mediaquality->setEqualizerSettings(testDetail);
         ASSERT_FALSE(result.isOk());
-        EXPECT_EQ(result.getExceptionCode(), android::BAD_VALUE);
+        EXPECT_EQ(result.getExceptionCode(), EX_ILLEGAL_ARGUMENT);
     } else {
         ALOGD("TestSetEqualizerSettings_MismatchedBands skipped due to interface version %d",
               version);
