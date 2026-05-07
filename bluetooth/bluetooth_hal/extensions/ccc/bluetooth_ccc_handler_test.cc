@@ -301,9 +301,9 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringTimeSyncEvent) {
     auto timesync_event = CreateTimesyncEvent(address_);
 
     // One additional system wrapper invoke for Enabling BT
-    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(2);
-    EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(2);
-    EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(2);
+    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(1);
+    EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(1);
+    EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(1);
     EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(2);
     EXPECT_CALL(*mock_callback, OnRegistered(true)).Times(1);
     EXPECT_CALL(*mock_callback, OnEventGenerated(_, address_, _, _, _)).Times(1);
@@ -339,9 +339,9 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringTimeSyncEventWithDifferentAddres
     auto timesync_event = CreateTimesyncEvent(different_address_);
 
     // One additional system wrapper invoke for Enabling BT
-    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(2);
-    EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(2);
-    EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(2);
+    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(1);
+    EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(1);
+    EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(1);
     EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(1);
     EXPECT_CALL(*mock_callback, OnRegistered(true)).Times(1);
     EXPECT_CALL(*mock_callback, OnEventGenerated(_, _, _, _, _)).Times(0);
@@ -365,9 +365,9 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringTimeSyncEventWithDifferentAddres
     auto address_type_public = CreateTimesyncEvent(address_, 2, 0x2, AddressType::kPublic);
 
     // One additional system wrapper invoke for Enabling BT
-    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(3);
-    EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(3);
-    EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(3);
+    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(2);
+    EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(2);
+    EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(2);
     EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(1);
     EXPECT_CALL(*mock_callback, OnRegistered(true)).Times(1);
     EXPECT_CALL(*mock_callback, OnEventGenerated(_, address_, _, _, 0x2)).Times(1);
@@ -393,9 +393,9 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringMultipleTimeSyncEvent) {
     auto timesync_event2 = CreateTimesyncEvent(different_address_, 2);
 
     // One additional system wrapper invoke for Enabling BT
-    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(3);
-    EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(3);
-    EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(3);
+    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(2);
+    EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(2);
+    EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(2);
     EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(2);
     EXPECT_CALL(*mock_callback1, OnRegistered(true)).Times(1);
     EXPECT_CALL(*mock_callback2, OnRegistered(true)).Times(1);
@@ -426,9 +426,9 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringHighToggleCount) {
     auto timesync_event = CreateTimesyncEvent(address_, 10);  // toggle count = 10
 
     // One additional system wrapper invoke for Enabling BT
-    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(2);
-    EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(11);
-    EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(2);
+    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(1);
+    EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(10);
+    EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(1);
     EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(1);
     EXPECT_CALL(*mock_callback, OnRegistered(true)).Times(1);
     EXPECT_CALL(*mock_callback, OnEventGenerated(_, address_, _, _, _)).Times(1);

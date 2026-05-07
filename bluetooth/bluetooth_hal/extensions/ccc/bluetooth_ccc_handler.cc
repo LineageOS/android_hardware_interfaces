@@ -26,6 +26,7 @@
 #include <memory>
 #include <mutex>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "android-base/logging.h"
@@ -38,8 +39,12 @@
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/hci_monitor.h"
 #include "bluetooth_hal/util/system_call_wrapper.h"
+#include "com_android_bluetooth_bluetooth_hal_flags.h"
 
 namespace bluetooth_hal::extensions::ccc {
+
+namespace hal_flags = ::com::android::bluetooth::bluetooth_hal::flags;
+
 namespace {
 
 using ::bluetooth_hal::hci::BluetoothAddress;
@@ -224,13 +229,18 @@ void BluetoothCccHandler::OnMonitorPacketCallback([[maybe_unused]] MonitorMode m
     }
 }
 
-void BluetoothCccHandler::OnBluetoothEnabled() {
+void BluetoothCccHandler::OnBluetoothChipReady() {
     std::unique_lock<std::mutex> lock(mutex_);
-    // Clear all pending time sync data from the timesync fd.
-    for (uint64_t time = -1; time != 0;) {
-        time = GetSystemTime(1, 0);
-    }
     previous_toggle_count_ = 0;
+
+#ifndef UNIT_TEST
+    if (hal_flags::ccc_async_drain_timesync()) {
+        // Drain timesync queue asynchronously in a detached thread to clear previous session's stale
+        // events
+        LOG(INFO) << __func__ << ": Starting timesync queue draining thread...";
+        std::thread([this]() { DrainTimesyncQueue(); }).detach();
+    }
+#endif
 }
 
 void BluetoothCccHandler::OnBluetoothDisabled() {
@@ -270,6 +280,22 @@ uint64_t BluetoothCccHandler::GetSystemTime(uint8_t current_toggle_count, uint16
     }
 
     return system_time;
+}
+
+void BluetoothCccHandler::DrainTimesyncQueue() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    LOG(INFO) << __func__ << ": Draining timesync queue...";
+    uint64_t system_time = -1;
+    int iterations = 0;
+
+    // Drain until queue is empty (system_time == 0 or EOF), capped at 50 to prevent infinite loops
+    while (system_time != 0 && iterations < 50) {
+        system_time = GetSystemTime(previous_toggle_count_ + 1, 0);
+        iterations++;
+    }
+
+    // CRITICAL: Reset to 0 so the first real event of the session starts with a clean slate!
+    previous_toggle_count_ = 0;
 }
 
 }  // namespace bluetooth_hal::extensions::ccc
