@@ -14,47 +14,15 @@
  * limitations under the License.
  */
 
-#include <android/trace.h>
 #include <android_native_app_glue.h>
-#include <unistd.h>
-
-#include <chrono>
-#include <cmath>
 
 #include "vulkan_renderer.h"
+#include "workload.h"
 
 struct AppState {
     VulkanRenderer renderer;
     bool canRender = false;
 };
-
-enum class Mode {
-    CPU_HIGH_USAGE_MAIN_THREAD,
-    GPU_HIGH_USAGE,
-    IDLE,
-    N_MODES,
-};
-
-constexpr Mode& operator++(Mode& s) {
-    s = static_cast<Mode>(static_cast<int>(s) + 1);
-    if (s == Mode::N_MODES) {
-        s = Mode::CPU_HIGH_USAGE_MAIN_THREAD;
-    }
-    return s;
-}
-
-// A function designed to waste CPU cycles without being optimized away.
-void burnCpu(int iterations, const char* name) {
-    int32_t cookie =
-            std::chrono::high_resolution_clock::now().time_since_epoch().count() % 1000000000;
-    ATrace_beginAsyncSection(name, cookie);
-    volatile double result = 0.0;  // 'volatile' prevents the compiler from skipping this.
-    for (int i = 0; i < iterations; ++i) {
-        // Heavy floating point math (expensive).
-        result += std::sin(i) * std::cos(i) + std::sqrt(i + 1.0);
-    }
-    ATrace_endAsyncSection(name, cookie);
-}
 
 static void onAppCmd(struct android_app* app, int32_t cmd) {
     auto* appState = (AppState*)app->userData;
@@ -87,10 +55,6 @@ void android_main(struct android_app* app) {
     app->userData = &appState;
     app->onAppCmd = onAppCmd;
 
-    Mode mode = Mode::CPU_HIGH_USAGE_MAIN_THREAD;
-    int32_t topLevelAtraceId = 0;
-    int framesPerMode = 5;
-
     int ident;
     int events;
     android_poll_source* source;
@@ -100,62 +64,10 @@ void android_main(struct android_app* app) {
             source->process(app, source);
         }
     }
-
-    // Calibration.
-    ATrace_beginAsyncSection("CALIBRATION", topLevelAtraceId);
-
-    int cpuWorkItemSize = 1;
-    int trianglesCount = 1;
-    // Warm up the CPU.
-    cpuWorkItemSize = 1;
-    while (true) {
-        auto start = std::chrono::high_resolution_clock::now();
-        burnCpu(cpuWorkItemSize, "CPU_work_item_calibration");
-        auto end = std::chrono::high_resolution_clock::now();
-        if (end - start >= std::chrono::seconds(2)) {
-            break;
-        }
-        cpuWorkItemSize *= 2;
-    }
-    // Calibrate work item size.
-    cpuWorkItemSize = 1;
-    while (true) {
-        auto start = std::chrono::high_resolution_clock::now();
-        burnCpu(cpuWorkItemSize, "CPU_work_item_calibration");
-        auto end = std::chrono::high_resolution_clock::now();
-        if (end - start >= std::chrono::milliseconds(16)) {
-            break;
-        }
-        cpuWorkItemSize *= 2;
-    }
-
-    // Warm up the GPU.
-    trianglesCount = 1;
-    while (true) {
-        auto start = std::chrono::high_resolution_clock::now();
-        appState.renderer.render(trianglesCount);
-        auto end = std::chrono::high_resolution_clock::now();
-        if (end - start >= std::chrono::seconds(2)) {
-            break;
-        }
-        trianglesCount *= 2;
-    }
-    // Calibrate triangle count.
-    trianglesCount = 1;
-    while (true) {
-        auto start = std::chrono::high_resolution_clock::now();
-        appState.renderer.render(trianglesCount);
-        auto end = std::chrono::high_resolution_clock::now();
-        if (end - start >= std::chrono::milliseconds(16)) {
-            break;
-        }
-        trianglesCount *= 2;
-    }
-    ATrace_endAsyncSection("CALIBRATION", topLevelAtraceId);
+    Workload workload(appState.renderer, /*cpuWorkloadsEnabled=*/true, /*gpuWorkloadsEnabled=*/true,
+                      /*frameDurationMs=*/16);
 
     // Main loop.
-    int currentFrame = 0;
-
     while (true) {
         while ((ident = ALooper_pollOnce(appState.canRender ? 0 : -1, nullptr, &events,
                                          (void**)&source)) >= 0) {
@@ -164,33 +76,8 @@ void android_main(struct android_app* app) {
             }
         }
 
-        if (currentFrame == 0 && static_cast<int>(mode) == 0) {
-            ATrace_beginAsyncSection("PERFORMANCE_SCENARIO_RUN", topLevelAtraceId);
-        }
-
-        switch (mode) {
-            case Mode::CPU_HIGH_USAGE_MAIN_THREAD:
-                burnCpu(cpuWorkItemSize, "CPU_work_item_MT");
-                break;
-            case Mode::GPU_HIGH_USAGE:
-                appState.renderer.render(trianglesCount);
-                break;
-            case Mode::IDLE:
-                usleep(20000);  // 20ms
-                break;
-            case Mode::N_MODES:
-                break;  // Shouldn't happen
-        }
-
-        if (currentFrame == framesPerMode - 1 &&
-            static_cast<int>(mode) == static_cast<int>(Mode::N_MODES) - 1) {
-            ATrace_endAsyncSection("PERFORMANCE_SCENARIO_RUN", topLevelAtraceId);
-            topLevelAtraceId++;
-        }
-        currentFrame++;
-        if (currentFrame == framesPerMode) {
-            ++mode;
-            currentFrame = 0;
-        }
+        workload.runScenario({{Mode::CPU_HIGH_USAGE_MAIN_THREAD, 5},
+                              {Mode::GPU_HIGH_USAGE, 5},
+                              {Mode::IDLE, 5}});
     }
 }
