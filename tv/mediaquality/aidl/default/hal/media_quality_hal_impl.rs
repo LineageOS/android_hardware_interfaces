@@ -55,6 +55,16 @@ impl IPictureProfileChangedListener for PictureProfileChangedListener {
     fn onPictureProfileChanged(&self, _profile: &PictureProfile) -> binder::Result<()> {
         Ok(())
     }
+
+    fn onPictureProfileVariantChanged(
+        &self,
+        picture_profile_id: i64,
+        stream_status: android_hardware_tv_mediaquality::aidl::android::hardware::tv::mediaquality::StreamStatus::StreamStatus,
+        _parameters: &PictureParameters,
+    ) -> binder::Result<()> {
+        log::info!("HAL: onPictureProfileVariantChanged called for id: {}, status: {:?}", picture_profile_id, stream_status);
+        Ok(())
+    }
 }
 
 struct SoundProfileChangedListener;

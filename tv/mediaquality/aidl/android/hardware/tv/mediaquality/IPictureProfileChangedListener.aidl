@@ -16,7 +16,9 @@
 
 package android.hardware.tv.mediaquality;
 
+import android.hardware.tv.mediaquality.PictureParameters;
 import android.hardware.tv.mediaquality.PictureProfile;
+import android.hardware.tv.mediaquality.StreamStatus;
 
 @VintfStability
 oneway interface IPictureProfileChangedListener {
@@ -26,4 +28,14 @@ oneway interface IPictureProfileChangedListener {
      * @param pictureProfile Picture profile that should be cached by the service.
      */
     void onPictureProfileChanged(in PictureProfile pictureProfile);
+
+    /**
+     * Notifies the service that a specific stream status variant of a picture profile has changed.
+     *
+     * @param pictureProfileId The ID of the picture profile.
+     * @param streamStatus The stream status for the variant.
+     * @param parameters The new parameters for the variant.
+     */
+    void onPictureProfileVariantChanged(
+            long pictureProfileId, StreamStatus streamStatus, in PictureParameters parameters);
 }
