@@ -110,10 +110,22 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
         }
     }
 
-    private void assumeUsbDeviceModeSupported() throws Exception {
-        String controller = mDevice.getProperty("sys.usb.controller");
-        Assume.assumeFalse("Skip test: Device does not support USB device mode (no UDC)",
-                Strings.isNullOrEmpty(controller));
+    private void assumeGadgetModeSupported() throws Exception {
+        Assume.assumeTrue(
+                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+    }
+
+    private void assumeNotFormFactor(String feature, String formFactorName) throws Exception {
+        Assume.assumeFalse("Skip test: support is not required for " + formFactorName,
+                mDevice.hasFeature(feature));
+    }
+
+    private void assumeNotWatch() throws Exception {
+        assumeNotFormFactor(FEATURE_WATCH, "watches");
+    }
+
+    private void assumeNotAutomotive() throws Exception {
+        assumeNotFormFactor(FEATURE_AUTOMOTIVE, "automotive");
     }
 
     private void assumeVendorApiLevelAtLeast(long vsrLevel) throws Exception {
@@ -174,8 +186,7 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @Test
     @VsrTest(requirements = {"VSR-5.4-033"})
     public void testAndroidUSB() throws Exception {
-        Assume.assumeTrue(
-                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+        assumeGadgetModeSupported();
         Assert.assertTrue("ADB not present", checkProtocol(255, 66, 1));
     }
 
@@ -188,8 +199,8 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @RequiresDevice
     @Test
     public void testMtp() throws Exception {
-        Assume.assumeTrue(
-                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+        assumeGadgetModeSupported();
+        assumeNotWatch();
         getDevice().executeShellCommand("svc usb setFunctions mtp true");
         RunUtil.getDefault().sleep(CONN_TIMEOUT);
         Assert.assertTrue("MTP not present",
@@ -389,8 +400,8 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @RequiresDevice
     @Test
     public void testMtpFunctional() throws Exception {
-        Assume.assumeTrue(
-                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+        assumeGadgetModeSupported();
+        assumeNotWatch();
         getDevice().executeShellCommand("svc usb setFunctions mtp true");
         RunUtil.getDefault().sleep(CONN_TIMEOUT);
 
@@ -454,8 +465,8 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @RequiresDevice
     @Test
     public void testPtp() throws Exception {
-        Assume.assumeTrue(
-                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+        assumeGadgetModeSupported();
+        assumeNotWatch();
         getDevice().executeShellCommand("svc usb setFunctions ptp true");
         RunUtil.getDefault().sleep(CONN_TIMEOUT);
         Assert.assertTrue("PTP not present", checkProtocol(6, 1, 1));
@@ -470,10 +481,9 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @RequiresDevice
     @Test
     public void testMIDI() throws Exception {
-        Assume.assumeFalse("Skip test: MIDI support is not required for automotive",
-                getDevice().hasFeature(FEATURE_AUTOMOTIVE));
-        Assume.assumeTrue(
-                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+        assumeGadgetModeSupported();
+        assumeNotWatch();
+        assumeNotAutomotive();
         getDevice().executeShellCommand("svc usb setFunctions midi true");
         RunUtil.getDefault().sleep(CONN_TIMEOUT);
         Assert.assertTrue("MIDI not present", checkProtocol(1, 3, 0));
@@ -490,10 +500,8 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @Test
     @VsrTest(requirements = {"VSR-5.4-032"})
     public void testAndroidNcm() throws Exception {
-        Assume.assumeFalse("Skip test: NCM support is not required for watches",
-                mDevice.hasFeature(FEATURE_WATCH));
-        Assume.assumeTrue(
-                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+        assumeGadgetModeSupported();
+        assumeNotWatch();
         Assert.assertNotNull("Target device does not exist", mDevice);
 
         String deviceSerialNumber = mDevice.getSerialNumber();
@@ -512,9 +520,7 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @Test
     @VsrTest(requirements = {"VSR-5.4-031"})
     public void testAccessory() throws Exception {
-        assumeUsbDeviceModeSupported();
-        Assume.assumeTrue(
-                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+        assumeGadgetModeSupported();
         // This requirement is only mandatory for devices launching with VSR level 202604 or higher.
         // Older devices are checked and a warning logged if failing, but the test is then skipped.
         try {
@@ -537,8 +543,7 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @RequiresDevice
     @Test
     public void testGetUsbSpeed() throws Exception {
-        Assume.assumeTrue(
-                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+        assumeGadgetModeSupported();
 
         Assert.assertNotNull("Target device does not exist", mDevice);
 
@@ -558,8 +563,7 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @RequiresDevice
     @Test
     public void testResetUsbGadget() throws Exception {
-        Assume.assumeTrue(
-                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+        assumeGadgetModeSupported();
 
         Assert.assertNotNull("Target device does not exist", mDevice);
 
@@ -601,7 +605,7 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @Test
     @VsrTest(requirements = {"VSR-5.4-028"})
     public void testUdcStateSysfs() throws Exception {
-        assumeUsbDeviceModeSupported();
+        assumeGadgetModeSupported();
         // This requirement is only mandatory for devices launching with VSR level 202604 or higher.
         // Older devices are checked and a warning logged if failing, but the test is then skipped.
         try {
@@ -634,8 +638,7 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     @Test
     @RequiresFlagsEnabled(Flags.FLAG_ENABLE_AOA_USERSPACE_IMPLEMENTATION)
     public void testCtrlInterface() throws Exception {
-        Assume.assumeTrue(
-                String.format("The device doesn't have service %s", HAL_SERVICE), mHasService);
+        assumeGadgetModeSupported();
         Assume.assumeTrue("Userspace AOA not enabled on device",
                 mDevice.getBooleanProperty(DEVICE_UAOA_ENABLED_PROPERTY, false));
 
