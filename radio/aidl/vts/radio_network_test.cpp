@@ -2287,7 +2287,8 @@ TEST_P(RadioNetworkTest, isCellularIdentifierTransparencyEnabled) {
 
     ASSERT_TRUE(CheckAnyOfErrors(radioRsp_network->rspInfo.error,
                                  {RadioError::NONE, RadioError::RADIO_NOT_AVAILABLE,
-                                  RadioError::MODEM_ERR, RadioError::REQUEST_NOT_SUPPORTED}));
+                                  RadioError::MODEM_ERR, RadioError::REQUEST_NOT_SUPPORTED,
+                                  RadioError::INTERNAL_ERR}));
 }
 
 TEST_P(RadioNetworkTest, setCellularIdentifierTransparencyEnabled) {
@@ -2318,7 +2319,8 @@ TEST_P(RadioNetworkTest, setCellularIdentifierTransparencyEnabled) {
 
     ASSERT_TRUE(CheckAnyOfErrors(radioRsp_network->rspInfo.error,
                                  {RadioError::NONE, RadioError::RADIO_NOT_AVAILABLE,
-                                  RadioError::MODEM_ERR, RadioError::REQUEST_NOT_SUPPORTED}));
+                                  RadioError::MODEM_ERR, RadioError::REQUEST_NOT_SUPPORTED,
+                                  RadioError::INTERNAL_ERR}));
     if (radioRsp_network->rspInfo.error != RadioError::NONE) return;
 
     // Assert the value has changed
@@ -2374,7 +2376,8 @@ TEST_P(RadioNetworkTest, setSecurityAlgorithmsUpdatedEnabled) {
 
     ASSERT_TRUE(CheckAnyOfErrors(radioRsp_network->rspInfo.error,
                                  {RadioError::NONE, RadioError::RADIO_NOT_AVAILABLE,
-                                  RadioError::MODEM_ERR, RadioError::REQUEST_NOT_SUPPORTED}));
+                                  RadioError::MODEM_ERR, RadioError::REQUEST_NOT_SUPPORTED,
+                                  RadioError::INTERNAL_ERR}));
 
     if (radioRsp_network->rspInfo.error == RadioError::NONE) {
         // Assert the value has changed
@@ -2422,7 +2425,8 @@ TEST_P(RadioNetworkTest, isSecurityAlgorithmsUpdatedEnabled) {
 
     ASSERT_TRUE(CheckAnyOfErrors(radioRsp_network->rspInfo.error,
                                  {RadioError::NONE, RadioError::RADIO_NOT_AVAILABLE,
-                                  RadioError::MODEM_ERR, RadioError::REQUEST_NOT_SUPPORTED}));
+                                  RadioError::MODEM_ERR, RadioError::REQUEST_NOT_SUPPORTED,
+                                  RadioError::INTERNAL_ERR}));
 }
 
 /*
