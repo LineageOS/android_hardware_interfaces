@@ -29,38 +29,72 @@
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/transport/transport_instance.h"
 #include "bluetooth_hal/transport/uart_h4/transport_uart_h4.h"
+#include "bluetooth_hal/util/flags.h"
 
 namespace bluetooth_hal::transport {
 
 using ::bluetooth_hal::HalState;
 using ::bluetooth_hal::config::HalConfigLoader;
 
-std::unique_ptr<TransportInstance> TransportFactory::current_transport_ = nullptr;
+std::unique_ptr<TransportInstance> TransportFactory::main_transport_ = nullptr;
 
-TransportInstance& TransportFactory::GetTransport() {
+TransportInstance& TransportFactory::GetMainTransport() {
     std::lock_guard<std::recursive_mutex> lock(transport_mutex_);
 
-    if (current_transport_) {
-        return *current_transport_;
+    if (IS_FLAG_ENABLED(bluetooth_hal_multi_transport)) {
+        if (transports_.count(main_transport_type_) > 0) {
+            return *transports_[main_transport_type_];
+        }
+    } else {
+        if (main_transport_) {
+            return *main_transport_;
+        }
     }
 
     // TODO: b/442448282 - It is not safe to do auto initialize here, need to
     // separate the logic from GetTransport().
-    const std::vector<TransportType>& current_transport_type_priorities =
+    const std::vector<TransportType>& main_transport_type_priorities =
             HalConfigLoader::GetLoader().GetTransportTypePriority();
 
-    for (auto type : current_transport_type_priorities) {
-        if (UpdateTransportType(type)) {
-            return *current_transport_;
+    for (auto type : main_transport_type_priorities) {
+        if (UpdateMainTransport(type)) {
+            if (IS_FLAG_ENABLED(bluetooth_hal_multi_transport)) {
+                return *transports_[main_transport_type_];
+            } else {
+                return *main_transport_;
+            }
         }
     }
 
     LOG(WARNING) << __func__
                  << ": No transport from priority list initialized. Falling back "
                     "to UartH4.";
-    UpdateTransportType(TransportType::kUartH4);
+    UpdateMainTransport(TransportType::kUartH4);
 
-    return *current_transport_;
+    if (IS_FLAG_ENABLED(bluetooth_hal_multi_transport)) {
+        return *transports_[main_transport_type_];
+    } else {
+        return *main_transport_;
+    }
+}
+
+TransportInstance& TransportFactory::GetTransport(TransportType type) {
+    std::lock_guard<std::recursive_mutex> lock(transport_mutex_);
+
+    if (!IS_FLAG_ENABLED(bluetooth_hal_multi_transport)) {
+        return GetMainTransport();
+    }
+
+    if (transports_.count(type) == 0) {
+        auto [new_transport, new_transport_type] = CreateOrAcquireTransport(type);
+        if (new_transport) {
+            transports_[new_transport_type] = std::move(new_transport);
+        } else {
+            LOG(FATAL) << __func__ << ": Cannot create transport for type "
+                       << static_cast<int>(type);
+        }
+    }
+    return *transports_[type];
 }
 
 std::pair<std::unique_ptr<TransportInstance>, TransportType>
@@ -101,11 +135,21 @@ TransportFactory::CreateOrAcquireTransport(TransportType requested_type) {
     return {std::move(new_transport), new_transport_type};
 }
 
-bool TransportFactory::UpdateTransportType(TransportType requested_type) {
+bool TransportFactory::UpdateMainTransport(TransportType requested_type) {
     std::lock_guard<std::recursive_mutex> lock(transport_mutex_);
 
-    if (current_transport_type_ == requested_type && current_transport_) {
-        return true;
+    if (IS_FLAG_ENABLED(bluetooth_hal_multi_transport)) {
+        if (main_transport_type_ == requested_type && transports_.count(requested_type) > 0) {
+            return true;
+        }
+        if (transports_.count(requested_type) > 0) {
+            main_transport_type_ = requested_type;
+            return true;
+        }
+    } else {
+        if (main_transport_type_ == requested_type && main_transport_) {
+            return true;
+        }
     }
 
     auto [new_transport, new_transport_type] = CreateOrAcquireTransport(requested_type);
@@ -117,28 +161,42 @@ bool TransportFactory::UpdateTransportType(TransportType requested_type) {
         return false;
     }
 
-    // New transport is ready. Now, cleanup and replace the old one.
-    if (current_transport_) {
-        CleanupTransport();
-    }
-
     // Activate the new transport.
-    current_transport_ = std::move(new_transport);
-    current_transport_type_ = new_transport_type;
-
-    if (current_transport_) {
-        LOG(INFO) << __func__ << ": Successfully initialized transport for priority type: "
-                  << static_cast<int>(current_transport_type_);
+    if (IS_FLAG_ENABLED(bluetooth_hal_multi_transport)) {
+        transports_[new_transport_type] = std::move(new_transport);
+        main_transport_type_ = new_transport_type;
+    } else {
+        CleanupTransports();
+        main_transport_ = std::move(new_transport);
+        main_transport_type_ = new_transport_type;
     }
 
-    return current_transport_ != nullptr;
+    LOG(INFO) << __func__ << ": Successfully initialized transport for priority type: "
+              << static_cast<int>(main_transport_type_);
+
+    if (IS_FLAG_ENABLED(bluetooth_hal_multi_transport)) {
+        return true;
+    } else {
+        return main_transport_ != nullptr;
+    }
 }
 
-void TransportFactory::CleanupTransport() {
-    if (current_transport_) {
-        current_transport_->Cleanup();
-        current_transport_.reset();
-        current_transport_type_ = TransportType::kUnknown;
+void TransportFactory::CleanupTransports() {
+    std::lock_guard<std::recursive_mutex> lock(transport_mutex_);
+    if (IS_FLAG_ENABLED(bluetooth_hal_multi_transport)) {
+        for (auto& [type, transport] : transports_) {
+            if (transport) {
+                transport->Cleanup();
+            }
+        }
+        transports_.clear();
+        main_transport_type_ = TransportType::kUnknown;
+    } else {
+        if (main_transport_) {
+            main_transport_->Cleanup();
+            main_transport_.reset();
+            main_transport_type_ = TransportType::kUnknown;
+        }
     }
 }
 
@@ -150,10 +208,18 @@ bool TransportFactory::RegisterVendorTransport(TransportType type, FactoryFn fac
         return false;
     }
 
-    if (current_transport_ && current_transport_type_ == type) {
-        LOG(WARNING) << __func__ << ": Current vendor transport is active for type "
-                     << static_cast<int>(type) << ", close it first.";
-        return false;
+    if (IS_FLAG_ENABLED(bluetooth_hal_multi_transport)) {
+        if (transports_.count(type) > 0) {
+            LOG(WARNING) << __func__ << ": Vendor transport is already alive for type "
+                         << static_cast<int>(type) << ", close it first.";
+            return false;
+        }
+    } else {
+        if (main_transport_ && main_transport_type_ == type) {
+            LOG(WARNING) << __func__ << ": Main vendor transport is active for type "
+                         << static_cast<int>(type) << ", close it first.";
+            return false;
+        }
     }
 
     if (type < TransportType::kVendorStart || type > TransportType::kVendorEnd) {
@@ -181,10 +247,18 @@ bool TransportFactory::UnregisterVendorTransport(TransportType type) {
         return false;
     }
 
-    if (current_transport_ && current_transport_type_ == type) {
-        LOG(WARNING) << __func__ << ": Cannot unregister currently active "
-                     << "vendor transport type: " << static_cast<int>(type);
-        return false;
+    if (IS_FLAG_ENABLED(bluetooth_hal_multi_transport)) {
+        if (transports_.count(type) > 0) {
+            LOG(WARNING) << __func__ << ": Cannot unregister currently alive "
+                         << "vendor transport type: " << static_cast<int>(type);
+            return false;
+        }
+    } else {
+        if (main_transport_ && main_transport_type_ == type) {
+            LOG(WARNING) << __func__ << ": Cannot unregister currently active "
+                         << "vendor transport type: " << static_cast<int>(type);
+            return false;
+        }
     }
 
     if (!VendorFactory::IsRegistered(type)) {
@@ -199,9 +273,9 @@ bool TransportFactory::UnregisterVendorTransport(TransportType type) {
     return true;
 }
 
-TransportType TransportFactory::GetTransportType() {
+TransportType TransportFactory::GetMainTransportType() {
     std::lock_guard<std::recursive_mutex> lock(transport_mutex_);
-    return current_transport_type_;
+    return main_transport_type_;
 }
 
 void TransportFactory::NotifyHalStateChange(HalState hal_state) {

@@ -34,24 +34,29 @@ void CheckMockFactoryOrFatal() {
 }
 }  // namespace
 
-TransportInstance& TransportFactory::GetTransport() {
+TransportInstance& TransportFactory::GetMainTransport() {
     CheckMockFactoryOrFatal();
-    return MockTransportFactory::GetFactory()->GetTransport();
+    return MockTransportFactory::GetFactory()->GetMainTransport();
 }
 
-bool TransportFactory::UpdateTransportType(TransportType requested_type) {
+TransportInstance& TransportFactory::GetTransport(TransportType type) {
     CheckMockFactoryOrFatal();
-    return MockTransportFactory::GetFactory()->UpdateTransportType(requested_type);
+    return MockTransportFactory::GetFactory()->GetTransport(type);
 }
 
-TransportType TransportFactory::GetTransportType() {
+bool TransportFactory::UpdateMainTransport(TransportType requested_type) {
     CheckMockFactoryOrFatal();
-    return MockTransportFactory::GetFactory()->GetTransportType();
+    return MockTransportFactory::GetFactory()->UpdateMainTransport(requested_type);
 }
 
-void TransportFactory::CleanupTransport() {
+TransportType TransportFactory::GetMainTransportType() {
     CheckMockFactoryOrFatal();
-    MockTransportFactory::GetFactory()->CleanupTransport();
+    return MockTransportFactory::GetFactory()->GetMainTransportType();
+}
+
+void TransportFactory::CleanupTransports() {
+    CheckMockFactoryOrFatal();
+    MockTransportFactory::GetFactory()->CleanupTransports();
 }
 
 bool TransportFactory::RegisterVendorTransport(TransportType type, FactoryFn factory) {

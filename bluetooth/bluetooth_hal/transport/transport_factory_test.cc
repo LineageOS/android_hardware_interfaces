@@ -15,6 +15,7 @@
  */
 
 #include "bluetooth_hal/transport/transport_factory.h"
+#include "com_android_bluetooth_bluetooth_hal_flags.h"
 
 #include <memory>
 #include <vector>
@@ -48,7 +49,7 @@ using ::bluetooth_hal::util::MockSystemCallWrapper;
 namespace cfg_consts = ::bluetooth_hal::config::constants;
 
 TEST(TransportFactoryTest, GetTransportTypeReturnDefaultType) {
-    EXPECT_EQ(TransportFactory::GetTransportType(), TransportType::kUnknown);
+    EXPECT_EQ(TransportFactory::GetMainTransportType(), TransportType::kUnknown);
 }
 
 TEST(TransportFactoryTest, HalStateNotChangeAndNotNotifySubscriber) {
@@ -197,9 +198,9 @@ class VendorTransportTest : public Test {
     }
 
     void TearDown() override {
-        TransportFactory::CleanupTransport();
+        TransportFactory::CleanupTransports();
         // No transport is active.
-        EXPECT_EQ(TransportFactory::GetTransportType(), TransportType::kUnknown);
+        EXPECT_EQ(TransportFactory::GetMainTransportType(), TransportType::kUnknown);
         TransportFactory::VendorFactory::UnregisterAllProviderFactories();
     }
 
@@ -241,7 +242,7 @@ TEST_F(VendorTransportTest, RegisterVendorTransportSuccessfully) {
     std::vector<TransportType> priorities = {kVendorType1, TransportType::kUartH4};
     EXPECT_CALL(mock_hal_config_loader_, GetTransportTypePriority())
             .WillRepeatedly(ReturnRef(priorities));
-    EXPECT_EQ(TransportFactory::GetTransport().GetInstanceTransportType(), kVendorType1);
+    EXPECT_EQ(TransportFactory::GetMainTransport().GetInstanceTransportType(), kVendorType1);
 }
 
 TEST_F(VendorTransportTest, RegisterDuplicateVendorTransportTypeOverwritesBeforeInit) {
@@ -264,8 +265,8 @@ TEST_F(VendorTransportTest, RegisterDuplicateVendorTransportTypeOverwritesBefore
     EXPECT_CALL(mock_hal_config_loader_, GetTransportTypePriority())
             .WillRepeatedly(ReturnRef(priorities));
 
-    EXPECT_EQ(TransportFactory::GetTransport().GetInstanceTransportType(), kVendorType1);
-    TransportFactory::GetTransport().Cleanup();
+    EXPECT_EQ(TransportFactory::GetMainTransport().GetInstanceTransportType(), kVendorType1);
+    TransportFactory::GetMainTransport().Cleanup();
 }
 
 TEST_F(VendorTransportTest, RegisterDuplicateVendorTransportTypeCannotOverwritesAfterInit) {
@@ -277,15 +278,15 @@ TEST_F(VendorTransportTest, RegisterDuplicateVendorTransportTypeCannotOverwrites
     };
     EXPECT_TRUE(TransportFactory::RegisterVendorTransport(kVendorType1, factory1));
 
-    EXPECT_TRUE(TransportFactory::UpdateTransportType(kVendorType1));
-    EXPECT_TRUE(TransportFactory::GetTransport().Initialize(&mock_callback_));
+    EXPECT_TRUE(TransportFactory::UpdateMainTransport(kVendorType1));
+    EXPECT_TRUE(TransportFactory::GetMainTransport().Initialize(&mock_callback_));
 
     auto factory2 = []() {
         return std::make_unique<StrictMock<MockVendorTransport>>(kVendorType1);
     };
     EXPECT_FALSE(TransportFactory::RegisterVendorTransport(kVendorType1, factory2));
 
-    TransportFactory::GetTransport().Cleanup();
+    TransportFactory::GetMainTransport().Cleanup();
 }
 
 TEST_F(VendorTransportTest, GetTransportSelectsHighestPriorityVendor) {
@@ -305,9 +306,9 @@ TEST_F(VendorTransportTest, GetTransportSelectsHighestPriorityVendor) {
     EXPECT_CALL(mock_hal_config_loader_, GetTransportTypePriority())
             .WillRepeatedly(ReturnRef(priorities));
 
-    TransportInstance& transport = TransportFactory::GetTransport();
+    TransportInstance& transport = TransportFactory::GetMainTransport();
     EXPECT_EQ(transport.GetInstanceTransportType(), kVendorType2);
-    TransportFactory::GetTransport().Cleanup();
+    TransportFactory::GetMainTransport().Cleanup();
 }
 
 TEST_F(VendorTransportTest, UnregisterNonExistentVendorTransportReturnsFalse) {
@@ -336,13 +337,13 @@ TEST_F(VendorTransportTest, UnregisterActiveVendorTransportReturnsFalse) {
             .WillRepeatedly(ReturnRef(priorities));
 
     // Make it active.
-    EXPECT_TRUE(TransportFactory::UpdateTransportType(kVendorType1));
-    auto* transport_ptr = &TransportFactory::GetTransport();
-    TransportFactory::GetTransport().Initialize(&mock_callback_);
+    EXPECT_TRUE(TransportFactory::UpdateMainTransport(kVendorType1));
+    auto* transport_ptr = &TransportFactory::GetMainTransport();
+    TransportFactory::GetMainTransport().Initialize(&mock_callback_);
 
     EXPECT_FALSE(TransportFactory::UnregisterVendorTransport(kVendorType1));
     // Verify it's still active.
-    EXPECT_EQ(&TransportFactory::GetTransport(), transport_ptr);
+    EXPECT_EQ(&TransportFactory::GetMainTransport(), transport_ptr);
 
     Mock::VerifyAndClearExpectations(&mock_hal_config_loader_);
 }
@@ -366,7 +367,7 @@ TEST_F(VendorTransportTest, UnregisterInactiveVendorTransportSuccessfully) {
     std::vector<TransportType> priorities_2_then_default = {kVendorType2, TransportType::kUartH4};
     EXPECT_CALL(mock_hal_config_loader_, GetTransportTypePriority())
             .WillRepeatedly(ReturnRef(priorities_2_then_default));
-    EXPECT_TRUE(TransportFactory::GetTransport().Initialize(&mock_callback_));
+    EXPECT_TRUE(TransportFactory::GetMainTransport().Initialize(&mock_callback_));
 
     // Unregister inactive vendor transport 1.
     EXPECT_TRUE(TransportFactory::UnregisterVendorTransport(kVendorType1));
@@ -374,25 +375,26 @@ TEST_F(VendorTransportTest, UnregisterInactiveVendorTransportSuccessfully) {
     Mock::VerifyAndClearExpectations(&mock_hal_config_loader_);
 
     // Cleanup active transport and load transprot again
-    TransportFactory::CleanupTransport();
+    TransportFactory::CleanupTransports();
 
     // Verify vendor transport 1 is gone.
     std::vector<TransportType> priorities_1_then_default = {kVendorType1, TransportType::kUartH4};
     EXPECT_CALL(mock_hal_config_loader_, GetTransportTypePriority())
             .WillRepeatedly(ReturnRef(priorities_1_then_default));
     // Since kVendorStart is unregistered, GetTransport should now return UartH4.
-    EXPECT_EQ(TransportFactory::GetTransport().GetInstanceTransportType(), TransportType::kUartH4);
+    EXPECT_EQ(TransportFactory::GetMainTransport().GetInstanceTransportType(),
+              TransportType::kUartH4);
 
     Mock::VerifyAndClearExpectations(&mock_hal_config_loader_);
 
     // Cleanup the UartH4 transport created above.
-    TransportFactory::CleanupTransport();
+    TransportFactory::CleanupTransports();
 
     // Verify vendor transport 2 is still registered and can be used.
     std::vector<TransportType> priorities_2 = {kVendorType2};
     EXPECT_CALL(mock_hal_config_loader_, GetTransportTypePriority())
             .WillRepeatedly(ReturnRef(priorities_2));
-    EXPECT_EQ(TransportFactory::GetTransport().GetInstanceTransportType(), kVendorType2);
+    EXPECT_EQ(TransportFactory::GetMainTransport().GetInstanceTransportType(), kVendorType2);
 
     Mock::VerifyAndClearExpectations(&mock_hal_config_loader_);
 }
@@ -406,7 +408,8 @@ TEST_F(VendorTransportTest, UnregisterAndThenTryToUseReturnsFallback) {
     std::vector<TransportType> priorities = {kVendorType1, TransportType::kUartH4};
     EXPECT_CALL(mock_hal_config_loader_, GetTransportTypePriority())
             .WillRepeatedly(ReturnRef(priorities));
-    EXPECT_EQ(TransportFactory::GetTransport().GetInstanceTransportType(), TransportType::kUartH4);
+    EXPECT_EQ(TransportFactory::GetMainTransport().GetInstanceTransportType(),
+              TransportType::kUartH4);
 
     Mock::VerifyAndClearExpectations(&mock_hal_config_loader_);
 }
@@ -419,16 +422,16 @@ TEST_F(VendorTransportTest, SwitchToNonExistentVendorFailsAndPreservesCurrent) {
         return transport;
     };
     EXPECT_TRUE(TransportFactory::RegisterVendorTransport(kVendorType2, factory2));
-    EXPECT_TRUE(TransportFactory::UpdateTransportType(kVendorType2));
-    auto* transport2_ptr = &TransportFactory::GetTransport();
-    EXPECT_EQ(TransportFactory::GetTransportType(), kVendorType2);
+    EXPECT_TRUE(TransportFactory::UpdateMainTransport(kVendorType2));
+    auto* transport2_ptr = &TransportFactory::GetMainTransport();
+    EXPECT_EQ(TransportFactory::GetMainTransportType(), kVendorType2);
 
     // 2. Try to switch to kVendorType1 (not registered)
-    EXPECT_FALSE(TransportFactory::UpdateTransportType(kVendorType1));
+    EXPECT_FALSE(TransportFactory::UpdateMainTransport(kVendorType1));
 
     // 3. Verify that kVendorType2 is still the current transport
-    EXPECT_EQ(TransportFactory::GetTransportType(), kVendorType2);
-    EXPECT_EQ(&TransportFactory::GetTransport(), transport2_ptr);
+    EXPECT_EQ(TransportFactory::GetMainTransportType(), kVendorType2);
+    EXPECT_EQ(&TransportFactory::GetMainTransport(), transport2_ptr);
 }
 
 TEST_F(VendorTransportTest, RegisterTransportAfterInitSuccessfully) {
@@ -443,8 +446,8 @@ TEST_F(VendorTransportTest, RegisterTransportAfterInitSuccessfully) {
     EXPECT_CALL(mock_hal_config_loader_, GetTransportTypePriority())
             .WillRepeatedly(ReturnRef(priorities));
 
-    auto* transport2_ptr = &TransportFactory::GetTransport();
-    EXPECT_EQ(TransportFactory::GetTransportType(), kVendorType2);
+    auto* transport2_ptr = &TransportFactory::GetMainTransport();
+    EXPECT_EQ(TransportFactory::GetMainTransportType(), kVendorType2);
 
     auto factory1 = []() {
         return std::make_unique<StrictMock<MockVendorTransport>>(kVendorType1);
@@ -452,12 +455,12 @@ TEST_F(VendorTransportTest, RegisterTransportAfterInitSuccessfully) {
     EXPECT_TRUE(TransportFactory::RegisterVendorTransport(kVendorType1, factory1));
 
     // Transport is still kVendorType2 as it is active.
-    EXPECT_EQ(&TransportFactory::GetTransport(), transport2_ptr);
-    EXPECT_EQ(TransportFactory::GetTransportType(), kVendorType2);
+    EXPECT_EQ(&TransportFactory::GetMainTransport(), transport2_ptr);
+    EXPECT_EQ(TransportFactory::GetMainTransportType(), kVendorType2);
 
     // Cleanup and moved back to the map.
-    TransportFactory::CleanupTransport();
-    EXPECT_EQ(TransportFactory::GetTransportType(), TransportType::kUnknown);
+    TransportFactory::CleanupTransports();
+    EXPECT_EQ(TransportFactory::GetMainTransportType(), TransportType::kUnknown);
 }
 
 TEST_F(VendorTransportTest, GetVendorTransportReturnSameInstance) {
@@ -474,13 +477,81 @@ TEST_F(VendorTransportTest, GetVendorTransportReturnSameInstance) {
     };
     EXPECT_TRUE(TransportFactory::RegisterVendorTransport(kVendorType1, factory));
 
-    TransportInstance* transport1 = &TransportFactory::GetTransport();
+    TransportInstance* transport1 = &TransportFactory::GetMainTransport();
     EXPECT_EQ(transport1->GetInstanceTransportType(), kVendorType1);
-    EXPECT_EQ(TransportFactory::GetTransportType(), kVendorType1);
+    EXPECT_EQ(TransportFactory::GetMainTransportType(), kVendorType1);
 
-    TransportInstance* transport2 = &TransportFactory::GetTransport();
+    TransportInstance* transport2 = &TransportFactory::GetMainTransport();
     EXPECT_EQ(transport1, transport2);
-    EXPECT_EQ(TransportFactory::GetTransportType(), kVendorType1);
+    EXPECT_EQ(TransportFactory::GetMainTransportType(), kVendorType1);
+}
+
+TEST_F(VendorTransportTest, MultipleTransportsCoExist) {
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_multi_transport(true);
+    auto factory1 = []() {
+        auto transport = std::make_unique<StrictMock<MockVendorTransport>>(kVendorType1);
+        EXPECT_CALL(*transport, MockedCleanup()).Times(1);
+        return transport;
+    };
+    auto factory2 = []() {
+        auto transport = std::make_unique<StrictMock<MockVendorTransport>>(kVendorType2);
+        EXPECT_CALL(*transport, MockedCleanup()).Times(1);
+        return transport;
+    };
+
+    EXPECT_TRUE(TransportFactory::RegisterVendorTransport(kVendorType1, factory1));
+    EXPECT_TRUE(TransportFactory::RegisterVendorTransport(kVendorType2, factory2));
+
+    EXPECT_TRUE(TransportFactory::UpdateMainTransport(kVendorType1));
+    TransportInstance* t1 = &TransportFactory::GetMainTransport();
+    EXPECT_EQ(t1->GetInstanceTransportType(), kVendorType1);
+
+    EXPECT_TRUE(TransportFactory::UpdateMainTransport(kVendorType2));
+    TransportInstance* t2 = &TransportFactory::GetMainTransport();
+    EXPECT_EQ(t2->GetInstanceTransportType(), kVendorType2);
+
+    EXPECT_NE(t1, t2);
+
+    TransportFactory::CleanupTransports();
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_multi_transport(false);
+}
+
+TEST_F(VendorTransportTest, GetTransportWithTypeOverloadFlagTrue) {
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_multi_transport(true);
+    auto factory1 = []() {
+        auto transport = std::make_unique<StrictMock<MockVendorTransport>>(kVendorType1);
+        EXPECT_CALL(*transport, MockedCleanup()).Times(1);
+        return transport;
+    };
+    EXPECT_TRUE(TransportFactory::RegisterVendorTransport(kVendorType1, factory1));
+
+    TransportInstance& t1 = TransportFactory::GetTransport(kVendorType1);
+    EXPECT_EQ(t1.GetInstanceTransportType(), kVendorType1);
+
+    TransportInstance& t1_again = TransportFactory::GetTransport(kVendorType1);
+    EXPECT_EQ(&t1, &t1_again);
+
+    TransportFactory::CleanupTransports();
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_multi_transport(false);
+}
+
+TEST_F(VendorTransportTest, GetTransportWithTypeOverloadFlagFalse) {
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_multi_transport(false);
+    auto factory1 = []() {
+        auto transport = std::make_unique<StrictMock<MockVendorTransport>>(kVendorType1);
+        EXPECT_CALL(*transport, MockedCleanup()).Times(1);
+        return transport;
+    };
+    EXPECT_TRUE(TransportFactory::RegisterVendorTransport(kVendorType1, factory1));
+
+    std::vector<TransportType> priorities = {kVendorType1, TransportType::kUartH4};
+    EXPECT_CALL(mock_hal_config_loader_, GetTransportTypePriority())
+            .WillRepeatedly(ReturnRef(priorities));
+
+    TransportInstance& t1 = TransportFactory::GetTransport(kVendorType2);
+    EXPECT_EQ(t1.GetInstanceTransportType(), kVendorType1);
+
+    TransportFactory::CleanupTransports();
 }
 
 }  // namespace

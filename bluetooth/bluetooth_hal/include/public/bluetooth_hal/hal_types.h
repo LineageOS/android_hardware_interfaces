@@ -336,6 +336,7 @@ namespace transport {
 constexpr int kMaxTransportTypes = 1000;
 
 enum class TransportType : int {
+    kDefault = 0,
     kUartH4 = 1,
     kVendorStart = 100,
     kVendorEnd = 199,  // Reserve types from 100 to 199 for vendors.
