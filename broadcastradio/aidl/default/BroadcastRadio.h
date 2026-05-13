@@ -31,6 +31,7 @@
 
 #include <android-base/thread_annotations.h>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -112,8 +113,11 @@ class BroadcastRadio final : public BnBroadcastRadio {
     binder_status_t cmdStartProgramListUpdates(int fd, const char** args, uint32_t numArgs);
     binder_status_t cmdStopProgramListUpdates(int fd, uint32_t numArgs);
     binder_status_t cmdSimulateAlert(int fd, const char** args, uint32_t numArgs);
+    binder_status_t cmdUpdateImage(int fd, const char** args, uint32_t numArgs);
 
     binder_status_t dumpsys(int fd) EXCLUDES(mMutex);
+
+    std::map<int32_t, std::vector<uint8_t>> mImages GUARDED_BY(mMutex);
 };
 
 }  // namespace aidl::android::hardware::broadcastradio
