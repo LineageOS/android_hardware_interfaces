@@ -190,6 +190,7 @@ BufferPoolStatus ClientManager::Impl::registerSender(
             if (!client) {
                 result = ResultStatus::NO_MEMORY;
             } else if (!client->isValid()) {
+                ALOGE("registerSender: created client is invalid");
                 result = ResultStatus::CRITICAL_ERROR;
             }
             if (result == ResultStatus::OK) {
