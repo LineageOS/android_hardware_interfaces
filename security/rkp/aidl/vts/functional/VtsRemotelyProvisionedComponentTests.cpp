@@ -285,11 +285,6 @@ TEST(NonParameterizedTests, verifyDiceIsImplementedWhenRequired) {
                      << "this device shipped with: " << first_vendor_api_level;
     }
 
-    // Until 202504, DICE requirement was tied to protected VM support.
-    if (first_vendor_api_level == 202504 && !::android::base::GetBoolProperty("ro.boot.hypervisor.protected_vm.supported", false)) {
-        GTEST_SKIP() << "DICE is only required when protected VMs are supported (on API level == 202504)";
-    }
-
     // From 202604, DICE is required on all non-essential tier chipsets.
     if (first_vendor_api_level >= 202604 && ::android::base::GetBoolProperty("ro.soc.et", false)) {
         GTEST_SKIP() << "DICE not required on essential tier chipsets.";
