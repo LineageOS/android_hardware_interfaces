@@ -301,6 +301,7 @@ pub mod transport {
     #[hal_enum(i32)]
     #[derive(Default)]
     pub enum TransportType {
+        Default = 0,
         UartH4 = 1,
         VendorStart = 100,
         VendorEnd = 199, // Reserve types from 100 to 199 for vendors.

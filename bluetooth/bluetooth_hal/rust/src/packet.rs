@@ -15,13 +15,13 @@
  */
 
 use crate::types::{
-    BleMetaEventSubCode, CommandOpCode, EventCode, EventResultCode, GoogleEventSubCode,
-    HciConstants, HciPacketType, PacketDestination, PacketSource,
+    transport::TransportType, BleMetaEventSubCode, CommandOpCode, EventCode, EventResultCode,
+    GoogleEventSubCode, HciConstants, HciPacketType, PacketDestination, PacketSource,
 };
 use crate::BluetoothAddress;
 use std::fmt;
 use std::ops::Deref;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU8, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -32,6 +32,7 @@ struct PacketData {
     payload: Box<[u8]>,
     direction: AtomicU8,
     source: AtomicU8,
+    transport: AtomicI32,
 }
 
 /// Represents a Bluetooth HAL packet.
@@ -89,6 +90,7 @@ impl TryFrom<Vec<u8>> for Packet {
                 payload: data.into_boxed_slice(),
                 direction: AtomicU8::new(PacketDestination::None.into()),
                 source: AtomicU8::new(PacketSource::None.into()),
+                transport: AtomicI32::new(TransportType::Default.into()),
             }),
         })
     }
@@ -115,6 +117,7 @@ impl Packet {
                 payload: payload.into_boxed_slice(),
                 direction: AtomicU8::new(PacketDestination::None.into()),
                 source: AtomicU8::new(PacketSource::None.into()),
+                transport: AtomicI32::new(TransportType::Default.into()),
             }),
         }
     }
@@ -193,6 +196,20 @@ impl Packet {
     /// of the packet will be set once it is processed by the HAL.
     pub fn set_source(&self, source: PacketSource) {
         self.inner.source.store(source.into(), Ordering::SeqCst);
+    }
+
+    /// Gets the transport type of the packet.
+    /// Returns the `TransportType` enum value.
+    pub fn get_transport(&self) -> TransportType {
+        TransportType::try_from(self.inner.transport.load(Ordering::SeqCst))
+            .unwrap_or(TransportType::Unknown)
+    }
+
+    /// Sets the transport type of the packet.
+    pub fn set_transport(&self, transport: TransportType) {
+        self.inner
+            .transport
+            .store(transport.into(), Ordering::SeqCst);
     }
 
     /// Gets the Bluetooth address from the payload at a given offset.
@@ -536,7 +553,15 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn test_packet_transport() -> Result<(), PacketError> {
+        let p = Packet::try_from(vec![0x01, 0x02])?;
+        assert_eq!(p.get_transport(), TransportType::Default);
 
+        p.set_transport(TransportType::UartH4);
+        assert_eq!(p.get_transport(), TransportType::UartH4);
+        Ok(())
+    }
     #[test]
     fn test_packet_to_string() -> Result<(), PacketError> {
         let p = Packet::try_from(vec![0x01, 0x0A, 0xFF])?;
