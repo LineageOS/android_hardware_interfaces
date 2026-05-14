@@ -919,22 +919,14 @@ ErrMsgOr<bool> compareRootPublicKeysInDiceChains(const std::vector<uint8_t>& enc
         return diceChain1.message();
     }
 
-    auto proper1 = diceChain1->IsProper();
-    if (!proper1) {
-        return std::string(instanceName1) + " has a degenerate DICE chain:\n" +
-               hexlify(encodedCsr1);
-    }
-
     auto diceChain2 =
             getDiceChain(encodedCsr2, /*isFactory=*/false, /*allowAnyMode=*/true, instanceName2);
     if (!diceChain2) {
         return diceChain2.message();
     }
 
-    auto proper2 = diceChain2->IsProper();
-    if (!proper2) {
-        return std::string(instanceName2) + " has a degenerate DICE chain:\n" +
-               hexlify(encodedCsr2);
+    if (!diceChain1->IsProper() && !diceChain2->IsProper()) {
+        return "Both DICE chains are degenerate; at least one must be proper.";
     }
 
     auto result = diceChain1->compareRootPublicKey(*diceChain2);
