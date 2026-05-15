@@ -341,6 +341,10 @@ TEST(NonParameterizedTests, equalUdsPubInDiceCertChainForAvfAndPrimaryKeyMintIns
             avfRpc->generateCertificateRequestV2({} /* keysToSign */, avfChallenge, &avfCsr);
     ASSERT_TRUE(avfStatus.isOk()) << avfStatus.getDescription();
 
+    auto avfIsProper = isCsrWithProperDiceChain(avfCsr, AVF_INSTANCE_NAME);
+    ASSERT_TRUE(avfIsProper) << "AVF CSR proper check failed: " << avfIsProper.message();
+    ASSERT_TRUE(*avfIsProper) << "AVF DICE chain must be proper.";
+
     auto primaryKeyMintRpc = getHandle<IRemotelyProvisionedComponent>(DEFAULT_INSTANCE_NAME);
     ASSERT_NE(primaryKeyMintRpc, nullptr)
             << "The Primary KeyMint (" << DEFAULT_INSTANCE_NAME << ") RPC is unavailable.";
