@@ -35,6 +35,7 @@
 #include "bluetooth_hal/bqr/bqr_link_quality_event_v5.h"
 #include "bluetooth_hal/bqr/bqr_link_quality_event_v6.h"
 #include "bluetooth_hal/bqr/bqr_link_quality_event_v7.h"
+#include "bluetooth_hal/bqr/bqr_offload_event.h"
 #include "bluetooth_hal/bqr/bqr_root_inflammation_event.h"
 #include "bluetooth_hal/debug/debug_central.h"
 #include "bluetooth_hal/hal_packet.h"
@@ -49,6 +50,7 @@ using ::bluetooth_hal::hci::CommandOpCode;
 using ::bluetooth_hal::hci::EventResultCode;
 using ::bluetooth_hal::hci::HalPacket;
 using ::bluetooth_hal::hci::HciCommandCompleteEventMonitor;
+using ::bluetooth_hal::hci::HciConstants;
 using ::bluetooth_hal::hci::MonitorMode;
 
 constexpr size_t kVendorCapabilityVersionOffset = 14;
@@ -65,7 +67,13 @@ std::unique_ptr<BqrHandler> BqrHandler::handler_ptr_;
 BqrHandler::BqrHandler()
     : local_supported_bqr_version_(BqrVersion::kNone),
       vendor_capability_monitor_(HciCommandCompleteEventMonitor(
-              static_cast<uint16_t>(CommandOpCode::kGoogleVendorCapability))) {}
+              static_cast<uint16_t>(CommandOpCode::kGoogleVendorCapability))),
+      bqr_offload_event_monitor_(static_cast<uint8_t>(BqrReportId::kOffloadTimestamp)) {
+    // Exclude the offload report ID from the general BQR monitor to ensure
+    // that it is exclusively handled by the intercepted offload monitor.
+    bqr_event_monitor_.MonitorOffsetExclusion(static_cast<int>(HciConstants::kHciBqrReportIdOffset),
+                                              static_cast<uint8_t>(BqrReportId::kOffloadTimestamp));
+}
 
 bool BqrHandler::RegisterBqrHandler(FactoryFn factory) {
     if (!factory) {
@@ -112,6 +120,9 @@ void BqrHandler::OnMonitorPacketCallback([[maybe_unused]] MonitorMode mode,
                 break;
             case BqrEventType::kEnergyMonitoring:
                 HandleEnergyMonitoringEvent(bqr_event);
+                break;
+            case BqrEventType::kEventOffload:
+                HandleOffloadEvent(bqr_event);
                 break;
             default:
                 HandleUnspecifiedVendorEvent(bqr_event);
@@ -207,6 +218,11 @@ void BqrHandler::HandleEnergyMonitoringEvent(const BqrEvent& bqr_event) {
     }
 }
 
+void BqrHandler::HandleOffloadEvent(const BqrEvent& bqr_event) {
+    BqrOffloadEvent offload_event(bqr_event);
+    LOG(INFO) << offload_event.ToString();
+}
+
 void BqrHandler::HandleUnspecifiedVendorEvent([[maybe_unused]] const BqrEvent& bqr_event) {
     // Empty function can be overridden by child classes if needed.
 }
@@ -218,12 +234,14 @@ BqrVersion BqrHandler::GetLocalSupportedBqrVersion() {
 void BqrHandler::OnBluetoothEnabled() {
     RegisterMonitor(bqr_event_monitor_, MonitorMode::kMonitor);
     RegisterMonitor(vendor_capability_monitor_, MonitorMode::kMonitor);
+    RegisterMonitor(bqr_offload_event_monitor_, MonitorMode::kIntercept);
 }
 
 void BqrHandler::OnBluetoothDisabled() {
     local_supported_bqr_version_ = BqrVersion::kNone;
     UnregisterMonitor(bqr_event_monitor_);
     UnregisterMonitor(vendor_capability_monitor_);
+    UnregisterMonitor(bqr_offload_event_monitor_);
 }
 
 }  // namespace bluetooth_hal::bqr

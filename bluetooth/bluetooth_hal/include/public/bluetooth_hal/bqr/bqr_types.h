@@ -61,6 +61,9 @@ enum class BqrReportId : uint8_t {
     // BqrEventType::kNone
     kGoogleReservedLowerBound = 0x10,
     kGoogleReservedUpperBound = 0x1F,
+
+    // BqrEventType::kOffload
+    kOffloadTimestamp = 0xF0,
 };
 
 enum class BqrEventType : uint8_t {
@@ -70,6 +73,7 @@ enum class BqrEventType : uint8_t {
     kEnergyMonitoring,
     kAdvancedRfStat,
     kControllerHealthMonitor,
+    kEventOffload,
 };
 
 inline BqrEventType GetBqrEventTypeFromReportId(BqrReportId id) {
@@ -91,6 +95,8 @@ inline BqrEventType GetBqrEventTypeFromReportId(BqrReportId id) {
         case BqrReportId::kControllerHealthMonitor:
         case BqrReportId::kControllerHealthMonitorPeriodic:
             return BqrEventType::kControllerHealthMonitor;
+        case BqrReportId::kOffloadTimestamp:
+            return BqrEventType::kEventOffload;
         default:
             return BqrEventType::kNone;
     }
@@ -122,6 +128,8 @@ inline constexpr std::string BqrReportIdToString(BqrReportId id) {
             return "Controller Health Monitor";
         case BqrReportId::kControllerHealthMonitorPeriodic:
             return "Controller Health Monitor Periodic";
+        case BqrReportId::kOffloadTimestamp:
+            return "Offload Timestamp";
         default:
             return "Unknown BQR Report ID";
     }
