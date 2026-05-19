@@ -51,4 +51,5 @@ union KeyParameterValue {
   long dateTime;
   byte[] blob;
   android.hardware.security.keymint.MlDsaVariant mlDsaVariant;
+  android.hardware.security.keymint.MlKemVariant mlKemVariant;
 }
