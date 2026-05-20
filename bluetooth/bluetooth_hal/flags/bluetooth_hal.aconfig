@@ -42,3 +42,10 @@ flag {
     description: "Option to use realtime priority for worker"
     bug: "509451528"
 }
+
+flag {
+    name: "ccc_async_drain_timesync"
+    namespace: "pixel_bluetooth"
+    description: "Drain CCC timesync queue asynchronously on Bluetooth enable"
+    bug: "513097827"
+}

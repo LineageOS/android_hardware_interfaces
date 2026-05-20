@@ -48,13 +48,14 @@ class BluetoothCccHandler : public ::bluetooth_hal::hci::HciRouterClient {
     void OnCommandCallback(const ::bluetooth_hal::hci::HalPacket& packet) override;
     void OnMonitorPacketCallback(::bluetooth_hal::hci::MonitorMode mode,
                                  const ::bluetooth_hal::hci::HalPacket& packet) override;
-    void OnBluetoothChipReady() override {};
+    void OnBluetoothChipReady() override;
     void OnBluetoothChipClosed() override {};
-    void OnBluetoothEnabled() override;
+    void OnBluetoothEnabled() override {};
     void OnBluetoothDisabled() override;
 
   private:
     uint64_t GetSystemTime(uint8_t current_toggle_count, uint16_t offse);
+    void DrainTimesyncQueue();
 
     std::deque<std::shared_ptr<BluetoothCccHandlerCallback>> pending_callbacks_deque_;
     std::list<std::shared_ptr<BluetoothCccHandlerCallback>> monitor_callbacks_;
