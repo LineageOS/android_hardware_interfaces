@@ -65,7 +65,7 @@ void android_main(struct android_app* app) {
         }
     }
     Workload workload(appState.renderer, /*cpuWorkloadsEnabled=*/true, /*gpuWorkloadsEnabled=*/true,
-                      /*frameDurationMs=*/16);
+                      /*workloadDurationMs=*/16);
 
     // Main loop.
     while (true) {
