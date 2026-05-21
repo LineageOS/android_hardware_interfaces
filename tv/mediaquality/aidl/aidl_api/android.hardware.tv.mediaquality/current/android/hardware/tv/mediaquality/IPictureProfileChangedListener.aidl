@@ -35,4 +35,5 @@ package android.hardware.tv.mediaquality;
 @VintfStability
 interface IPictureProfileChangedListener {
   oneway void onPictureProfileChanged(in android.hardware.tv.mediaquality.PictureProfile pictureProfile);
+  oneway void onPictureProfileVariantChanged(long pictureProfileId, android.hardware.tv.mediaquality.StreamStatus streamStatus, in android.hardware.tv.mediaquality.PictureParameters parameters);
 }
