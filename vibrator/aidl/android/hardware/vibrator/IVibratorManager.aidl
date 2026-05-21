@@ -22,6 +22,7 @@ import android.hardware.vibrator.IVibrationSession;
 import android.hardware.vibrator.IVibrator;
 import android.hardware.vibrator.IVibratorCallback;
 import android.hardware.vibrator.VibrationSessionConfig;
+import android.hardware.vibrator.VibrationMetadata;
 
 @VintfStability
 interface IVibratorManager {
@@ -68,6 +69,11 @@ interface IVibratorManager {
      * Whether haptic generator is supported.
      */
     const int CAP_HAPTIC_GENERATOR = 1 << 9;
+
+    /**
+     * Whether 'setVibrationMetadata' can be triggered before any other playback functions.
+     */
+    const int CAP_CONTEXT_AWARE_VIBRATION = 1 << 10;
 
     /**
      * Determine capabilities of the vibrator manager HAL (CAP_* mask)
@@ -190,4 +196,21 @@ interface IVibratorManager {
      */
     HapticGeneratorSession startHapticGeneratorSession(in int[] vibratorIds,
             in HapticGeneratorConfig config, in @nullable IVibratorCallback callback);
+
+    /**
+     * Sets the vibration metadata for the vibrator manager synchronously.
+     *
+     * <p>This function is used to set the vibration metadata for the vibrator manager.
+     * <p>This may not be supported, which is reflected in getCapabilities() (CAP_CONTEXT_AWARE_VIBRATION).
+     *
+     * @param metadata The vibration metadata to set.
+     * @throws :
+     *         - EX_UNSUPPORTED_OPERATION if unsupported, as reflected by getCapabilities.
+     *         - EX_ILLEGAL_ARGUMENT if:
+     *           - The metadata array is empty.
+     *           - The vibratorMask in any entry specifies a bit corresponding to an invalid or non-existent vibrator ID.
+     *           - Any parameter in the metadata (e.g. usage) contains an invalid or undefined value.
+     */
+    void setVibrationMetadata(in android.hardware.vibrator.VibrationMetadata[] metadata);
+
 }
