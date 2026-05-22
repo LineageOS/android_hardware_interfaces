@@ -69,13 +69,6 @@ inline BandMask operator|(BandMask a, BandMask b) {
 class HostapdAidl : public testing::TestWithParam<std::string> {
    public:
     virtual void SetUp() override {
-        // Hostapd requires AP interface support.
-        std::shared_ptr<IWifiChip> wifi_chip = getWifiChip(kWifiInstanceName);
-        bool isApSupported = doesChipSupportConcurrencyType(wifi_chip, IfaceConcurrencyType::AP);
-        if (!isApSupported) {
-            GTEST_SKIP() << "AP interfaces are not supported";
-        }
-
         disableHalsAndFramework();
         initializeHostapdAndVendorHal(GetParam());
 
