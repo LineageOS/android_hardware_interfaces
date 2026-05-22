@@ -727,7 +727,6 @@ fn secret_management_replay_protection_seq_num_per_session(instance: String) {
 }
 
 // This test checks that Secretkeeper rejects requests with out of order [`RequestSeqNum`]
-// TODO(b/317416663): This test fails, when HAL is not present in the device. Refactor to fix this.
 #[rdroidtest(get_instances())]
 fn secret_management_replay_protection_out_of_seq_req_not_accepted(instance: String) {
     let dice_chain = make_explicit_owned_dice(/*Security version in a node */ 5);
