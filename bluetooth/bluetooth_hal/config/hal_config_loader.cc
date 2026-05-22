@@ -112,6 +112,7 @@ class HalConfigLoaderImpl : public HalConfigLoader {
     const std::string& GetRfkillTypeBluetooth() const override;
     bool IsEnhancedPacketValidationSupported() const override;
     bool IsUsingRealtimeThread() const override;
+    int64_t GetSystemTimeOffsetUs() const override;
 
     std::string DumpConfigToString() const override;
 
@@ -141,6 +142,7 @@ class HalConfigLoaderImpl : public HalConfigLoader {
     bool is_low_power_mode_enabled_{false};
     bool is_enhanced_packet_validation_supported_{false};
     bool is_using_realtime_thread_{false};
+    int64_t system_time_offset_us_{-1};
     std::string lpm_enable_proc_node_{cfg_consts::kLpmEnableProcNode};
     std::string lpm_waking_proc_node_{cfg_consts::kLpmWakingProcNode};
     std::string lpm_wakelock_ctrl_proc_node_{cfg_consts::kLpmWakelockCtrlProcNode};
@@ -272,6 +274,10 @@ bool HalConfigLoaderImpl::IsEnhancedPacketValidationSupported() const {
 
 bool HalConfigLoaderImpl::IsUsingRealtimeThread() const {
     return hal_flags::using_rt_priority() && is_using_realtime_thread_;
+}
+
+int64_t HalConfigLoaderImpl::GetSystemTimeOffsetUs() const {
+    return system_time_offset_us_;
 }
 
 void HalConfigLoaderImpl::UpdateBqrEventMask(const std::string& mask) {
@@ -447,6 +453,10 @@ bool HalConfigLoaderImpl::LoadConfigFromString(std::string_view content) {
         is_using_realtime_thread_ = config.using_realtime_thread();
     }
 
+    if (config.has_system_time_offset_us()) {
+        system_time_offset_us_ = config.system_time_offset_us();
+    }
+
     LOG(INFO) << DumpConfigToString();
 
     return true;
@@ -490,6 +500,7 @@ std::string HalConfigLoaderImpl::DumpConfigToString() const {
     ss << "IsEnhancedPacketValidationSupported: \"" << IsEnhancedPacketValidationSupported()
        << "\"\n";
     ss << "IsUsingRealtimeThread: \"" << IsUsingRealtimeThread() << "\"\n";
+    ss << "GetSystemTimeOffsetUs: \"" << GetSystemTimeOffsetUs() << " \"\n";
 
     // Runtime checks.
     ss << "IsUserDebugOrEngBuild (Property): " << IsUserDebugOrEngBuild() << "\n";

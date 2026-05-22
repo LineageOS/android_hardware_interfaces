@@ -96,7 +96,8 @@ constexpr std::string_view kValidContent = R"({
   "rfkill_folder_prefix": "/test/sys/class/rfkill/rfkill",
   "rfkill_type_bluetooth": "testbluetooth",
   "enhanced_packet_validation_supported": true,
-  "using_realtime_thread": true
+  "using_realtime_thread": true,
+  "system_time_offset_us": 123456
 })";
 
 class ConfigLoaderTestBase : public Test {
@@ -217,6 +218,10 @@ TEST_F(ConfigLoaderTestBase, IsUsingRealtimeThreadOnInit) {
     EXPECT_FALSE(HalConfigLoader::GetLoader().IsUsingRealtimeThread());
 }
 
+TEST_F(ConfigLoaderTestBase, GetSystemTimeOffsetUsOnInit) {
+    EXPECT_EQ(HalConfigLoader::GetLoader().GetSystemTimeOffsetUs(), -1);
+}
+
 class ConfigLoaderProtoTest : public ConfigLoaderTestBase {
   protected:
     void SetUp() override {
@@ -326,6 +331,10 @@ TEST_F(ConfigLoaderProtoTest, IsEnhancedPacketValidationSupported) {
 TEST_F(ConfigLoaderProtoTest, IsUsingRealtimeThread) {
     set_com_android_bluetooth_bluetooth_hal_flags_using_rt_priority(true);
     EXPECT_TRUE(HalConfigLoader::GetLoader().IsUsingRealtimeThread());
+}
+
+TEST_F(ConfigLoaderProtoTest, GetSystemTimeOffsetUs) {
+    EXPECT_EQ(HalConfigLoader::GetLoader().GetSystemTimeOffsetUs(), 123456);
 }
 
 class ConfigLoaderUtilTest : public ConfigLoaderTestBase {};

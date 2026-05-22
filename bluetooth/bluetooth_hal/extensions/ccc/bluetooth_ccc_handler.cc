@@ -30,6 +30,7 @@
 
 #include "android-base/logging.h"
 #include "bluetooth_hal/bluetooth_address.h"
+#include "bluetooth_hal/config/hal_config_loader.h"
 #include "bluetooth_hal/extensions/ccc/bluetooth_ccc_handler_callback.h"
 #include "bluetooth_hal/extensions/ccc/bluetooth_ccc_timesync_command.h"
 #include "bluetooth_hal/extensions/ccc/bluetooth_ccc_timesync_event.h"
@@ -43,6 +44,7 @@ namespace bluetooth_hal::extensions::ccc {
 namespace {
 
 using ::bluetooth_hal::hci::BluetoothAddress;
+using ::bluetooth_hal::config::HalConfigLoader;
 using ::bluetooth_hal::hci::EventCode;
 using ::bluetooth_hal::hci::EventResultCode;
 using ::bluetooth_hal::hci::HalPacket;
@@ -195,8 +197,20 @@ void BluetoothCccHandler::OnMonitorPacketCallback([[maybe_unused]] MonitorMode m
     uint16_t timesync_offset = time_sync_event.GetTimesyncOffset();
     uint64_t system_time = GetSystemTime(toggle_count, timesync_offset);
     if (system_time == 0) {
-        LOG(WARNING) << __func__ << ": Invalid system time, drop the report.";
-        return;
+        int64_t offset = HalConfigLoader::GetLoader().GetSystemTimeOffsetUs();
+        if (offset >= 0) {
+            LOG(INFO) << __func__
+                      << ": Invalid system time, using alternative method to get system time";
+            uint64_t now_steady_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                             std::chrono::steady_clock::now().time_since_epoch())
+                                             .count();
+            system_time = now_steady_us - offset;
+            LOG(INFO) << __func__ << ": current steady_clock (us): " << now_steady_us
+                      << ", new system_time: " << system_time;
+        } else {
+            LOG(WARNING) << __func__ << ": Invalid system time, drop the report.";
+            return;
+        }
     }
 
     CccTimestamp timestamp(system_time, time_sync_event.GetTimestamp());
