@@ -31,7 +31,6 @@
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
 
-#include <android-base/stringprintf.h>
 #include <android-base/unique_fd.h>
 #include <fcntl.h>
 #include <log/log.h>
@@ -362,22 +361,6 @@ class ContextHubEndpointAidlWithTestMode : public ContextHubEndpointAidl {
     void TearDown() override {
         mContextHub->setTestMode(/* enable= */ false);
         ContextHubEndpointAidl::TearDown();
-    }
-
-    pw::Result<EndpointInfo> registerEndpoint(uint64_t id) {
-        EndpointInfo endpointInfo;
-        endpointInfo.id.id = id;
-        endpointInfo.id.hubId = kDefaultHubId;
-        endpointInfo.type = EndpointInfo::EndpointType::NATIVE;
-        endpointInfo.name = android::base::StringPrintf("Test host endpoint %" PRIu64, id);
-        endpointInfo.version = 42;
-
-        ScopedAStatus status = mHubInterface->registerEndpoint(endpointInfo);
-        EXPECT_EQ(status.getExceptionCode(), EX_NONE);
-        if (!status.isOk()) {
-            return pw::Status::Internal();
-        }
-        return endpointInfo;
     }
 };
 
@@ -876,7 +859,16 @@ TEST_P(ContextHubEndpointAidlWithTestMode, RegisterEndpoint) {
     if (!registerDefaultHub()) {
         GTEST_SKIP() << "Not supported -> old API; or not implemented";
     }
-    EXPECT_TRUE(registerEndpoint(1).ok());
+
+    EndpointInfo endpointInfo;
+    endpointInfo.id.id = 1;
+    endpointInfo.id.hubId = kDefaultHubId;
+    endpointInfo.type = EndpointInfo::EndpointType::NATIVE;
+    endpointInfo.name = std::string("Test host endpoint 1");
+    endpointInfo.version = 42;
+
+    ScopedAStatus status = mHubInterface->registerEndpoint(endpointInfo);
+    EXPECT_EQ(status.getExceptionCode(), EX_NONE);
 }
 
 TEST_P(ContextHubEndpointAidlWithTestMode, RegisterEndpointForDifferentHub) {
@@ -885,26 +877,38 @@ TEST_P(ContextHubEndpointAidlWithTestMode, RegisterEndpointForDifferentHub) {
     }
 
     EndpointInfo endpointInfo;
-    endpointInfo.id.id = 2;
+    endpointInfo.id.id = 1;
     endpointInfo.id.hubId = kDefaultHubId + 1;
     endpointInfo.type = EndpointInfo::EndpointType::NATIVE;
-    endpointInfo.name = "Test host endpoint 2";
+    endpointInfo.name = std::string("Test host endpoint 1");
     endpointInfo.version = 42;
 
     ScopedAStatus status = mHubInterface->registerEndpoint(endpointInfo);
     EXPECT_NE(status.getExceptionCode(), EX_NONE);
 }
 
-TEST_P(ContextHubEndpointAidlWithTestMode, RegisterEndpointSameNameAndTagFailure) {
+TEST_P(ContextHubEndpointAidlWithTestMode, RegisterEndpointSameNameFailure) {
     if (!registerDefaultHub()) {
         GTEST_SKIP() << "Not supported -> old API; or not implemented";
     }
 
-    auto endpointResult = registerEndpoint(3);
-    ASSERT_TRUE(endpointResult.ok());
+    EndpointInfo endpointInfo;
+    endpointInfo.id.id = 2;
+    endpointInfo.id.hubId = kDefaultHubId;
+    endpointInfo.type = EndpointInfo::EndpointType::NATIVE;
+    endpointInfo.name = std::string("Test host endpoint 2");
+    endpointInfo.version = 42;
 
-    endpointResult->id.id = 4;
-    EXPECT_NE(mHubInterface->registerEndpoint(*endpointResult).getExceptionCode(), EX_NONE);
+    EndpointInfo endpointInfo2;
+    endpointInfo2.id.id = 3;
+    endpointInfo2.id.hubId = kDefaultHubId;
+    endpointInfo2.type = EndpointInfo::EndpointType::NATIVE;
+    endpointInfo2.name = std::string("Test host endpoint 2");
+    endpointInfo2.version = 42;
+
+    ScopedAStatus status = mHubInterface->registerEndpoint(endpointInfo);
+    ASSERT_EQ(status.getExceptionCode(), EX_NONE);
+    EXPECT_FALSE(mHubInterface->registerEndpoint(endpointInfo2).isOk());
 }
 
 TEST_P(ContextHubEndpointAidlWithTestMode, RegisterEndpointSameIdFailure) {
@@ -912,11 +916,23 @@ TEST_P(ContextHubEndpointAidlWithTestMode, RegisterEndpointSameIdFailure) {
         GTEST_SKIP() << "Not supported -> old API; or not implemented";
     }
 
-    auto endpointResult = registerEndpoint(5);
-    ASSERT_TRUE(endpointResult.ok());
+    EndpointInfo endpointInfo;
+    endpointInfo.id.id = 4;
+    endpointInfo.id.hubId = kDefaultHubId;
+    endpointInfo.type = EndpointInfo::EndpointType::NATIVE;
+    endpointInfo.name = std::string("Test host endpoint 4");
+    endpointInfo.version = 42;
 
-    endpointResult->name = ("Test host endpoint - same ID test");
-    EXPECT_NE(mHubInterface->registerEndpoint(*endpointResult).getExceptionCode(), EX_NONE);
+    EndpointInfo endpointInfo2;
+    endpointInfo2.id.id = 4;
+    endpointInfo2.id.hubId = kDefaultHubId;
+    endpointInfo2.type = EndpointInfo::EndpointType::NATIVE;
+    endpointInfo2.name = std::string("Test host endpoint - same ID test");
+    endpointInfo2.version = 42;
+
+    ScopedAStatus status = mHubInterface->registerEndpoint(endpointInfo);
+    ASSERT_EQ(status.getExceptionCode(), EX_NONE);
+    EXPECT_FALSE(mHubInterface->registerEndpoint(endpointInfo2).isOk());
 }
 
 TEST_P(ContextHubEndpointAidlWithTestMode, UnregisterEndpoint) {
@@ -924,9 +940,16 @@ TEST_P(ContextHubEndpointAidlWithTestMode, UnregisterEndpoint) {
         GTEST_SKIP() << "Not supported -> old API; or not implemented";
     }
 
-    auto endpointResult = registerEndpoint(6);
-    ASSERT_TRUE(endpointResult.ok());
-    auto status = mHubInterface->unregisterEndpoint(*endpointResult);
+    EndpointInfo endpointInfo;
+    endpointInfo.id.id = 6;
+    endpointInfo.id.hubId = kDefaultHubId;
+    endpointInfo.type = EndpointInfo::EndpointType::NATIVE;
+    endpointInfo.name = std::string("Test host endpoint 6");
+    endpointInfo.version = 42;
+
+    ScopedAStatus status = mHubInterface->registerEndpoint(endpointInfo);
+    ASSERT_EQ(status.getExceptionCode(), EX_NONE);
+    status = mHubInterface->unregisterEndpoint(endpointInfo);
     EXPECT_EQ(status.getExceptionCode(), EX_NONE);
 }
 
@@ -951,9 +974,14 @@ TEST_P(ContextHubEndpointAidlWithTestMode, OpenEndpointSessionInvalidRange) {
     }
 
     // Register the endpoint
-    auto endpointResult = registerEndpoint(7);
-    ASSERT_TRUE(endpointResult.ok());
-    EndpointInfo initiatorEndpoint = std::move(*endpointResult);
+    EndpointInfo initiatorEndpoint;
+    initiatorEndpoint.id.id = 7;
+    initiatorEndpoint.id.hubId = kDefaultHubId;
+    initiatorEndpoint.type = EndpointInfo::EndpointType::NATIVE;
+    initiatorEndpoint.name = std::string("Test host endpoint 7");
+    initiatorEndpoint.version = 42;
+    ScopedAStatus status = mHubInterface->registerEndpoint(initiatorEndpoint);
+    ASSERT_EQ(status.getExceptionCode(), EX_NONE);
 
     // Find the destination, if it exists
     std::vector<EndpointInfo> endpoints;
@@ -974,7 +1002,7 @@ TEST_P(ContextHubEndpointAidlWithTestMode, OpenEndpointSessionInvalidRange) {
     // Request the range
     constexpr int32_t requestedRange = 100;
     std::array<int32_t, 2> range;
-    auto status = mHubInterface->requestSessionIdRange(requestedRange, &range);
+    status = mHubInterface->requestSessionIdRange(requestedRange, &range);
     ASSERT_EQ(status.getExceptionCode(), EX_NONE);
     EXPECT_EQ(range.size(), 2);
     EXPECT_GE(range[1] - range[0] + 1, requestedRange);
@@ -995,9 +1023,14 @@ TEST_P(ContextHubEndpointAidlWithTestMode, OpenEndpointSessionAndSendMessageEcho
     std::unique_lock<std::mutex> lock(mEndpointCb->getMutex());
 
     // Register the endpoint
-    auto endpointResult = registerEndpoint(8);
-    ASSERT_TRUE(endpointResult.ok());
-    EndpointInfo initiatorEndpoint = std::move(*endpointResult);
+    EndpointInfo initiatorEndpoint;
+    initiatorEndpoint.id.id = 8;
+    initiatorEndpoint.id.hubId = kDefaultHubId;
+    initiatorEndpoint.type = EndpointInfo::EndpointType::NATIVE;
+    initiatorEndpoint.name = std::string("Test host endpoint 7");
+    initiatorEndpoint.version = 42;
+    ScopedAStatus status = mHubInterface->registerEndpoint(initiatorEndpoint);
+    ASSERT_EQ(status.getExceptionCode(), EX_NONE);
 
     // Find the destination, if it exists
     std::vector<EndpointInfo> endpoints;
@@ -1018,7 +1051,7 @@ TEST_P(ContextHubEndpointAidlWithTestMode, OpenEndpointSessionAndSendMessageEcho
     // Request the range
     constexpr int32_t requestedRange = 100;
     std::array<int32_t, 2> range;
-    auto status = mHubInterface->requestSessionIdRange(requestedRange, &range);
+    status = mHubInterface->requestSessionIdRange(requestedRange, &range);
     ASSERT_EQ(status.getExceptionCode(), EX_NONE);
     EXPECT_EQ(range.size(), 2);
     EXPECT_GE(range[1] - range[0] + 1, requestedRange);
@@ -1088,7 +1121,7 @@ TEST_P(ContextHubEndpointAidlWithTestMode, TestAllocateAndFreeSharedDataRegionSu
     ASSERT_TRUE(status.isOk());
 
     // Checks region information.
-    EXPECT_GE(region.id, 0);
+    EXPECT_GT(region.id, 0);
     ASSERT_GE(region.sharedMemory.get(), 0);
     ASSERT_TRUE(region.permissions.has_value());
     ASSERT_EQ(region.permissions->size(), 1);
@@ -1128,7 +1161,7 @@ TEST_P(ContextHubEndpointAidlWithTestMode, TestFreeSharedDataRegionNonExistent) 
         GTEST_SKIP() << "Not supported -> old API; or not implemented";
     }
     EXPECT_FALSE(status.isOk());
-    EXPECT_EQ(status.getExceptionCode(), EX_ILLEGAL_STATE);
+    EXPECT_EQ(status.getExceptionCode(), EX_ILLEGAL_ARGUMENT);
 }
 
 TEST_P(ContextHubEndpointAidlWithTestMode, TestFreeSharedDataRegionDoubleFree) {
@@ -1147,7 +1180,7 @@ TEST_P(ContextHubEndpointAidlWithTestMode, TestFreeSharedDataRegionDoubleFree) {
         GTEST_SKIP() << "Not supported -> old API; or not implemented";
     }
     ASSERT_TRUE(status.isOk());
-    ASSERT_GE(region.id, 0);
+    ASSERT_GT(region.id, 0);
     int32_t allocatedRegionId = region.id;
 
     // Free it the first time (should succeed)
@@ -1161,7 +1194,7 @@ TEST_P(ContextHubEndpointAidlWithTestMode, TestFreeSharedDataRegionDoubleFree) {
     // Free it the second time (should fail)
     status = mHubInterface->freeSharedDataRegion(allocatedRegionId);
     EXPECT_FALSE(status.isOk());
-    EXPECT_EQ(status.getExceptionCode(), EX_ILLEGAL_STATE);
+    EXPECT_EQ(status.getExceptionCode(), EX_ILLEGAL_ARGUMENT);
 }
 
 TEST_P(ContextHubEndpointAidlWithTestMode, TestRegisterHostSourceDataFlowBasic) {
@@ -1177,14 +1210,12 @@ TEST_P(ContextHubEndpointAidlWithTestMode, TestRegisterHostSourceDataFlowBasic) 
         status.getStatus() == STATUS_UNKNOWN_TRANSACTION) {
         GTEST_SKIP() << "Not supported -> old API; or not implemented";
     }
-    ASSERT_EQ(status.getExceptionCode(), EX_NONE);
 
-    // Register source endpoint.
-    auto endpointResult = registerEndpoint(9);
-    ASSERT_TRUE(endpointResult.ok());
-    auto hostEndpoint = endpointResult->id;
+    // Register Data Flow
+    EndpointId hostEndpoint;
+    hostEndpoint.hubId = kDefaultHubId;
+    hostEndpoint.id = 0xCAFE;  // Arbitrary host ID
 
-    // Register data flow.
     DataFlowInfo info;
     info.region.id = region.id;
     // Mock eventfds
@@ -1203,19 +1234,14 @@ TEST_P(ContextHubEndpointAidlWithTestMode, TestRegisterHostSourceDataFlowBasic) 
     EXPECT_TRUE(status.isOk());
     EXPECT_GE(dataFlowId, 0);
 
-    if (dataFlowId >= 0) {
-        // Unregister Data Flow
-        EXPECT_EQ(mHubInterface->unregisterDataFlowHostSource(dataFlowId).getExceptionCode(),
-                  EX_NONE);
-    }
+    // Unregister Data Flow
+    EXPECT_TRUE(mHubInterface->unregisterDataFlowHostSource(dataFlowId).isOk());
 
-    if (region.id >= 0) {
-        // Free Region
-        EXPECT_EQ(mHubInterface->freeSharedDataRegion(region.id).getExceptionCode(), EX_NONE);
-    }
+    // Free Region
+    EXPECT_TRUE(mHubInterface->freeSharedDataRegion(region.id).isOk());
 }
 
-TEST_P(ContextHubEndpointAidlWithTestMode, TestHostSourceDataFlowUnknownRegion) {
+TEST_P(ContextHubEndpointAidlWithTestMode, TestHostSourceDataFlowInvalidRegion) {
     if (!registerDefaultHub()) GTEST_SKIP() << "Not implemented";
 
     EndpointId hostEndpoint;
@@ -1223,7 +1249,7 @@ TEST_P(ContextHubEndpointAidlWithTestMode, TestHostSourceDataFlowUnknownRegion) 
     hostEndpoint.id = 0xCAFE;
 
     DataFlowInfo info;
-    info.region.id = 99999;  // Unknown region ID
+    info.region.id = 99999;  // Invalid Region ID
     int efd = eventfd(0, 0);
     info.alertFds.waking = ScopedFileDescriptor(dup(efd));
     info.alertFds.nonWaking = ScopedFileDescriptor(dup(efd));
@@ -1237,7 +1263,7 @@ TEST_P(ContextHubEndpointAidlWithTestMode, TestHostSourceDataFlowUnknownRegion) 
         status.getStatus() == STATUS_UNKNOWN_TRANSACTION) {
         GTEST_SKIP() << "Not supported -> old API; or not implemented";
     }
-    EXPECT_EQ(status.getExceptionCode(), EX_ILLEGAL_STATE);
+    EXPECT_EQ(status.getExceptionCode(), EX_ILLEGAL_ARGUMENT);
 }
 
 // VtsEpollWaiter for NotificationManager
