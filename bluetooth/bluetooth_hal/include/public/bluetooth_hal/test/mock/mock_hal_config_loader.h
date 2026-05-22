@@ -88,6 +88,8 @@ class MockHalConfigLoader : public HalConfigLoader {
 
     MOCK_METHOD(bool, IsEnhancedPacketValidationSupported, (), (const, override));
 
+    MOCK_METHOD(int64_t, GetSystemTimeOffsetUs, (), (const, override));
+
     static void SetMockLoader(MockHalConfigLoader* loader);
 
     static inline MockHalConfigLoader* mock_hal_config_loader_{nullptr};

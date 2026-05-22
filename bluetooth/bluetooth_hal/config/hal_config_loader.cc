@@ -109,6 +109,7 @@ class HalConfigLoaderImpl : public HalConfigLoader {
     const std::string& GetRfkillFolderPrefix() const override;
     const std::string& GetRfkillTypeBluetooth() const override;
     bool IsEnhancedPacketValidationSupported() const override;
+    int64_t GetSystemTimeOffsetUs() const override;
 
     std::string DumpConfigToString() const override;
 
@@ -137,6 +138,7 @@ class HalConfigLoaderImpl : public HalConfigLoader {
     int kernel_rx_wake_lock_time_ms_{0};
     bool is_low_power_mode_enabled_{false};
     bool is_enhanced_packet_validation_supported_{false};
+    int64_t system_time_offset_us_{-1};
     std::string lpm_enable_proc_node_{cfg_consts::kLpmEnableProcNode};
     std::string lpm_waking_proc_node_{cfg_consts::kLpmWakingProcNode};
     std::string lpm_wakelock_ctrl_proc_node_{cfg_consts::kLpmWakelockCtrlProcNode};
@@ -264,6 +266,10 @@ const std::string& HalConfigLoaderImpl::GetRfkillTypeBluetooth() const {
 
 bool HalConfigLoaderImpl::IsEnhancedPacketValidationSupported() const {
     return is_enhanced_packet_validation_supported_;
+}
+
+int64_t HalConfigLoaderImpl::GetSystemTimeOffsetUs() const {
+    return system_time_offset_us_;
 }
 
 void HalConfigLoaderImpl::UpdateBqrEventMask(const std::string& mask) {
@@ -435,6 +441,10 @@ bool HalConfigLoaderImpl::LoadConfigFromString(std::string_view content) {
         is_enhanced_packet_validation_supported_ = config.enhanced_packet_validation_supported();
     }
 
+    if (config.has_system_time_offset_us()) {
+        system_time_offset_us_ = config.system_time_offset_us();
+    }
+
     LOG(INFO) << DumpConfigToString();
 
     return true;
@@ -477,6 +487,7 @@ std::string HalConfigLoaderImpl::DumpConfigToString() const {
     ss << "GetRfkillTypeBluetooth: \"" << GetRfkillTypeBluetooth() << "\"\n";
     ss << "IsEnhancedPacketValidationSupported: \"" << IsEnhancedPacketValidationSupported()
        << "\"\n";
+    ss << "GetSystemTimeOffsetUs: \"" << GetSystemTimeOffsetUs() << " \"\n";
 
     // Runtime checks.
     ss << "IsUserDebugOrEngBuild (Property): " << IsUserDebugOrEngBuild() << "\n";
