@@ -17,6 +17,7 @@
 //! Bluetooth HAL Transport Module.
 
 mod backend;
+pub mod hci_packet_rescuer;
 
 use futures::stream::BoxStream;
 use std::collections::HashMap;
