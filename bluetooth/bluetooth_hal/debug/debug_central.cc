@@ -54,6 +54,7 @@
 #include "bluetooth_hal/extensions/thread/thread_handler.h"
 #include "bluetooth_hal/hal_packet.h"
 #include "bluetooth_hal/hci_router.h"
+#include "bluetooth_hal/util/android_base_wrapper.h"
 #include "bluetooth_hal/util/logging.h"
 #include "bluetooth_hal/util/power/wakelock_watchdog.h"
 #include "bluetooth_hal/util/timer_manager.h"
@@ -68,6 +69,7 @@ using ::bluetooth_hal::config::HalConfigLoader;
 using ::bluetooth_hal::hci::HalPacket;
 using ::bluetooth_hal::hci::HciRouter;
 using ::bluetooth_hal::thread::ThreadHandler;
+using ::bluetooth_hal::util::AndroidBaseWrapper;
 using ::bluetooth_hal::util::Logger;
 using ::bluetooth_hal::util::power::WakelockWatchdog;
 
@@ -83,7 +85,7 @@ const std::string kSocdumpFilePrefix = std::string(kCoredumpFilePath) + "coredum
 const std::string kDebugNodeBtLpm = "dev/logbuffer_btlpm";
 constexpr char kDebugNodeBtUartPrefix[] = "/dev/logbuffer_tty";
 constexpr char kHwStage[] = "ro.boot.hardware.revision";
-
+constexpr char kAbortwithReasonProp[] = "persist.bluetooth.vendor.abort_with_reason";
 }  // namespace
 
 void LogFatal(BqrErrorCode error, std::string_view extra_info);
@@ -469,16 +471,23 @@ void DebugCentralImpl::GenerateCoredump(CoredumpErrorCode error_code, uint8_t su
     // before any debug clients are notified.
     GetOrCreateCoredumpTimestampString();
 
-    HAL_KLOG(ERROR) << __func__
-                    << ": Reason: " << CoredumpErrorCodeToString(error_code, sub_error_code);
+    std::string error_reason = CoredumpErrorCodeToString(error_code, sub_error_code);
+    HAL_KLOG(ERROR) << __func__ << ": Reason: " << error_reason;
 
     // Start a timer to automatically restart Bluetooth HAL after generating
     // coredump. Normally the host stack kills itself after an error and before
     // this thread timesout, which also terminates the Bluetooth HAL.
-    std::thread restart_hal_thread([]() {
+    std::thread restart_hal_thread([error_reason, sub_error_code]() {
         std::this_thread::sleep_for(std::chrono::milliseconds(kRestartHalTimeoutMs));
+        bool abort_with_reason =
+                AndroidBaseWrapper::GetWrapper().GetBoolProperty(kAbortwithReasonProp, false);
         LOG(ERROR) << __func__ << ": Restarting Bluetooth HAL!";
-        kill(getpid(), SIGKILL);
+        if (abort_with_reason) {
+          LogFatal(static_cast<BqrErrorCode>(sub_error_code), error_reason);
+        }
+        else {
+          kill(getpid(), SIGKILL);
+        }
     });
     restart_hal_thread.detach();
 
