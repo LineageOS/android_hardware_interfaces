@@ -20,6 +20,8 @@ rust_defaults {
     rustlibs: [
         "libnum_enum",
         "libthiserror",
+        "liblog_rust",
+        "libnix",
     ],
 }
 

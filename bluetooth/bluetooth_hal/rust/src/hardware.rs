@@ -16,6 +16,8 @@
 
 //! Bluetooth HAL Device Hardware Control Module.
 
+pub mod sysfs_power;
+
 use crate::types::BaudRate;
 
 use std::os::fd::{BorrowedFd, OwnedFd};
