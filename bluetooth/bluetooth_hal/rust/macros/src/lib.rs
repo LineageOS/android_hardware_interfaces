@@ -18,7 +18,7 @@ extern crate proc_macro;
 
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{parse_macro_input, Error, ItemEnum, Type};
+use syn::{Error, ItemEnum, Type, parse_macro_input};
 
 /// An attribute macro that defines a HAL enum with a specific numeric representation.
 ///

@@ -14,15 +14,16 @@
  * limitations under the License.
  */
 
-use crate::types::{
-    transport::TransportType, BleMetaEventSubCode, CommandOpCode, EventCode, EventResultCode,
-    GoogleEventSubCode, HciConstants, HciPacketType, PacketDestination, PacketSource,
-};
 use crate::BluetoothAddress;
+use crate::types::transport::TransportType;
+use crate::types::{
+    BleMetaEventSubCode, CommandOpCode, EventCode, EventResultCode, GoogleEventSubCode,
+    HciConstants, HciPacketType, PacketDestination, PacketSource,
+};
 use std::fmt;
 use std::ops::Deref;
-use std::sync::atomic::{AtomicI32, AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, AtomicU8, Ordering};
 use thiserror::Error;
 
 /// Internal data structure for HalPacket.
@@ -177,9 +178,7 @@ impl Packet {
     /// It is **not recommended** to use this API directly. The destination
     /// of the packet will be set once it is processed by the HAL.
     pub fn set_direction(&self, direction: PacketDestination) {
-        self.inner
-            .direction
-            .store(direction.into(), Ordering::SeqCst);
+        self.inner.direction.store(direction.into(), Ordering::SeqCst);
     }
 
     /// Gets the source of the packet.
@@ -207,9 +206,7 @@ impl Packet {
 
     /// Sets the transport type of the packet.
     pub fn set_transport(&self, transport: TransportType) {
-        self.inner
-            .transport
-            .store(transport.into(), Ordering::SeqCst);
+        self.inner.transport.store(transport.into(), Ordering::SeqCst);
     }
 
     /// Gets the Bluetooth address from the payload at a given offset.
@@ -374,11 +371,7 @@ impl Packet {
             if i > 0 {
                 output.push(' ');
             }
-            let byte = if i == 0 {
-                self.inner.packet_type_byte
-            } else {
-                self.inner.payload[i - 1]
-            };
+            let byte = if i == 0 { self.inner.packet_type_byte } else { self.inner.payload[i - 1] };
             output.push(hex_chars[(byte >> 4) as usize] as char);
             output.push(hex_chars[(byte & 0x0F) as usize] as char);
         }
@@ -393,11 +386,7 @@ impl Packet {
 
 impl fmt::Display for Packet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}",
-            self.to_string_internal(Some(Self::PARTIAL_STRING_SIZE))
-        )
+        write!(f, "{}", self.to_string_internal(Some(Self::PARTIAL_STRING_SIZE)))
     }
 }
 
@@ -461,9 +450,8 @@ mod tests {
     #[test]
     fn test_get_bluetooth_address_at() -> Result<(), PacketError> {
         // [Type(Event), Code(0x04), Len(0x0a), Addr(6), ...]
-        let data = vec![
-            0x04, 0x04, 0x0a, 0xcb, 0x24, 0x60, 0xc8, 0x8b, 0x08, 0x0c, 0x42, 0x5a, 0x01,
-        ];
+        let data =
+            vec![0x04, 0x04, 0x0a, 0xcb, 0x24, 0x60, 0xc8, 0x8b, 0x08, 0x0c, 0x42, 0x5a, 0x01];
         let p = Packet::try_from(data)?;
 
         let expected = BluetoothAddress::from_le_bytes([0xcb, 0x24, 0x60, 0xc8, 0x8b, 0x08]);
@@ -489,10 +477,7 @@ mod tests {
 
         assert!(p.is_hci_command_status());
         assert_eq!(p.get_hci_command_status_opcode(), Some(0x0c01));
-        assert_eq!(
-            p.get_hci_command_status_result(),
-            Some(EventResultCode::Success)
-        );
+        assert_eq!(p.get_hci_command_status_result(), Some(EventResultCode::Success));
         Ok(())
     }
 
@@ -511,10 +496,7 @@ mod tests {
         let p = Packet::try_from(data)?;
 
         assert!(p.is_google_event());
-        assert_eq!(
-            p.get_google_event_sub_code(),
-            Some(GoogleEventSubCode::BqrEvent)
-        );
+        assert_eq!(p.get_google_event_sub_code(), Some(GoogleEventSubCode::BqrEvent));
         Ok(())
     }
 
@@ -525,10 +507,7 @@ mod tests {
         let p = Packet::try_from(data)?;
 
         assert!(p.is_ble_meta_event());
-        assert_eq!(
-            p.get_ble_meta_event_sub_code(),
-            Some(BleMetaEventSubCode::ConnectionComplete)
-        );
+        assert_eq!(p.get_ble_meta_event_sub_code(), Some(BleMetaEventSubCode::ConnectionComplete));
         Ok(())
     }
 
