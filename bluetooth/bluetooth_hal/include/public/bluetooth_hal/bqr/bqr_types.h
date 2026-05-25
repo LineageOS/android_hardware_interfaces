@@ -149,6 +149,7 @@ enum class BqrErrorCode : uint8_t {
     kFirmwareAssertionFailure = 0x15,
     kFirmwareMiscellaneous = 0x16,
     kFirmwareHostRequestDump = 0x17,
+    kFirmwareInvalidResourceState = 0x18,
     kFirmwareMiscellaneousMajorFault = 0x20,
     kFirmwareMiscellaneousCriticalFault = 0x21,
     kFirmwareThreadGenericError = 0x40,
@@ -197,6 +198,8 @@ inline std::string_view BqrErrorToStringView(BqrErrorCode error_code) {
             return "Firmware Crash Miscallaneuous (BtFw)";
         case BqrErrorCode::kFirmwareHostRequestDump:
             return "HCI Command Timeout (BtCmd)";
+        case BqrErrorCode::kFirmwareInvalidResourceState:
+            return "Firmware Crash due to Invalid resource state";
         case BqrErrorCode::kFirmwareMiscellaneousMajorFault:
             return "Firmware Miscellaneous error - Major (BtFw)";
         case BqrErrorCode::kFirmwareMiscellaneousCriticalFault:
