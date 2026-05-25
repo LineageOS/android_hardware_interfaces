@@ -21,6 +21,8 @@ rust_defaults {
         "libnum_enum",
         "libfutures",
         "libthiserror",
+        "libtokio",
+        "libtokio_stream",
         "liblog_rust",
         "libnix",
     ],
