@@ -129,6 +129,43 @@ TEST_F(WorkerTest, QueueFull) {
     post_thread.join();
 }
 
+TEST_F(WorkerTest, SelfPostWhenQueueFull) {
+    std::promise<void> task1_running;
+    auto task1_running_future = task1_running.get_future();
+    std::promise<void> unblock_task1;
+    auto unblock_task1_future = unblock_task1.get_future();
+    std::promise<bool> self_post_completed;
+    auto self_post_completed_future = self_post_completed.get_future();
+
+    Worker<std::function<void()>> worker([](auto task) { task(); },
+                                         kMaxQueueSizeOne /* max_queue_size = 1 */);
+
+    // Task 1: Runs on worker thread
+    worker.Post([&]() {
+        task1_running.set_value();
+        unblock_task1_future.wait();  // Wait until main thread fills the queue
+
+        // Now the queue is full. Try to self-post.
+        bool success = worker.Post([]() {});
+        self_post_completed.set_value(success);
+    });
+
+    // Wait for Task 1 to start running
+    ASSERT_EQ(std::future_status::ready, task1_running_future.wait_for(kFutureWaitTimeout));
+
+    // Task 2: Fill the queue (max size 1)
+    bool task2_posted = worker.Post([]() {});
+    ASSERT_TRUE(task2_posted);
+
+    // Now the queue is full (contains Task 2).
+    // Unblock Task 1 to trigger the self-post.
+    unblock_task1.set_value();
+
+    // The self-post should complete immediately without deadlocking/blocking or crashing.
+    ASSERT_EQ(std::future_status::ready, self_post_completed_future.wait_for(kFutureWaitTimeout));
+    EXPECT_TRUE(self_post_completed_future.get());
+}
+
 TEST_F(WorkerTest, StopWorker) {
     Worker<std::function<void()>> worker([](auto task) {
         task();
