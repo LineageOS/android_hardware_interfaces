@@ -17,6 +17,7 @@
 //! Bluetooth HAL Device Hardware Control Module.
 
 pub mod sysfs_power;
+pub mod termios_uart;
 
 use crate::types::BaudRate;
 
