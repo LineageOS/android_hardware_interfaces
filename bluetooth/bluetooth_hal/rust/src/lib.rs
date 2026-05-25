@@ -17,6 +17,7 @@
 //! Bluetooth HAL Rust Implementation
 
 pub mod bluetooth_address;
+pub mod hardware;
 pub mod packet;
 pub mod types;
 

@@ -37,6 +37,9 @@ rust_test {
     defaults: ["libbluetooth_hal_rust_defaults"],
     host_supported: true,
     srcs: ["src/lib.rs"],
+    rustlibs: [
+        "libmockall",
+    ],
     test_suites: ["general-tests"],
     auto_gen_config: true,
 }
