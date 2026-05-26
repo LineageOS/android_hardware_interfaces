@@ -64,7 +64,11 @@ static std::string toString(const std::vector<LatencyMode>& latencies) {
 }
 
 BluetoothAudioSession::BluetoothAudioSession(const SessionType& session_type)
-    : session_type_(session_type), stack_iface_(nullptr), data_mq_(nullptr) {}
+    : session_type_(session_type),
+      stack_iface_(nullptr),
+      data_mq_(nullptr),
+      fmq_write_timeout_ms_(IsHfpSoftwareSession(session_type) ? 0 : kFmqSendTimeoutMs),
+      fmq_read_timeout_ms_(IsHfpSoftwareSession(session_type) ? 0 : kFmqReceiveTimeoutMs) {}
 
 /***
  *
@@ -387,8 +391,7 @@ void BluetoothAudioSession::ReportAudioConfigChanged(const AudioConfiguration& a
                        << " invalid audio config type for SessionType =" << toString(session_type_);
             return;
         }
-    } else if (session_type_ == SessionType::HFP_SOFTWARE_DECODING_DATAPATH ||
-               session_type_ == SessionType::HFP_SOFTWARE_ENCODING_DATAPATH) {
+    } else if (IsHfpSoftwareSession(session_type_)) {
         if (audio_config.getTag() != AudioConfiguration::pcmConfig) {
             LOG(ERROR) << __func__
                        << " invalid audio config type for SessionType =" << toString(session_type_);
@@ -618,8 +621,7 @@ bool BluetoothAudioSession::UpdateAudioConfig(const AudioConfiguration& audio_co
     bool is_software_session =
             (session_type_ == SessionType::A2DP_SOFTWARE_ENCODING_DATAPATH ||
              session_type_ == SessionType::HEARING_AID_SOFTWARE_ENCODING_DATAPATH ||
-             session_type_ == SessionType::HFP_SOFTWARE_ENCODING_DATAPATH ||
-             session_type_ == SessionType::HFP_SOFTWARE_DECODING_DATAPATH ||
+             IsHfpSoftwareSession(session_type_) ||
              session_type_ == SessionType::LE_AUDIO_SOFTWARE_DECODING_DATAPATH ||
              session_type_ == SessionType::LE_AUDIO_SOFTWARE_ENCODING_DATAPATH ||
              session_type_ == SessionType::LE_AUDIO_BROADCAST_SOFTWARE_ENCODING_DATAPATH ||
@@ -740,7 +742,8 @@ size_t BluetoothAudioSession::OutWritePcmData(const void* buffer, size_t bytes) 
         return HandleSoftwareOffloadA2dpOutData(buffer, bytes);
     } else {
         size_t total_written = 0;
-        int timeout_ms = kFmqSendTimeoutMs;
+        int initial_timeout_ms = fmq_write_timeout_ms_;
+        int timeout_ms = initial_timeout_ms;
         int poll_ms = com::android::btaudio::hal::flags::extend_thread_poll_time()
                               ? kWritePollExtendedMs
                               : kWritePollMs;
@@ -768,7 +771,7 @@ size_t BluetoothAudioSession::OutWritePcmData(const void* buffer, size_t bytes) 
                 timeout_ms -= poll_ms;
             } else {
                 LOG(DEBUG) << "Data " << total_written << "/" << bytes << " overflow "
-                           << (kFmqSendTimeoutMs - timeout_ms) << " ms";
+                           << (initial_timeout_ms - timeout_ms) << " ms";
                 return total_written;
             }
         } while (total_written < bytes);
@@ -781,7 +784,8 @@ size_t BluetoothAudioSession::InReadPcmData(void* buffer, size_t bytes) {
         return 0;
     }
     size_t total_read = 0;
-    int timeout_ms = kFmqReceiveTimeoutMs;
+    int initial_timeout_ms = fmq_read_timeout_ms_;
+    int timeout_ms = initial_timeout_ms;
     int poll_ms = com::android::btaudio::hal::flags::extend_thread_poll_time() ? kReadPollExtendedMs
                                                                                : kReadPollMs;
     do {
@@ -806,7 +810,7 @@ size_t BluetoothAudioSession::InReadPcmData(void* buffer, size_t bytes) {
             continue;
         } else {
             LOG(DEBUG) << "Data " << total_read << "/" << bytes << " overflow "
-                       << (kFmqReceiveTimeoutMs - timeout_ms) << " ms";
+                       << (initial_timeout_ms - timeout_ms) << " ms";
             return total_read;
         }
     } while (total_read < bytes);
@@ -933,8 +937,7 @@ bool BluetoothAudioSession::UpdateSourceMetadata(const SourceMetadata& hal_sourc
         session_type_ == SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH ||
         session_type_ == SessionType::A2DP_SOFTWARE_DECODING_DATAPATH ||
         session_type_ == SessionType::A2DP_HARDWARE_OFFLOAD_DECODING_DATAPATH ||
-        session_type_ == SessionType::HFP_SOFTWARE_ENCODING_DATAPATH ||
-        session_type_ == SessionType::HFP_SOFTWARE_DECODING_DATAPATH) {
+        IsHfpSoftwareSession(session_type_)) {
         return false;
     }
 
@@ -958,8 +961,7 @@ bool BluetoothAudioSession::UpdateSinkMetadata(const SinkMetadata& hal_sink_meta
         session_type_ == SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH ||
         session_type_ == SessionType::A2DP_SOFTWARE_DECODING_DATAPATH ||
         session_type_ == SessionType::A2DP_HARDWARE_OFFLOAD_DECODING_DATAPATH ||
-        session_type_ == SessionType::HFP_SOFTWARE_ENCODING_DATAPATH ||
-        session_type_ == SessionType::HFP_SOFTWARE_DECODING_DATAPATH) {
+        IsHfpSoftwareSession(session_type_)) {
         return false;
     }
 
