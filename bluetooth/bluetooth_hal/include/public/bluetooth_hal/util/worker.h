@@ -60,15 +60,25 @@ class Worker {
     bool Post(Message message) {
         std::unique_lock<std::mutex> lock(mutex_);
 
-        producer_cv_.wait_for(lock, kPostTimeout,
-                              [&] { return message_queue_.size() < kMaxQueueSize || !running_; });
+        bool is_worker_thread_ = std::this_thread::get_id() == GetThreadId();
+
+        producer_cv_.wait_for(lock, kPostTimeout, [&] {
+            return message_queue_.size() < kMaxQueueSize || !running_ || is_worker_thread_;
+        });
         if (!running_) {
             return false;
         }
-        // If it still doen't meet the condition, then it means timeout.
+        // If it still doesn't meet the condition, then it means timeout.
         if (message_queue_.size() >= kMaxQueueSize) {
-            LOG(FATAL) << __func__ << ": Timeout, no space in the message queue.";
-            return false;
+            if (is_worker_thread_) {
+                // Allow self-posts to exceed the queue size to prevent deadlock.
+                LOG(INFO) << __func__
+                          << ": Queue is full, but allowing self-post to prevent deadlock. Size: "
+                          << message_queue_.size();
+            } else {
+                LOG(FATAL) << __func__ << ": Timeout, no space in the message queue.";
+                return false;
+            }
         }
         message_queue_.push(std::move(message));
         consumer_cv_.notify_one();
