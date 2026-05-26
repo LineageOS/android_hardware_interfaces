@@ -583,7 +583,7 @@ ScopedAStatus ContextHub::HubInterface::freeSharedDataRegion(int32_t in_id) {
 
     if (it == mAllocatedRegions.end()) {
         ALOGE("freeSharedDataRegion failed: region %" PRId32 " not found", in_id);
-        return ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        return ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
     }
 
     if (!it->second.publishedDataFlowIds.empty()) {
@@ -611,7 +611,7 @@ ScopedAStatus ContextHub::HubInterface::registerDataFlowHostSource(const Endpoin
     auto regionIt = mAllocatedRegions.find(in_info.region.id);
     if (regionIt == mAllocatedRegions.end()) {
         ALOGE("registerDataFlowHostSource: region %d not found", in_info.region.id);
-        return ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        return ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
     }
 
     int32_t dataFlowId = mNextDataFlowId++;
