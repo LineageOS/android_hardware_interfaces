@@ -22,6 +22,7 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <sys/un.h>
@@ -30,10 +31,32 @@
 #include <cstddef>
 #include <cstdint>
 
+#ifdef __ANDROID__
+extern "C" void android_set_abort_message(const char* msg);
+#endif
+
 namespace bluetooth_hal::util {
 
 class SystemCallWrapperImpl : public SystemCallWrapper {
   public:
+    pid_t Getpid() override { return getpid(); }
+
+    uid_t Getuid() override { return getuid(); }
+
+    pid_t Gettid() override { return syscall(SYS_gettid); }
+
+    int RtTgsigqueueinfo(pid_t tgid, pid_t tid, int sig, siginfo_t* info) override {
+        return syscall(SYS_rt_tgsigqueueinfo, tgid, tid, sig, info);
+    }
+
+    void SetAbortMessage(const char* message) override {
+#ifdef __ANDROID__
+        android_set_abort_message(message);
+#else
+        (void)message;
+#endif
+    }
+
     int Select(int nfds, fd_set* readfds, fd_set* writefds, fd_set* errorfds,
                struct timeval* timeout) override {
         return select(nfds, readfds, writefds, errorfds, timeout);

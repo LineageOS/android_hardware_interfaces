@@ -802,6 +802,26 @@ cc_test {
 }
 
 cc_test {
+    name: "bluetooth_hal_wakelock_watchdog_test",
+    defaults: ["bluetooth_hal_test_defaults"],
+    srcs: [
+        "util/power/wakelock_watchdog.cc",
+        "util/power/wakelock_watchdog_test.cc",
+        "util/timer_manager.cc",
+        "util/logging.cc",
+        ":test_mock_util_srcs",
+        ":test_mock_debug_srcs",
+    ],
+    static_libs: [
+        "libgmock",
+    ],
+    shared_libs: [
+        "libbase",
+        "liblog",
+    ],
+}
+
+cc_test {
     name: "bluetooth_hal_timer_manager_test",
     defaults: ["bluetooth_hal_test_defaults"],
     srcs: [
