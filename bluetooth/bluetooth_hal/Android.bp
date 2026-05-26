@@ -592,6 +592,7 @@ cc_test {
         "extensions/ccc/bluetooth_ccc_timesync_command_test.cc",
         "extensions/ccc/bluetooth_ccc_handler_test.cc",
         ":test_mock_util_srcs",
+        ":test_mock_hal_config_srcs",
     ],
     static_libs: [
         "libgmock",

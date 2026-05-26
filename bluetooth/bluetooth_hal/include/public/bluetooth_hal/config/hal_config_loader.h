@@ -251,6 +251,13 @@ class HalConfigLoader : public ConfigLoader {
      */
     virtual bool IsUsingRealtimeThread() const = 0;
 
+    /**
+     * @brief Gets the system time offset in microsecond.
+     *
+     * @return The system time offset, or -1 if not configured.
+     */
+    virtual int64_t GetSystemTimeOffsetUs() const = 0;
+
     static HalConfigLoader& GetLoader();
 
     static void ResetLoader();
