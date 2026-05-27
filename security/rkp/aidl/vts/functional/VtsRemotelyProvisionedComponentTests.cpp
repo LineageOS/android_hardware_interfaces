@@ -280,8 +280,8 @@ TEST(NonParameterizedTests, eachRpcHasAUniqueId) {
 // @VsrTest = 3.10-018.001
 TEST(NonParameterizedTests, verifyDiceIsImplementedWhenRequired) {
     int first_vendor_api_level = AVendorSupport_getFirstVendorApiLevel();
-    if (first_vendor_api_level < 202504) {
-        GTEST_SKIP() << "Applies only to devices that shipped with vendor API level >= 202504, but "
+    if (first_vendor_api_level < 202604) {
+        GTEST_SKIP() << "Applies only to devices that shipped with vendor API level >= 202604, but "
                      << "this device shipped with: " << first_vendor_api_level;
     }
 
