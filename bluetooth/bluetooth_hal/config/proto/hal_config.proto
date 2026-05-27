@@ -45,4 +45,5 @@ message HalConfig {
   optional string rfkill_folder_prefix = 25;
   optional string rfkill_type_bluetooth = 26;
   optional bool enhanced_packet_validation_supported = 27;
+  optional int64 system_time_offset_us = 29;
 }

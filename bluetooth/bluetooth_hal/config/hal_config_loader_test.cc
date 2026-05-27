@@ -94,7 +94,8 @@ constexpr std::string_view kValidContent = R"({
   "lpm_wakelock_ctrl_proc_node": "/test/proc/bluetooth/sleep/wakelock_ctrl",
   "rfkill_folder_prefix": "/test/sys/class/rfkill/rfkill",
   "rfkill_type_bluetooth": "testbluetooth",
-  "enhanced_packet_validation_supported": true
+  "enhanced_packet_validation_supported": true,
+  "system_time_offset_us": 123456
 })";
 
 class ConfigLoaderTestBase : public Test {
@@ -210,6 +211,10 @@ TEST_F(ConfigLoaderTestBase, IsEnhancedPacketValidationSupported) {
     EXPECT_FALSE(HalConfigLoader::GetLoader().IsEnhancedPacketValidationSupported());
 }
 
+TEST_F(ConfigLoaderTestBase, GetSystemTimeOffsetUsOnInit) {
+    EXPECT_EQ(HalConfigLoader::GetLoader().GetSystemTimeOffsetUs(), -1);
+}
+
 class ConfigLoaderProtoTest : public ConfigLoaderTestBase {
   protected:
     void SetUp() override {
@@ -314,6 +319,11 @@ TEST_F(ConfigLoaderProtoTest, GetRfkillTypeBluetooth) {
 
 TEST_F(ConfigLoaderProtoTest, IsEnhancedPacketValidationSupported) {
     EXPECT_TRUE(HalConfigLoader::GetLoader().IsEnhancedPacketValidationSupported());
+}
+
+
+TEST_F(ConfigLoaderProtoTest, GetSystemTimeOffsetUs) {
+    EXPECT_EQ(HalConfigLoader::GetLoader().GetSystemTimeOffsetUs(), 123456);
 }
 
 class ConfigLoaderUtilTest : public ConfigLoaderTestBase {};
