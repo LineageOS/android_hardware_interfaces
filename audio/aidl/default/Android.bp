@@ -227,7 +227,7 @@ cc_test {
         "latest_android_hardware_audio_core_ndk_static",
     ],
     shared_libs: [
-        "libaudio_aidl_conversion_common_ndk",
+        "libaudio_aidl_conversion_common_ndk_system",
         "libaudioaidlcommon",
         "libaudioutils",
         "libbase",
@@ -278,7 +278,7 @@ cc_test {
         "libtinyalsav2",
     ],
     shared_libs: [
-        "libaudio_aidl_conversion_common_ndk",
+        "libaudio_aidl_conversion_common_ndk_system",
         "libaudioaidlcommon",
         "libaudioutils",
         "libbase",
@@ -321,7 +321,7 @@ cc_test {
     shared_libs: [
         "android.hardware.common-V2-ndk",
         "android.hardware.common.fmq-V1-ndk",
-        "libaudio_aidl_conversion_common_ndk",
+        "libaudio_aidl_conversion_common_ndk_system",
         "libaudioaidlcommon",
         "libaudioutils",
         "libbase",

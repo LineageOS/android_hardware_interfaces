@@ -8,13 +8,23 @@ package {
     default_applicable_licenses: ["hardware_interfaces_license"],
 }
 
+soong_config_module_type_import {
+    from: "system/hardware/interfaces/media/Android.bp",
+    module_types: [
+        "vendor_audio_hal_version_defaults",
+        "vendor_audio_hal_version_java_defaults",
+    ],
+}
+
 aidl_interface {
     name: "android.hardware.tv.input",
     vendor_available: true,
     srcs: ["android/hardware/tv/input/*.aidl"],
+    defaults: [
+        "system_android_media_audio_common_types_import_interface",
+    ],
     imports: [
         "android.hardware.common-V2",
-        "android.media.audio.common.types-V5",
         "android.hardware.common.fmq-V1",
     ],
     stability: "vintf",
@@ -53,5 +63,55 @@ aidl_interface {
         },
 
     ],
-    frozen: true,
+    frozen: false,
+}
+
+system_android_hardware_tv_input = "android.hardware.tv.input-V4"
+
+cc_defaults {
+    name: "system_android_hardware_tv_input_ndk_shared",
+    shared_libs: [
+        system_android_hardware_tv_input + "-ndk",
+    ],
+}
+
+java_defaults {
+    name: "system_android_hardware_tv_input_java",
+    static_libs: [
+        system_android_hardware_tv_input + "-java",
+    ],
+}
+
+vendor_audio_hal_version_defaults {
+    name: "latest_android_hardware_tv_input_ndk_shared",
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                shared_libs: [system_android_hardware_tv_input + "-ndk"],
+            },
+            FCM_202704: {
+                shared_libs: ["android.hardware.tv.input-V4-ndk"],
+            },
+            conditions_default: {
+                shared_libs: ["android.hardware.tv.input-V3-ndk"],
+            },
+        },
+    },
+}
+
+vendor_audio_hal_version_java_defaults {
+    name: "latest_android_hardware_tv_input_java",
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                static_libs: [system_android_hardware_tv_input + "-java"],
+            },
+            FCM_202704: {
+                static_libs: ["android.hardware.tv.input-V4-java"],
+            },
+            conditions_default: {
+                static_libs: ["android.hardware.tv.input-V3-java"],
+            },
+        },
+    },
 }
