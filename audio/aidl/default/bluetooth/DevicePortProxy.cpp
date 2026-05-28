@@ -633,7 +633,8 @@ bool BluetoothAudioPortAidl::suspend() {
         std::unique_lock lock(mCvMutex);
         base::ScopedLockAssertion lock_assertion(mCvMutex);
         LOG(VERBOSE) << __func__ << debugMessage() << ", state=" << mState << " request";
-        if (mState == BluetoothStreamState::STANDBY) {
+        if (mState == BluetoothStreamState::STANDBY ||
+            mState == BluetoothStreamState::DISABLED) {
             return true;  // nop, return
         } else if (mState == BluetoothStreamState::SUSPENDING ||
                    mState == BluetoothStreamState::STARTING) {
