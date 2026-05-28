@@ -16,10 +16,12 @@ aidl_interface {
         "android/hardware/vibrator/*.aidl",
         "android/hardware/vibrator/hapticgenerator/*.aidl",
     ],
+    defaults: [
+        "system_android_media_audio_common_types_import_interface",
+    ],
     imports: [
         "android.hardware.common-V2",
         "android.hardware.common.fmq-V1",
-        "android.media.audio.common.types-V5",
     ],
     headers: [
         "PersistableBundle_aidl",

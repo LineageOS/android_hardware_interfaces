@@ -11,10 +11,10 @@ package {
 cc_defaults {
     name: "VtsHalAudioTargetTestDefaults",
     defaults: [
-        "latest_android_hardware_audio_common_ndk_static",
-        "latest_android_hardware_audio_effect_ndk_static",
-        "latest_android_media_audio_common_types_ndk_static",
-        "latest_android_media_audio_eraser_types_ndk_static",
+        "system_android_hardware_audio_common_ndk_static",
+        "system_android_hardware_audio_effect_ndk_static",
+        "system_android_media_audio_common_types_ndk_static",
+        "system_android_media_audio_eraser_types_ndk_static",
         "use_libaidlvintf_gtest_helper_static",
         "VtsHalTargetTestDefaults",
     ],
@@ -58,7 +58,7 @@ cc_defaults {
 cc_defaults {
     name: "VtsHalAudioEffectTargetTestDefaults",
     defaults: [
-        "latest_android_hardware_audio_effect_ndk_static",
+        "system_android_hardware_audio_effect_ndk_static",
         "VtsHalAudioTargetTestDefaults",
     ],
     test_config_template: "VtsHalAudioEffectTargetTestTemplate.xml",
@@ -68,8 +68,8 @@ cc_test {
     name: "VtsHalAudioCoreTargetTest",
     defaults: [
         "VtsHalAudioTargetTestDefaults",
-        "latest_android_hardware_audio_core_ndk_static",
-        "latest_android_hardware_audio_core_sounddose_ndk_static",
+        "system_android_hardware_audio_core_ndk_static",
+        "system_android_hardware_audio_core_sounddose_ndk_static",
     ],
     shared_libs: [
         "libcutils",
@@ -129,7 +129,7 @@ cc_test {
 cc_test {
     name: "VtsHalDynamicsProcessingTargetTest",
     defaults: ["VtsHalAudioEffectTargetTestDefaults"],
-    static_libs: ["libaudioaidlranges"],
+    static_libs: ["libaudioaidlranges_system"],
     srcs: ["VtsHalDynamicsProcessingTest.cpp"],
     shared_libs: [
         "libaudioutils",
@@ -232,7 +232,7 @@ cc_test {
 cc_test {
     name: "VtsHalEraserTargetTest",
     defaults: [
-        "latest_android_hardware_audio_effect_ndk_static",
+        "system_android_hardware_audio_effect_ndk_static",
         "VtsHalAudioTargetTestDefaults",
     ],
     test_config_template: "VtsHalAudioEraserTest.xml",
