@@ -101,6 +101,25 @@ static bool IsAutomotiveDevice() {
 TEST_P(GnssHalTest, SetupTeardownCreateCleanup) {}
 
 /*
+ * TestTeardownWithLongIntervalSet:
+ * Set minimal interval to 30 mins and immediately stop and close.
+ * Expect worker thread to gently close.
+ */
+TEST_P(GnssHalTest, TestTeardownWithLongIntervalSet) {
+    if (aidl_gnss_hal_->getInterfaceVersion() <= 1) {
+        return;
+    }
+
+    auto status = aidl_gnss_hal_->start();
+    EXPECT_TRUE(status.isOk());
+
+    SetPositionMode(/* min_interval_msec= */ 1800000, /* low_power_mode= */ false);
+
+    status = aidl_gnss_hal_->stop();
+    EXPECT_TRUE(status.isOk());
+}
+
+/*
  * GetLocation:
  * Turns on location, waits 75 second for at least 5 locations,
  * and checks them for reasonable validity.
