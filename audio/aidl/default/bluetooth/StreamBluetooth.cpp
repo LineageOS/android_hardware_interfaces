@@ -157,16 +157,12 @@ StreamBluetooth::~StreamBluetooth() {
 ::android::status_t StreamBluetooth::transfer(void* buffer, size_t frameCount,
                                               size_t* actualFrameCount, int32_t* latencyMs) {
     std::lock_guard guard(mLock);
-    if (!mEnabled) {
-        *actualFrameCount = frameCount;
+    if (!mEnabled || mBtDeviceProxy == nullptr || !mBtDeviceProxy->start()) {
+        *actualFrameCount = mEnabled ? 0 : frameCount;
         *latencyMs = kBluetoothDefaultRemoteDelayMs;
-        usleep((float)(frameCount * 1000000) / (float)getContext().getSampleRate());
-        return ::android::OK;
-    }
-    *actualFrameCount = 0;
-    *latencyMs = StreamDescriptor::LATENCY_UNKNOWN;
-    if (mBtDeviceProxy == nullptr || !mBtDeviceProxy->start()) {
-        // The BT session is turned down.
+        const double durationUs =
+                (double)frameCount * 1000000.0 / (double)getContext().getSampleRate();
+        usleep(static_cast<useconds_t>(durationUs));
         return ::android::OK;
     }
     *latencyMs = 0;
