@@ -43,6 +43,7 @@
 #include <android-base/thread_annotations.h>
 #include <error/expected_utils.h>
 #include <fmq/AidlMessageQueue.h>
+#include <fmq/EventFlag.h>
 #include <system/thread_defs.h>
 #include <utils/Errors.h>
 
@@ -51,6 +52,16 @@
 #include "core-impl/utils.h"
 
 namespace aidl::android::hardware::audio::core {
+
+namespace {
+struct EventFlagDeleter {
+    void operator()(::android::hardware::EventFlag* ef) const {
+        if (ef) {
+            ::android::hardware::EventFlag::deleteEventFlag(&ef);
+        }
+    }
+};
+}  // namespace
 
 // This class is similar to StreamDescriptor, but unlike
 // the descriptor, it actually owns the objects implementing
@@ -68,6 +79,9 @@ class StreamContext {
     typedef ::android::AidlMessageQueue<
             int8_t, ::aidl::android::hardware::common::fmq::SynchronizedReadWrite>
             DataMQ;
+
+    static constexpr uint32_t kFmqNotEmptyBit = 1 << 1;  // Matches ABI-stable FMQ_NOT_EMPTY
+    static constexpr uint32_t kHalExitBit = 1 << 31;
 
     // Ensure that this value is not used by any of StreamDescriptor.State enums
     static constexpr StreamDescriptor::State STATE_CLOSED =
@@ -93,7 +107,6 @@ class StreamContext {
                   std::weak_ptr<sounddose::StreamDataProcessorInterface> streamDataProcessor,
                   DebugParameters debugParameters)
         : mCommandMQ(std::move(commandMQ)),
-          mInternalCommandCookie(std::rand() | 1 /* make sure it's not 0 */),
           mReplyMQ(std::move(replyMQ)),
           mFormat(format),
           mChannelLayout(channelLayout),
@@ -105,7 +118,9 @@ class StreamContext {
           mAsyncCallback(asyncCallback),
           mOutEventCallback(outEventCallback),
           mStreamDataProcessor(streamDataProcessor),
-          mDebugParameters(debugParameters) {}
+          mDebugParameters(debugParameters) {
+        initEventFlag();
+    }
     StreamContext(std::unique_ptr<CommandMQ> commandMQ, std::unique_ptr<ReplyMQ> replyMQ,
                   const ::aidl::android::media::audio::common::AudioFormatDescription& format,
                   const ::aidl::android::media::audio::common::AudioChannelLayout& channelLayout,
@@ -115,7 +130,6 @@ class StreamContext {
                   std::weak_ptr<sounddose::StreamDataProcessorInterface> streamDataProcessor,
                   DebugParameters debugParameters)
         : mCommandMQ(std::move(commandMQ)),
-          mInternalCommandCookie(std::rand() | 1 /* make sure it's not 0 */),
           mReplyMQ(std::move(replyMQ)),
           mFormat(format),
           mChannelLayout(channelLayout),
@@ -126,7 +140,9 @@ class StreamContext {
           mMmapBufferDesc(std::move(mmapDesc)),
           mOutEventCallback(outEventCallback),
           mStreamDataProcessor(streamDataProcessor),
-          mDebugParameters(debugParameters) {}
+          mDebugParameters(debugParameters) {
+        initEventFlag();
+    }
 
     void fillDescriptor(StreamDescriptor* desc);
     std::shared_ptr<IStreamCallback> getAsyncCallback() const { return mAsyncCallback; }
@@ -136,6 +152,7 @@ class StreamContext {
     }
     CommandMQ* getCommandMQ() const { return mCommandMQ.get(); }
     DataMQ* getDataMQ() const { return mDataMQ.get(); }
+    ::android::hardware::EventFlag* getEventFlag() const { return mEventFlag.get(); }
     ::aidl::android::media::audio::common::AudioFormatDescription getFormat() const {
         return mFormat;
     }
@@ -143,7 +160,6 @@ class StreamContext {
     bool getForceTransientBurst() const { return mDebugParameters.forceTransientBurst; }
     bool getForceSynchronousDrain() const { return mDebugParameters.forceSynchronousDrain; }
     size_t getFrameSize() const;
-    int getInternalCommandCookie() const { return mInternalCommandCookie; }
     int32_t getMixPortHandle() const { return mMixPortHandle; }
     int32_t getNominalLatencyMs() const { return mNominalLatencyMs; }
     std::shared_ptr<IStreamOutEventCallback> getOutEventCallback() const {
@@ -172,9 +188,16 @@ class StreamContext {
     int64_t getFrameCount() const { return mFrameCount; }
 
   private:
+    void initEventFlag() {
+        if (mCommandMQ) {
+            ::android::hardware::EventFlag* ef = nullptr;
+            ::android::hardware::EventFlag::createEventFlag(mCommandMQ->getEventFlagWord(), &ef);
+            mEventFlag.reset(ef);
+        }
+    }
+
     // Fields are non const to allow move assignment.
     std::unique_ptr<CommandMQ> mCommandMQ;
-    int mInternalCommandCookie;  // The value used to confirm that the command was posted internally
     std::unique_ptr<ReplyMQ> mReplyMQ;
     ::aidl::android::media::audio::common::AudioFormatDescription mFormat;
     ::aidl::android::media::audio::common::AudioChannelLayout mChannelLayout;
@@ -190,6 +213,7 @@ class StreamContext {
     std::weak_ptr<sounddose::StreamDataProcessorInterface> mStreamDataProcessor;
     DebugParameters mDebugParameters;
     int64_t mFrameCount = 0;
+    std::unique_ptr<::android::hardware::EventFlag, EventFlagDeleter> mEventFlag;
 };
 
 // Driver callbacks are executed on a dedicated thread, not on the worker thread.
@@ -238,6 +262,7 @@ struct DriverInterface {
         return ::android::INVALID_OPERATION;
     }
     virtual void shutdown() = 0;  // This function is only called once.
+    virtual bool isWorkerStopIssued() const { return false; }
 };
 
 class StreamWorkerCommonLogic : public ::android::hardware::audio::common::StreamLogic,
@@ -268,11 +293,13 @@ class StreamWorkerCommonLogic : public ::android::hardware::audio::common::Strea
     void onBufferStateChange(size_t bufferFramesLeft) override;
     void onClipStateChange(size_t clipFramesLeft, bool hasNextClip) override;
 
+    Status maybeShutdownWorker();
     void populateReply(StreamDescriptor::Reply* reply, bool isConnected) const;
     void populateReplyWrongState(StreamDescriptor::Reply* reply,
                                  const StreamDescriptor::Command& command) const;
     void populateReplyUnsupportedCommand(StreamDescriptor::Reply* reply,
                                          const StreamDescriptor::Command& command) const;
+    std::optional<Status> readCommand(StreamDescriptor::Command* command);
     void switchFromTransientState(StreamDescriptor::State state);
     void switchToTransientState(StreamDescriptor::State state) {
         mState = state;
@@ -524,6 +551,7 @@ class StreamCommonImpl : virtual public StreamCommonInterface, virtual public Dr
             const std::shared_ptr<StreamCommonInterface>& delegate) override;
     const StreamContext& getContext() const override { return mContext; }
     bool isClosed() const override { return mWorker->isClosed(); }
+    bool isWorkerStopIssued() const override { return mWorkerStopIssued.load(); }
     const ConnectedDevices& getConnectedDevices() const override { return mConnectedDevices; }
     ndk::ScopedAStatus setConnectedDevices(
             const std::vector<::aidl::android::media::audio::common::AudioDevice>& devices)
