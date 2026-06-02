@@ -135,3 +135,18 @@ rust_protobuf {
     ],
     min_sdk_version: "35",
 }
+
+python_library_host {
+    name: "vehicle_hal_property_python_protos",
+    srcs: [":VehicleHalProtoFiles"],
+    proto: {
+        canonical_path_from_root: false,
+        local_include_dirs: [
+            ".",
+        ],
+        include_dirs: [
+            "external/protobuf/src",
+        ],
+    },
+    visibility: ["//platform_testing/tests/sdv/e2e_tests:__subpackages__"],
+}
