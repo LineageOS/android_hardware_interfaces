@@ -41,6 +41,7 @@ rust_test {
     srcs: ["src/lib.rs"],
     rustlibs: [
         "libmockall",
+        "libgoogletest_rust",
     ],
     test_suites: ["general-tests"],
     auto_gen_config: true,
