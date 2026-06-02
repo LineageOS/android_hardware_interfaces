@@ -252,3 +252,167 @@ impl H4Packetizer {
             .ok_or(TransportError::InvalidPacket)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use googletest::prelude::*;
+
+    use std::cell::RefCell;
+
+    #[googletest::test]
+    fn test_parse_command_packet_single_chunk() {
+        // Given: A complete Command packet (HCI Reset).
+        let mut packetizer = H4Packetizer::new();
+        let data = [0x01, 0x03, 0x0c, 0x00];
+        let mut packets = Vec::new();
+
+        // When: process_data is called.
+        let result = packetizer.process_data(&data, |packet| {
+            packets.push(packet);
+        });
+
+        // Then:
+        // 1. It returns Ok(4) (consumed 4 bytes).
+        // 2. 1 packet is emitted.
+        // 3. The emitted packet has type Command and correct payload.
+        expect_that!(result, ok(eq(&4_usize)));
+        expect_that!(packets.len(), eq(1));
+        if let Some(packet) = packets.first() {
+            expect_that!(packet.get_type(), eq(HciPacketType::Command));
+            expect_that!(packet.get_payload(), eq(&[0x03, 0x0c, 0x00]));
+        }
+    }
+
+    #[googletest::test]
+    fn test_parse_command_packet_split_chunks() {
+        // Given: A H4Packetizer and split chunks of a Command packet.
+        let mut packetizer = H4Packetizer::new();
+        let packets = RefCell::new(Vec::new());
+        let mut on_packet = |packet| {
+            packets.borrow_mut().push(packet);
+        };
+
+        // When/Then: Process Type byte.
+        let result1 = packetizer.process_data(&[0x01], &mut on_packet);
+        expect_that!(result1, ok(eq(&1_usize)));
+        expect_that!(packets.borrow().len(), eq(0));
+
+        // When/Then: Process OpCode.
+        let result2 = packetizer.process_data(&[0x03, 0x0c], &mut on_packet);
+        expect_that!(result2, ok(eq(&2_usize)));
+        expect_that!(packets.borrow().len(), eq(0));
+
+        // When/Then: Process Length (completes the packet).
+        let result3 = packetizer.process_data(&[0x00], &mut on_packet);
+        expect_that!(result3, ok(eq(&1_usize)));
+
+        let borrowed_packets = packets.borrow();
+        expect_that!(borrowed_packets.len(), eq(1));
+        if let Some(packet) = borrowed_packets.first() {
+            expect_that!(packet.get_type(), eq(HciPacketType::Command));
+            expect_that!(packet.get_payload(), eq(&[0x03, 0x0c, 0x00]));
+        }
+    }
+
+    #[googletest::test]
+    fn test_parse_acl_packet_single_chunk() {
+        // Given: A complete ACL packet.
+        let mut packetizer = H4Packetizer::new();
+        let data = [0x02, 0x01, 0x00, 0x02, 0x00, 0xAA, 0xBB];
+        let mut packets = Vec::new();
+
+        // When: process_data is called.
+        let result = packetizer.process_data(&data, |packet| {
+            packets.push(packet);
+        });
+
+        // Then: Consumes 7 bytes, emits 1 ACL packet.
+        expect_that!(result, ok(eq(&7_usize)));
+        expect_that!(packets.len(), eq(1));
+        if let Some(packet) = packets.first() {
+            expect_that!(packet.get_type(), eq(HciPacketType::AclData));
+            expect_that!(packet.get_payload(), eq(&[0x01, 0x00, 0x02, 0x00, 0xAA, 0xBB]));
+        }
+    }
+
+    #[googletest::test]
+    fn test_parse_multiple_packets_back_to_back() {
+        // Given: Two complete Command packets back-to-back.
+        let mut packetizer = H4Packetizer::new();
+        let data = [
+            0x01, 0x03, 0x0c, 0x00, // Packet 1
+            0x01, 0x01, 0x0c, 0x00, // Packet 2
+        ];
+        let mut packets = Vec::new();
+
+        // When: process_data is called.
+        let result = packetizer.process_data(&data, |packet| {
+            packets.push(packet);
+        });
+
+        // Then: Consumes 8 bytes, emits 2 packets.
+        expect_that!(result, ok(eq(&8_usize)));
+        expect_that!(packets.len(), eq(2));
+        if let Some(packet) = packets.first() {
+            expect_that!(packet.get_type(), eq(HciPacketType::Command));
+            expect_that!(packet.get_payload(), eq(&[0x03, 0x0c, 0x00]));
+        }
+        if let Some(packet) = packets.get(1) {
+            expect_that!(packet.get_type(), eq(HciPacketType::Command));
+            expect_that!(packet.get_payload(), eq(&[0x01, 0x0c, 0x00]));
+        }
+    }
+
+    #[googletest::test]
+    fn test_invalid_packet_type_without_rescuer_fails() {
+        // Given: Stream starting with invalid type 0xFF, no rescuer.
+        let mut packetizer = H4Packetizer::new();
+        let data = [0xFF, 0x00, 0x00];
+
+        // When: process_data is called.
+        let result = packetizer.process_data(&data, |_| {});
+
+        // Then: It returns InvalidPacket error.
+        expect_that!(result, err(anything()));
+    }
+
+    #[googletest::test]
+    fn test_recovery_with_rescuer_success() {
+        // Given: A packetizer with a rescuer, and a stream with garbage followed by a valid Thread packet.
+        let rescuer = HciPacketRescuer::new(None, None);
+        let mut packetizer = H4Packetizer::with_rescuer(rescuer);
+        let data = [0xFF, 0xFF, 0x70, 0x00, 0x00, 0x01, 0x00, 0x80];
+        let mut packets = Vec::new();
+
+        // When: process_data is called.
+        let result = packetizer.process_data(&data, |packet| {
+            packets.push(packet);
+        });
+
+        // Then:
+        // 1. It succeeds and consumes all 8 bytes.
+        // 2. Emits 1 packet.
+        // 3. The emitted packet is the recovered Thread packet.
+        expect_that!(result, ok(eq(&8_usize)));
+        expect_that!(packets.len(), eq(1));
+        if let Some(packet) = packets.first() {
+            expect_that!(packet.get_type(), eq(HciPacketType::ThreadData));
+            expect_that!(packet.get_payload(), eq(&[0x00, 0x00, 0x01, 0x00, 0x80]));
+        }
+    }
+
+    #[googletest::test]
+    fn test_recovery_with_rescuer_fails_when_no_valid_packet() {
+        // Given: A packetizer with a rescuer, and a stream with only garbage.
+        let rescuer = HciPacketRescuer::new(None, None);
+        let mut packetizer = H4Packetizer::with_rescuer(rescuer);
+        let data = [0xFF, 0xFF, 0xFF];
+
+        // When: process_data is called.
+        let result = packetizer.process_data(&data, |_| {});
+
+        // Then: It returns InvalidPacket error.
+        expect_that!(result, err(anything()));
+    }
+}
