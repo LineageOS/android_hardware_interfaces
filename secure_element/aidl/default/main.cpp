@@ -623,8 +623,12 @@ class EmulatedSecureElement : public BnSecureElement {
             // TODO(b/123254068) - Implement support channel management APDUs.
             case SELECT_INS:
                 LOG(INFO) << __func__ << " SELECT apdu";
-                response_apdu =
-                        se::Apdu::CreateResponse(se::Status::SW_LOGICAL_CHANNEL_NOT_SUPPORTED);
+                if (apdu.get_p2() == 0x02) {
+                    response_apdu = se::Apdu::CreateResponse(se::Status::SW_WRONG_DATA);
+                } else {
+                    response_apdu =
+                            se::Apdu::CreateResponse(se::Status::SW_LOGICAL_CHANNEL_NOT_SUPPORTED);
+                }
                 break;
 
             default:
