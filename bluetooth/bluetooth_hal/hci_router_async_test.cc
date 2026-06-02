@@ -16,8 +16,10 @@
 
 #include "bluetooth_hal/hci_router_async.h"
 
+#include <chrono>
 #include <future>
 #include <memory>
+#include <thread>
 
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/hci_router_callback.h"
@@ -46,6 +48,7 @@ using ::bluetooth_hal::transport::TransportInstanceCallback;
 using ::bluetooth_hal::util::power::MockWakelock;
 using ::testing::_;
 using ::testing::An;
+using ::testing::AnyNumber;
 using ::testing::DoAll;
 using ::testing::Eq;
 using ::testing::Invoke;
@@ -677,6 +680,7 @@ TEST_F(HciRouterAsyncTest, CloseMultiple) {
     EXPECT_CALL(mock_hci_router_client_agent_,
                 NotifyHalStateChange(HalState::kShutdown, _))
             .Times(1);
+
     EXPECT_CALL(mock_transport_factory_, NotifyHalStateChange(HalState::kShutdown)).Times(1);
 
     router_->Close();
@@ -725,6 +729,106 @@ TEST_F(HciRouterAsyncTest, SendToSpecificTransportNotActive) {
     router_->Send(packet);
 
     set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_multi_transport(false);
+}
+
+TEST_F(HciRouterAsyncTest, InitializeWhileClosingRetries) {
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_support_closing_state(true);
+
+    // Allow all uninteresting transitions
+    EXPECT_CALL(*mock_hci_router_callback_, OnHalStateChanged(_, _)).Times(AnyNumber());
+    EXPECT_CALL(mock_hci_router_client_agent_, NotifyHalStateChange(_, _)).Times(AnyNumber());
+    EXPECT_CALL(mock_transport_factory_, NotifyHalStateChange(_)).Times(AnyNumber());
+
+    // Mock IsAcceleratedBtOnSupported to return true (required for kClosing and BtChipReady init)
+    EXPECT_CALL(mock_hal_config_loader_, IsAcceleratedBtOnSupported()).WillRepeatedly(Return(true));
+
+    // 1. Transition to kRunning (must go through valid states)
+    router_->SynchronousDoInRouterThread([this]() {
+        router_->UpdateHalState(HalState::kPreFirmwareDownload);
+        router_->UpdateHalState(HalState::kFirmwareDownloading);
+        router_->UpdateHalState(HalState::kFirmwareDownloadCompleted);
+        router_->UpdateHalState(HalState::kFirmwareReady);
+        router_->UpdateHalState(HalState::kBtChipReady);  // This will auto-transition to kRunning
+    });
+    EXPECT_EQ(router_->GetHalState(), HalState::kRunning);
+
+    // Now transition kRunning -> kClosing (valid!)
+    router_->SynchronousDoInRouterThread([this]() { router_->UpdateHalState(HalState::kClosing); });
+    EXPECT_EQ(router_->GetHalState(), HalState::kClosing);
+
+    // 2. Call Initialize which should trigger retry
+    std::promise<bool> init_promise;
+    auto init_future = init_promise.get_future();
+    router_->DoInRouterThread([this, &init_promise]() {
+        bool res = router_->Initialize(mock_hci_router_callback_,
+                                       mock_transport_instance_callback_.get());
+        init_promise.set_value(res);
+    });
+    EXPECT_TRUE(init_future.get());
+
+    // 3. Transition kClosing -> kBtChipReady after 200ms
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    // Specific expectation for retry success transition (kClosing -> kBtChipReady)
+    EXPECT_CALL(*mock_hci_router_callback_,
+                OnHalStateChanged(HalState::kBtChipReady, HalState::kClosing))
+            .Times(1);
+
+    router_->SynchronousDoInRouterThread(
+            [this]() { router_->UpdateHalState(HalState::kBtChipReady); });
+
+    // Wait enough time for the retry to happen (500ms + margin)
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+
+    // State should be kBtChipReady (since in UNIT_TEST we don't post ResetFirmware to go to
+    // kRunning)
+    EXPECT_EQ(router_->GetHalState(), HalState::kBtChipReady);
+
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_support_closing_state(false);
+}
+
+TEST_F(HciRouterAsyncTest, InitializeWhileClosingMaxRetries) {
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_support_closing_state(true);
+
+    // Allow all uninteresting transitions
+    EXPECT_CALL(*mock_hci_router_callback_, OnHalStateChanged(_, _)).Times(AnyNumber());
+    EXPECT_CALL(mock_hci_router_client_agent_, NotifyHalStateChange(_, _)).Times(AnyNumber());
+    EXPECT_CALL(mock_transport_factory_, NotifyHalStateChange(_)).Times(AnyNumber());
+
+    // Mock IsAcceleratedBtOnSupported to return true
+    EXPECT_CALL(mock_hal_config_loader_, IsAcceleratedBtOnSupported()).WillRepeatedly(Return(true));
+
+    // 1. Transition to kRunning
+    router_->SynchronousDoInRouterThread([this]() {
+        router_->UpdateHalState(HalState::kPreFirmwareDownload);
+        router_->UpdateHalState(HalState::kFirmwareDownloading);
+        router_->UpdateHalState(HalState::kFirmwareDownloadCompleted);
+        router_->UpdateHalState(HalState::kFirmwareReady);
+        router_->UpdateHalState(HalState::kBtChipReady);  // auto to kRunning
+    });
+    EXPECT_EQ(router_->GetHalState(), HalState::kRunning);
+
+    // Transition kRunning -> kClosing
+    router_->SynchronousDoInRouterThread([this]() { router_->UpdateHalState(HalState::kClosing); });
+    EXPECT_EQ(router_->GetHalState(), HalState::kClosing);
+
+    // 2. Call Initialize which should trigger retry
+    std::promise<bool> init_promise;
+    auto init_future = init_promise.get_future();
+    router_->DoInRouterThread([this, &init_promise]() {
+        bool res = router_->Initialize(mock_hci_router_callback_,
+                                       mock_transport_instance_callback_.get());
+        init_promise.set_value(res);
+    });
+    EXPECT_TRUE(init_future.get());
+
+    // 3. Wait for max retries to complete (4 * 500ms = 2000ms)
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+
+    // State should still be kClosing as it never transitioned to kBtChipReady to succeed
+    EXPECT_EQ(router_->GetHalState(), HalState::kClosing);
+
+    set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_support_closing_state(false);
 }
 
 }  // namespace

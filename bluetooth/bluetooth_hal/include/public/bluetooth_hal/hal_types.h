@@ -76,6 +76,8 @@ enum class HalState : uint8_t {
     kBtChipReady,
     // HAL is running with Bluetooth enabled.
     kRunning,
+    // HAL is closing.
+    kClosing,
 };
 
 inline std::string_view HalStateToString(HalState state) {
@@ -96,6 +98,8 @@ inline std::string_view HalStateToString(HalState state) {
             return "BtChipReady";
         case HalState::kRunning:
             return "Running";
+        case HalState::kClosing:
+            return "Closing";
     }
     return "Unknown";
 }
