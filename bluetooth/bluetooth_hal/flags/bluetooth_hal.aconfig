@@ -16,13 +16,6 @@ flag {
 }
 
 flag {
-    name: "using_realtime_priority"
-    namespace: "pixel_bluetooth"
-    description: "Option to use realtime priority for worker"
-    bug: "487701254"
-}
-
-flag {
     name: "bluetooth_hal_multi_transport"
     namespace: "pixel_bluetooth"
     description: "Support multi-transport in libbluetooth_hal"
