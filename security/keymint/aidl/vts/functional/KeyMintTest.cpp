@@ -6311,6 +6311,10 @@ TEST_P(EncryptionOperationsTest, AesEcbPkcs7CiphertextTooShort) {
 vector<uint8_t> CopyIv(const AuthorizationSet& set) {
     auto iv = set.GetTagValue(TAG_NONCE);
     EXPECT_TRUE(iv);
+    if (!iv) {
+        ADD_FAILURE() << "TAG_NONCE not present";
+        return {};
+    }
     return iv->get();
 }
 
@@ -6985,9 +6989,11 @@ TEST_P(EncryptionOperationsTest, AesCallerNonce) {
     AuthorizationSet out_params;
     string ciphertext = EncryptMessage(message, params, &out_params);
     EXPECT_EQ(message.size(), ciphertext.size());
-    EXPECT_EQ(16U, out_params.GetTagValue(TAG_NONCE)->get().size());
+    auto nonce = out_params.GetTagValue(TAG_NONCE);
+    ASSERT_TRUE(nonce.has_value());
+    EXPECT_EQ(16U, nonce->get().size());
 
-    params.push_back(TAG_NONCE, out_params.GetTagValue(TAG_NONCE)->get());
+    params.push_back(TAG_NONCE, nonce->get());
     string plaintext = DecryptMessage(ciphertext, params);
     EXPECT_EQ(message, plaintext);
 
@@ -7033,9 +7039,11 @@ TEST_P(EncryptionOperationsTest, AesCallerNonceProhibited) {
     AuthorizationSet out_params;
     string ciphertext = EncryptMessage(message, params, &out_params);
     EXPECT_EQ(message.size(), ciphertext.size());
-    EXPECT_EQ(16U, out_params.GetTagValue(TAG_NONCE)->get().size());
+    auto nonce = out_params.GetTagValue(TAG_NONCE);
+    ASSERT_TRUE(nonce.has_value());
+    EXPECT_EQ(16U, nonce->get().size());
 
-    params.push_back(TAG_NONCE, out_params.GetTagValue(TAG_NONCE)->get());
+    params.push_back(TAG_NONCE, nonce->get());
     string plaintext = DecryptMessage(ciphertext, params);
     EXPECT_EQ(message, plaintext);
 
