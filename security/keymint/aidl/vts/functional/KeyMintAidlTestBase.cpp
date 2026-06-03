@@ -2289,7 +2289,9 @@ bool verify_attestation_record(int32_t aidl_version,                   //
     // check challenge and app id only if we expects a non-fake certificate
     if (challenge.length() > 0) {
         EXPECT_EQ(challenge.length(), att_challenge.size());
-        EXPECT_EQ(0, memcmp(challenge.data(), att_challenge.data(), challenge.length()));
+        if (challenge.length() == att_challenge.size()) {
+            EXPECT_EQ(0, memcmp(challenge.data(), att_challenge.data(), challenge.length()));
+        }
 
         expected_sw_enforced.push_back(TAG_ATTESTATION_APPLICATION_ID, appId);
     }
