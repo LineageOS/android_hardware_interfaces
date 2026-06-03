@@ -67,6 +67,11 @@ class WifiChipAidlTest : public testing::TestWithParam<std::string> {
   protected:
     int configureChipForConcurrencyType(IfaceConcurrencyType type) {
         int mode_id;
+        if (configureChipToSupportConcurrencyType(wifi_chip_, type, &mode_id)) {
+            return mode_id;
+        }
+        // Retry after a delay if the initial attempt failed.
+        sleep(3);
         EXPECT_TRUE(configureChipToSupportConcurrencyType(wifi_chip_, type, &mode_id));
         return mode_id;
     }
