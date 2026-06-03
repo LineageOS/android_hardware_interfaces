@@ -50,7 +50,7 @@ bool isEmulator() {
 TEST(AudioProductTest, BluetoothScoManagerByAudioEnabled) {
     // See 'property_initialize_ro_vendor_api_level' in system/core/init/property_service.cpp
     auto apiLevel = ::android::base::GetIntProperty<int32_t>("ro.vendor.api_level", 0);
-    if (apiLevel < 202604) {
+    if (apiLevel < 202704) {
         GTEST_SKIP() << "Skipping test as the vendor level is below 202604: " << apiLevel;
     }
     // TODO(b/487696419): Enroll emulators to use this feature.
@@ -58,7 +58,7 @@ TEST(AudioProductTest, BluetoothScoManagerByAudioEnabled) {
         GTEST_SKIP() << "Skipping test on emulator";
     }
     EXPECT_TRUE(::android::base::GetBoolProperty("bluetooth.sco.managed_by_audio", false))
-            << "DEVICEs launching with Android 17 or higher and with CHIPSETs that set "
-            << "\'ro.board.first_api_level\' or \'ro.board.api_level\' to 202604 or higher "
+            << "DEVICEs launching with Android 18 or higher and with CHIPSETs that set "
+            << "\'ro.board.first_api_level\' or \'ro.board.api_level\' to 202704 or higher "
             << "MUST set Bluetooth property bluetooth.sco.managed_by_audio to true.";
 }
