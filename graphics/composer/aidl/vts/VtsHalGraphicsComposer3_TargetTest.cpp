@@ -1527,32 +1527,6 @@ TEST_P(GraphicsComposerAidlV4Test, StartHdcpNegotiation) {
     }
 }
 
-TEST_P(GraphicsComposerAidlV4Test, StartHdcpNegotiation_CallbackReceived) {
-    if (::android::base::GetIntProperty("ro.vendor.api_level", 0) < 202604) {
-        GTEST_SKIP() << "HDCP requirements not enforced until API level 202604";
-        return;
-    }
-    for (const auto& display : mDisplays) {
-        const auto& [connectionTypeStatus, connectionType] =
-                mComposerClient->getDisplayConnectionType(display.getDisplayId());
-        EXPECT_TRUE(connectionTypeStatus.isOk());
-        if (connectionType == DisplayConnectionType::EXTERNAL) {
-            mComposerClient->clearHdcpLevelsChanged();
-            constexpr HdcpLevels kHdcpLevels = {.connectedLevel = HdcpLevel::HDCP_V2_1,
-                                                .maxLevel = HdcpLevel::HDCP_V2_3};
-            auto displayId = display.getDisplayId();
-            const auto& status = mComposerClient->startHdcpNegotiation(displayId, kHdcpLevels);
-            if (!status.isOk() && status.getExceptionCode() == EX_SERVICE_SPECIFIC &&
-                status.getServiceSpecificError() == IComposerClient::EX_UNSUPPORTED) {
-                GTEST_FAIL() << "startHdcpNegotiation is not supported: " << displayId;
-                continue;
-            }
-            ASSERT_TRUE(status.isOk());
-            EXPECT_TRUE(mComposerClient->waitForHdcpLevelsChanged(display.getDisplayId(), 10s));
-        }
-    }
-}
-
 TEST_P(GraphicsComposerAidlV4Test, StartHdcpNegotiation_BadDisplay) {
     if (::android::base::GetIntProperty("ro.vendor.api_level", 0) < 202604) {
         GTEST_SKIP() << "HDCP requirements not enforced until API level 202604";
@@ -2085,6 +2059,47 @@ class GraphicsComposerAidlCommandTest : public GraphicsComposerAidlTest {
     std::unordered_map<int64_t, ComposerClientWriter> mWriters GUARDED_BY(mReadersWritersMutex);
     std::unordered_map<int64_t, ComposerClientReader> mReaders GUARDED_BY(mReadersWritersMutex);
 };
+
+TEST_P(GraphicsComposerAidlCommandTest, StartHdcpNegotiation_CallbackReceived) {
+    if (::android::base::GetIntProperty("ro.vendor.api_level", 0) < 202604) {
+        GTEST_SKIP() << "HDCP requirements not enforced until API level 202604";
+        return;
+    }
+    for (const auto& display : mDisplays) {
+        auto& writer = getWriter(display.getDisplayId());
+        const auto& [connectionTypeStatus, connectionType] =
+                mComposerClient->getDisplayConnectionType(display.getDisplayId());
+        EXPECT_TRUE(connectionTypeStatus.isOk());
+        if (connectionType == DisplayConnectionType::EXTERNAL) {
+            mComposerClient->clearHdcpLevelsChanged();
+            constexpr HdcpLevels kHdcpLevels = {.connectedLevel = HdcpLevel::HDCP_V2_1,
+                                                .maxLevel = HdcpLevel::HDCP_V2_3};
+            auto displayId = display.getDisplayId();
+            const auto& status = mComposerClient->startHdcpNegotiation(displayId, kHdcpLevels);
+            if (!status.isOk() && status.getExceptionCode() == EX_SERVICE_SPECIFIC &&
+                status.getServiceSpecificError() == IComposerClient::EX_UNSUPPORTED) {
+                GTEST_FAIL() << "startHdcpNegotiation is not supported: " << displayId;
+                continue;
+            }
+            ASSERT_TRUE(status.isOk());
+
+            // Send frames periodically until we receive the callback,
+            // which indicates the HDCP levels have changed.
+            constexpr auto kFrameInterval = 1s;
+            constexpr auto kTotalTimeout = 10s;
+            auto startTime = std::chrono::steady_clock::now();
+            bool callbackReceived = false;
+            while (!callbackReceived &&
+                   std::chrono::steady_clock::now() - startTime < kTotalTimeout) {
+                sendRefreshFrame(display, nullptr);
+                callbackReceived = mComposerClient->waitForHdcpLevelsChanged(display.getDisplayId(),
+                                                                             kFrameInterval);
+            }
+            EXPECT_TRUE(callbackReceived) << "Did not receive HDCP levels changed callback within timeout for display "
+                              << display.getDisplayId();
+        }
+    }
+}
 
 TEST_P(GraphicsComposerAidlCommandTest, SetColorTransform) {
     for (const auto& display : mDisplays) {
