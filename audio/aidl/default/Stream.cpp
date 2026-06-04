@@ -127,7 +127,6 @@ void StreamContext::startStreamDataProcessor() {
 }
 
 void StreamContext::reset() {
-    mEventFlag.reset();
     mCommandMQ.reset();
     mReplyMQ.reset();
     mDataMQ.reset();
@@ -169,15 +168,6 @@ std::string StreamWorkerCommonLogic::init() {
 void StreamWorkerCommonLogic::onBufferStateChange(size_t /*bufferFramesLeft*/) {}
 void StreamWorkerCommonLogic::onClipStateChange(size_t /*clipFramesLeft*/, bool /*hasNextClip*/) {}
 
-StreamWorkerCommonLogic::Status StreamWorkerCommonLogic::maybeShutdownWorker() {
-    if (mDriver->isWorkerStopIssued()) {
-        mDriver->shutdown();
-        setClosed();
-        return Status::EXIT;
-    }
-    return Status::CONTINUE;
-}
-
 void StreamWorkerCommonLogic::populateReply(StreamDescriptor::Reply* reply,
                                             bool isConnected) const {
     static const StreamDescriptor::Position kUnknownPosition = {
@@ -215,27 +205,6 @@ void StreamWorkerCommonLogic::populateReplyUnsupportedCommand(
     reply->status = STATUS_INVALID_OPERATION;
 }
 
-std::optional<StreamWorkerCommonLogic::Status> StreamWorkerCommonLogic::readCommand(
-        StreamDescriptor::Command* command) {
-    if (mContext->getCommandMQ()->read(command, 1)) return std::nullopt;
-    uint32_t efState = 0;
-    ::android::hardware::EventFlag* evFlag = mContext->getEventFlag();
-    if (evFlag == nullptr) {
-        LOG(ERROR) << __func__ << ": EventFlag is null";
-        mState = StreamDescriptor::State::ERROR;
-        return Status::ABORT;
-    }
-    ::android::status_t status =
-            evFlag->wait(StreamContext::kFmqNotEmptyBit | StreamContext::kHalExitBit, &efState, 0,
-                         true /*retry*/);
-    if (status != ::android::OK) {
-        LOG(ERROR) << __func__ << ": EventFlag wait failed: " << status;
-        mState = StreamDescriptor::State::ERROR;
-        return Status::ABORT;
-    }
-    return maybeShutdownWorker();
-}
-
 void StreamWorkerCommonLogic::switchFromTransientState(StreamDescriptor::State state) {
     if (mTransientStateDelayMs.count() != 0) {
         if (auto stateDurationMs = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -253,10 +222,6 @@ void StreamWorkerCommonLogic::switchFromTransientState(StreamDescriptor::State s
 const std::string StreamInWorkerLogic::kThreadName = "reader";
 
 StreamInWorkerLogic::Status StreamInWorkerLogic::cycle() {
-    if (auto status = maybeShutdownWorker(); status != Status::CONTINUE) {
-        return status;
-    }
-
     // Note: for input streams, draining is driven by the client, thus
     // "empty buffer" condition can only happen while handling the 'burst'
     // command. Thus, unlike for output streams, it does not make sense to
@@ -264,7 +229,11 @@ StreamInWorkerLogic::Status StreamInWorkerLogic::cycle() {
     // TODO: Add a delay for transitions of async operations when/if they added.
 
     StreamDescriptor::Command command{};
-    if (auto status = readCommand(&command); status.has_value()) return *status;
+    if (!mContext->getCommandMQ()->readBlocking(&command, 1)) {
+        LOG(ERROR) << __func__ << ": reading of command from MQ failed";
+        mState = StreamDescriptor::State::ERROR;
+        return Status::ABORT;
+    }
     using Tag = StreamDescriptor::Command::Tag;
     using LogSeverity = ::android::base::LogSeverity;
     const LogSeverity severity =
@@ -278,10 +247,18 @@ StreamInWorkerLogic::Status StreamInWorkerLogic::cycle() {
     switch (command.getTag()) {
         case Tag::halReservedExit: {
             const int32_t cookie = command.get<Tag::halReservedExit>();
-            if (cookie != 0) {
+            StreamInWorkerLogic::Status status = Status::CONTINUE;
+            if (cookie == (mContext->getInternalCommandCookie() ^ getTid())) {
+                mDriver->shutdown();
+                setClosed();
+                status = Status::EXIT;
+            } else {
                 LOG(WARNING) << __func__ << ": EXIT command has a bad cookie: " << cookie;
-                return Status::CONTINUE;
             }
+            if (cookie != 0) {  // This is an internal command, no need to reply.
+                return status;
+            }
+            // `cookie == 0` can only occur in the context of a VTS test, need to reply.
             break;
         }
         case Tag::getStatus:
@@ -552,10 +529,6 @@ void StreamOutWorkerLogic::onClipStateChangeImpl(size_t clipFramesLeft, bool has
 }
 
 StreamOutWorkerLogic::Status StreamOutWorkerLogic::cycle() {
-    if (auto status = maybeShutdownWorker(); status != Status::CONTINUE) {
-        return status;
-    }
-
     // Non-blocking mode is handled within 'on{Buffer|Clip}StateChange'
     if (std::shared_ptr<IStreamCallback> asyncCallback = mContext->getAsyncCallback();
         mState == StreamDescriptor::State::DRAINING && asyncCallback == nullptr) {
@@ -571,7 +544,11 @@ StreamOutWorkerLogic::Status StreamOutWorkerLogic::cycle() {
     }
 
     StreamDescriptor::Command command{};
-    if (auto status = readCommand(&command); status.has_value()) return *status;
+    if (!mContext->getCommandMQ()->readBlocking(&command, 1)) {
+        LOG(ERROR) << __func__ << ": reading of command from MQ failed";
+        mState = StreamDescriptor::State::ERROR;
+        return Status::ABORT;
+    }
     using Tag = StreamDescriptor::Command::Tag;
     using LogSeverity = ::android::base::LogSeverity;
     const LogSeverity severity =
@@ -584,6 +561,7 @@ StreamOutWorkerLogic::Status StreamOutWorkerLogic::cycle() {
     reply.status = STATUS_BAD_VALUE;
     ::android::hardware::audio::common::PostponedMethodsCaller<StreamOutWorkerLogic> caller(
             mCallTasks);
+    using Tag = StreamDescriptor::Command::Tag;
     // Do not need to obtain the call tasks queue for commands that do not change the state.
     if (command.getTag() != Tag::halReservedExit && command.getTag() != Tag::getStatus) {
         // Waits until any ongoing execution of 'on...StateChange' call finishes.
@@ -592,10 +570,18 @@ StreamOutWorkerLogic::Status StreamOutWorkerLogic::cycle() {
     switch (command.getTag()) {
         case Tag::halReservedExit: {
             const int32_t cookie = command.get<Tag::halReservedExit>();
-            if (cookie != 0) {
+            StreamOutWorkerLogic::Status status = Status::CONTINUE;
+            if (cookie == (mContext->getInternalCommandCookie() ^ getTid())) {
+                mDriver->shutdown();
+                setClosed();
+                status = Status::EXIT;
+            } else {
                 LOG(WARNING) << __func__ << ": EXIT command has a bad cookie: " << cookie;
-                return Status::CONTINUE;
             }
+            if (cookie != 0) {  // This is an internal command, no need to reply.
+                return status;
+            }
+            // `cookie == 0` can only occur in the context of a VTS test, need to reply.
             break;
         }
         case Tag::getStatus:
@@ -1048,12 +1034,20 @@ void StreamCommonImpl::stopAndJoinWorker() {
 }
 
 void StreamCommonImpl::stopWorker() {
-    LOG(DEBUG) << __func__ << ": asking the worker to exit...";
-    mWorkerStopIssued = true;
-    if (auto evFlag = mContext.getEventFlag(); evFlag != nullptr) {
-        evFlag->wake(StreamContext::kHalExitBit);
+    if (auto commandMQ = mContext.getCommandMQ(); commandMQ != nullptr) {
+        LOG(DEBUG) << __func__ << ": asking the worker to exit...";
+        auto cmd = StreamDescriptor::Command::make<StreamDescriptor::Command::Tag::halReservedExit>(
+                mContext.getInternalCommandCookie() ^ mWorker->getTid());
+        // Note: never call 'pause' and 'resume' methods of StreamWorker
+        // in the HAL implementation. These methods are to be used by
+        // the client side only. Preventing the worker loop from running
+        // on the HAL side can cause a deadlock.
+        if (!commandMQ->writeBlocking(&cmd, 1)) {
+            LOG(ERROR) << __func__ << ": failed to write exit command to the MQ";
+        }
+        LOG(DEBUG) << __func__ << ": done";
     }
-    LOG(DEBUG) << __func__ << ": done";
+    mWorkerStopIssued = true;
 }
 
 ndk::ScopedAStatus validateMetadataAttributeTags(const std::vector<std::string>& tags) {
