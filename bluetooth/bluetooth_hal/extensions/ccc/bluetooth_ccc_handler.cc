@@ -29,6 +29,7 @@
 #include <thread>
 #include <vector>
 
+#include "android-base/chrono_utils.h"
 #include "android-base/logging.h"
 #include "bluetooth_hal/bluetooth_address.h"
 #include "bluetooth_hal/config/hal_config_loader.h"
@@ -206,11 +207,12 @@ void BluetoothCccHandler::OnMonitorPacketCallback([[maybe_unused]] MonitorMode m
         if (offset >= 0) {
             LOG(INFO) << __func__
                       << ": Invalid system time, using alternative method to get system time";
-            uint64_t now_steady_us = std::chrono::duration_cast<std::chrono::microseconds>(
-                                             std::chrono::steady_clock::now().time_since_epoch())
-                                             .count();
-            system_time = now_steady_us - offset;
-            LOG(INFO) << __func__ << ": current steady_clock (us): " << now_steady_us
+            uint64_t now_boot_clock_us =
+                    std::chrono::duration_cast<std::chrono::microseconds>(
+                            android::base::boot_clock::now().time_since_epoch())
+                            .count();
+            system_time = now_boot_clock_us - offset;
+            LOG(INFO) << __func__ << ": current boot_clock (us): " << now_boot_clock_us
                       << ", new system_time: " << system_time;
         } else {
             LOG(WARNING) << __func__ << ": Invalid system time, drop the report.";
