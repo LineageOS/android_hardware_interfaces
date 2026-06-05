@@ -606,6 +606,11 @@ TEST_F(VehiclePropertyStoreTest, testRefreshTimestamp_eventModeOnValueChange) {
             << "Even though event mode is on value change, the store timestamp must be updated";
 }
 
+MATCHER_P4(IsVehiclePropValue, propId, areaId, floatVal, minTimestamp, "") {
+    return arg.prop == propId && arg.areaId == areaId && !arg.value.floatValues.empty() &&
+           arg.value.floatValues[0] == floatVal && arg.timestamp >= minTimestamp;
+}
+
 TEST_F(VehiclePropertyStoreTest, testRefreshTimestamps) {
     std::vector<VehiclePropValue> updatedValues;
     mStore->setOnValuesChangeCallback(
@@ -644,15 +649,9 @@ TEST_F(VehiclePropertyStoreTest, testRefreshTimestamps) {
 
     mStore->refreshTimestamps(eventModeByPropIdAreaId);
 
-    ASSERT_EQ(updatedValues.size(), 2u);
-    ASSERT_EQ(updatedValues[0].prop, propId1);
-    ASSERT_EQ(updatedValues[0].areaId, areaId1);
-    ASSERT_EQ(updatedValues[0].value.floatValues[0], 1.0);
-    ASSERT_GE(updatedValues[0].timestamp, now);
-    ASSERT_EQ(updatedValues[1].prop, propId2);
-    ASSERT_EQ(updatedValues[1].areaId, areaId2);
-    ASSERT_EQ(updatedValues[1].value.floatValues[0], 2.0);
-    ASSERT_GE(updatedValues[1].timestamp, now);
+    EXPECT_THAT(updatedValues,
+                testing::UnorderedElementsAre(IsVehiclePropValue(propId1, areaId1, 1.0f, now),
+                                              IsVehiclePropValue(propId2, areaId2, 2.0f, now)));
 }
 
 }  // namespace vehicle
