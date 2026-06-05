@@ -6360,9 +6360,9 @@ enum VehicleProperty {
             + 0x00400000, // VehiclePropertyGroup:SYSTEM,VehicleArea:GLOBAL,VehiclePropertyType:INT32
 
     /**
-     * EU's General security regulation compliance requirement.
+     * EU's General safety regulation compliance requirement.
      *
-     * Returns whether general security regulation compliance is required, if
+     * Returns whether general safety regulation compliance is required, if
      * so, what type of requirement.
      *
      * @change_mode VehiclePropertyChangeMode.STATIC

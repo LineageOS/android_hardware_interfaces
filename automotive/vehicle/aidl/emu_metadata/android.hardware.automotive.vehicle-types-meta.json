@@ -1395,7 +1395,7 @@
                     "GsrComplianceRequirementType"
                 ],
                 "data_enum": "GsrComplianceRequirementType",
-                "description": "EU's General security regulation compliance requirement.\nReturns whether general security regulation compliance is required, if so, what type of requirement."
+                "description": "EU's General safety regulation compliance requirement.\nReturns whether general safety regulation compliance is required, if so, what type of requirement."
             },
             {
                 "name": "SUPPORTED_PROPERTY_IDS",
