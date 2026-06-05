@@ -2213,30 +2213,25 @@ void verify_root_of_trust(const vector<uint8_t>& verified_boot_key, bool device_
     }
 
     // Verified Boot key should be all zeroes if the boot state is "orange".
-    std::string empty_boot_key(32, '\0');
-    std::string verified_boot_key_str((const char*)verified_boot_key.data(),
-                                      verified_boot_key.size());
+    bool is_all_zeroes = std::all_of(verified_boot_key.begin(), verified_boot_key.end(),
+                                     [](uint8_t b) { return b == 0; });
 
     property_value = ::android::base::GetProperty("ro.boot.verifiedbootstate", /* default= */ "");
     EXPECT_NE(property_value, "");
     if (property_value == "green") {
         EXPECT_EQ(verified_boot_state, VerifiedBoot::VERIFIED);
-        EXPECT_NE(0, memcmp(verified_boot_key.data(), empty_boot_key.data(),
-                            verified_boot_key.size()));
+        EXPECT_FALSE(is_all_zeroes);
     } else if (property_value == "yellow") {
         EXPECT_EQ(verified_boot_state, VerifiedBoot::SELF_SIGNED);
-        EXPECT_NE(0, memcmp(verified_boot_key.data(), empty_boot_key.data(),
-                            verified_boot_key.size()));
+        EXPECT_FALSE(is_all_zeroes);
     } else if (property_value == "orange") {
         EXPECT_EQ(verified_boot_state, VerifiedBoot::UNVERIFIED);
-        EXPECT_EQ(0, memcmp(verified_boot_key.data(), empty_boot_key.data(),
-                            verified_boot_key.size()));
+        EXPECT_TRUE(is_all_zeroes);
     } else if (property_value == "red") {
         EXPECT_EQ(verified_boot_state, VerifiedBoot::FAILED);
     } else {
         EXPECT_EQ(verified_boot_state, VerifiedBoot::UNVERIFIED);
-        EXPECT_EQ(0, memcmp(verified_boot_key.data(), empty_boot_key.data(),
-                            verified_boot_key.size()));
+        EXPECT_TRUE(is_all_zeroes);
     }
 }
 
@@ -2289,7 +2284,9 @@ bool verify_attestation_record(int32_t aidl_version,                   //
     // check challenge and app id only if we expects a non-fake certificate
     if (challenge.length() > 0) {
         EXPECT_EQ(challenge.length(), att_challenge.size());
-        EXPECT_EQ(0, memcmp(challenge.data(), att_challenge.data(), challenge.length()));
+        if (challenge.length() == att_challenge.size()) {
+            EXPECT_EQ(0, memcmp(challenge.data(), att_challenge.data(), challenge.length()));
+        }
 
         expected_sw_enforced.push_back(TAG_ATTESTATION_APPLICATION_ID, appId);
     }
