@@ -32,14 +32,17 @@
 #include "bluetooth_hal/config/hal_config_loader.h"
 #include "bluetooth_hal/debug/debug_central.h"
 #include "bluetooth_hal/hal_types.h"
+#include "bluetooth_hal/hci_router.h"
 #include "bluetooth_hal/transport/hci_packet_rescuer.h"
 
 namespace bluetooth_hal::transport {
 namespace {
 
+using ::bluetooth_hal::HalState;
 using ::bluetooth_hal::config::HalConfigLoader;
 using ::bluetooth_hal::hci::HciConstants;
 using ::bluetooth_hal::hci::HciPacketType;
+using ::bluetooth_hal::hci::HciRouter;
 
 constexpr size_t kLogByteLimit = 6;
 
@@ -122,7 +125,11 @@ size_t HciPacketizer::ProcessData(std::span<const uint8_t> data) {
 
             if (!packet_found) {
                 const std::string err_msg = GenerateUnimplementedPacketLog(hci_packet_type, data);
-                HAL_KLOG(ERROR) << __func__ << ": " << err_msg;
+                if (HciRouter::GetRouter().GetHalState() == HalState::kShutdown) {
+                    HAL_LOG(INFO) << __func__ << ": " << err_msg << " during shutdown.";
+                } else {
+                    HAL_KLOG(ERROR) << __func__ << ": " << err_msg;
+                }
             } else {
                 packet_.push_back(data[offset]);
                 state_ = State::kHciPreamble;
