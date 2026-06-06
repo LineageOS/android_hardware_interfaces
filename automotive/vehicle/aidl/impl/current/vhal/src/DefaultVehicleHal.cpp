@@ -1152,6 +1152,9 @@ ScopedAStatus DefaultVehicleHal::getMinMaxSupportedValue(
 ScopedAStatus DefaultVehicleHal::registerSupportedValueChangeCallback(
         const std::shared_ptr<IVehicleCallback>& callback,
         const std::vector<VhalPropIdAreaId>& vhalPropIdAreaIds) {
+    if (callback == nullptr) {
+        return ScopedAStatus::fromExceptionCode(EX_NULL_POINTER);
+    }
     std::vector<PropIdAreaId> propIdAreaIdsToSubscribe;
     for (size_t i = 0; i < vhalPropIdAreaIds.size(); i++) {
         const auto& vhalPropIdAreaId = vhalPropIdAreaIds.at(i);
@@ -1204,6 +1207,9 @@ ScopedAStatus DefaultVehicleHal::registerSupportedValueChangeCallback(
 ScopedAStatus DefaultVehicleHal::unregisterSupportedValueChangeCallback(
         const std::shared_ptr<IVehicleCallback>& callback,
         const std::vector<VhalPropIdAreaId>& vhalPropIdAreaIds) {
+    if (callback == nullptr) {
+        return ScopedAStatus::fromExceptionCode(EX_NULL_POINTER);
+    }
     std::vector<PropIdAreaId> propIdAreaIds;
     for (const auto& vhalPropIdAreaId : vhalPropIdAreaIds) {
         propIdAreaIds.push_back(
