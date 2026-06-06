@@ -91,6 +91,13 @@ bool SubscriptionManager::checkResolution(float resolution) {
     if (resolution == 0) {
         return true;
     }
+    if (!std::isfinite(resolution)) {
+        return false;
+    }
+    // Reject tiny resolutions to prevent float overflow in roundToNearestResolution.
+    if (resolution < EPSILON) {
+        return false;
+    }
 
     float log = std::log10(resolution);
     return std::abs(log - std::round(log)) < EPSILON;
@@ -273,7 +280,8 @@ VhalResult<void> SubscriptionManager::subscribe(const std::shared_ptr<IVehicleCa
             }
             if (!checkResolution(option.resolution)) {
                 return StatusError(StatusCode::INVALID_ARG) << StringPrintf(
-                               "SubscribeOptions.resolution %f is not an integer power of 10",
+                               "SubscribeOptions.resolution %f is not an integer power of 10 or is "
+                               "too small",
                                option.resolution);
             }
         }

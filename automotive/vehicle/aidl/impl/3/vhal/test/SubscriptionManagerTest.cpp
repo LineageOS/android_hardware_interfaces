@@ -27,6 +27,7 @@
 #include <float.h>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -533,10 +534,16 @@ TEST_F(SubscriptionManagerTest, testCheckResolutionValid) {
     ASSERT_TRUE(SubscriptionManager::checkResolution(0.0));
     ASSERT_TRUE(SubscriptionManager::checkResolution(0.1));
     ASSERT_TRUE(SubscriptionManager::checkResolution(1.0));
+    ASSERT_TRUE(SubscriptionManager::checkResolution(1e-7f));
 }
 
 TEST_F(SubscriptionManagerTest, testCheckResolutionInvalid) {
     ASSERT_FALSE(SubscriptionManager::checkResolution(2.0));
+    ASSERT_FALSE(SubscriptionManager::checkResolution(1e-8f));
+    ASSERT_FALSE(
+            SubscriptionManager::checkResolution(1e-7f - std::numeric_limits<float>::epsilon()));
+    ASSERT_FALSE(SubscriptionManager::checkResolution(std::numeric_limits<float>::min()));
+    ASSERT_FALSE(SubscriptionManager::checkResolution(-1.0f));
 }
 
 TEST_F(SubscriptionManagerTest, testSubscribe_enableVur) {
