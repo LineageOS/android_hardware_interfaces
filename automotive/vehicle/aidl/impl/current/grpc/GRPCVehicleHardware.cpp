@@ -267,7 +267,7 @@ aidlvhal::StatusCode GRPCVehicleHardware::getValuesWithRetry(
     }
 
     if (retryRequests.size() != 0) {
-        return getValuesWithRetry(retryRequests, results, retryCount++);
+        return getValuesWithRetry(retryRequests, results, retryCount + 1);
     }
 
     return aidlvhal::StatusCode::OK;
