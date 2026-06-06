@@ -33,6 +33,7 @@
 #include <utils/SystemClock.h>
 
 #include <chrono>
+#include <cmath>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -245,6 +246,22 @@ std::vector<SubscribeInvalidOptionsTestCase> getSubscribeInvalidOptionsTestCases
                             {
                                     .propId = GLOBAL_CONTINUOUS_PROP,
                                     .sampleRate = 0.0,
+                            },
+            },
+            {
+                    .name = "invalid_sample_rate_NaN",
+                    .option =
+                            {
+                                    .propId = GLOBAL_CONTINUOUS_PROP,
+                                    .sampleRate = NAN,
+                            },
+            },
+            {
+                    .name = "invalid_sample_rate_Infinity",
+                    .option =
+                            {
+                                    .propId = GLOBAL_CONTINUOUS_PROP,
+                                    .sampleRate = INFINITY,
                             },
             },
             {
