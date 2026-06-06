@@ -40,6 +40,7 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <optional>
+#include <random>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -178,6 +179,7 @@ class GraphicsTestsBase {
     }
 
   public:
+    int32_t getIAllocatorVersion() const { return mIAllocatorVersion; }
     AIMapper_loadIMapperFn getIMapperLoader() const { return mIMapperLoader; }
     int32_t* getHalVersion() const { return mIMapperHALVersion; }
 
@@ -195,6 +197,53 @@ class GraphicsTestsBase {
             return std::make_unique<BufferAllocation>(mIMapper, dupFromAidl(result.buffers[0]),
                                                       result.stride, descriptorInfo);
         }
+    }
+
+    // Array-based wrapper: allocate multi-view using a C-array of descriptors.
+    std::unique_ptr<BufferAllocation> allocateMultiView(
+            const std::vector<BufferDescriptorInfo>& descriptors, int baseViewIndex) {
+        if (descriptors.empty()) {
+            ADD_FAILURE() << "allocateMultiView called with null or empty descriptor array";
+            return nullptr;
+        }
+
+        // If allocator interface version is insufficient, fall back to single-view allocate2.
+        if (mIAllocatorVersion < 3) {
+            ADD_FAILURE() << "allocateMultiView called but IAllocator isn't V3 or higher";
+            return nullptr;
+        }
+
+        AllocationResult result;
+        ::ndk::ScopedAStatus status = mAllocator->allocateMultiView(
+                descriptors, static_cast<int32_t>(baseViewIndex), &result);
+        if (!status.isOk()) {
+            status_t error = status.getExceptionCode();
+            if (error == EX_SERVICE_SPECIFIC) {
+                error = status.getServiceSpecificError();
+                EXPECT_NE(OK, error) << "Failed to set error properly";
+            } else {
+                EXPECT_EQ(OK, error) << "Allocation transport failure";
+            }
+            return nullptr;
+        } else {
+            size_t idx =
+                    (baseViewIndex < 0 || static_cast<size_t>(baseViewIndex) >= descriptors.size())
+                            ? 0
+                            : static_cast<size_t>(baseViewIndex);
+            // allocateMultiView returns a single multi-view buffer in result.buffers[0].
+            return std::make_unique<BufferAllocation>(mIMapper, dupFromAidl(result.buffers[0]),
+                                                      result.stride, descriptors[idx]);
+        }
+    }
+
+    bool isMultiViewSupported(const std::vector<BufferDescriptorInfo>& descriptors,
+                              int baseViewIndex) {
+        if (mIAllocatorVersion < 3) {
+            return false;
+        }
+        bool ret = false;
+        EXPECT_TRUE(mAllocator->isMultiViewSupported(descriptors, baseViewIndex, &ret).isOk());
+        return ret;
     }
 
     std::unique_ptr<BufferAllocation> allocateGeneric() {
@@ -538,6 +587,7 @@ class GraphicsTestsBase {
             case PixelFormat::RGBX_8888:
             case PixelFormat::RGB_888:
             case PixelFormat::RGB_565:
+            case PixelFormat::BGRX_1010102:
                 return {gralloc4::PlaneLayoutComponentType_R, gralloc4::PlaneLayoutComponentType_G,
                         gralloc4::PlaneLayoutComponentType_B};
             case PixelFormat::RGBA_8888:
@@ -572,6 +622,7 @@ class GraphicsTestsBase {
             case PixelFormat::RAW_OPAQUE:
             case PixelFormat::RAW10:
             case PixelFormat::RAW12:
+            case PixelFormat::RAW14:
             case PixelFormat::Y8:
             case PixelFormat::Y16:
             case PixelFormat::YV12:
@@ -606,6 +657,7 @@ class GraphicsTestsBase {
             case PixelFormat::R_8:
                 return 8;
             case PixelFormat::RGBA_10101010:
+            case PixelFormat::BGRX_1010102:
                 return 10;
             case PixelFormat::RGBA_1010102:
             case PixelFormat::BGRA_1010102:
@@ -637,6 +689,7 @@ class GraphicsTestsBase {
             case PixelFormat::RAW_OPAQUE:
             case PixelFormat::RAW10:
             case PixelFormat::RAW12:
+            case PixelFormat::RAW14:
             case PixelFormat::Y8:
             case PixelFormat::Y16:
             case PixelFormat::YV12:
@@ -712,13 +765,33 @@ class GraphicsTestsBase {
                 } else {
                     return 30;
                 }
+            case PixelFormat::BGRX_1010102:
+                if (channel == gralloc4::PlaneLayoutComponentType_R) {
+                    return 20;
+                } else if (channel == gralloc4::PlaneLayoutComponentType_G) {
+                    return 10;
+                } else {
+                    return 0;
+                }
             case PixelFormat::R_8:
-            case PixelFormat::R_12_UINT:
-            case PixelFormat::R_14_UINT:
             case PixelFormat::R_16_UINT:
                 return 0;
+            case PixelFormat::R_12_UINT:
+                return 4;
+            case PixelFormat::R_14_UINT:
+                return 2;
             case PixelFormat::RG_1212_UINT:
+                if (channel == gralloc4::PlaneLayoutComponentType_R) {
+                    return 4;
+                } else {
+                    return 20;
+                }
             case PixelFormat::RG_1414_UINT:
+                if (channel == gralloc4::PlaneLayoutComponentType_R) {
+                    return 2;
+                } else {
+                    return 18;
+                }
             case PixelFormat::RG_1616_UINT:
                 if (channel == gralloc4::PlaneLayoutComponentType_R) {
                     return 0;
@@ -726,8 +799,25 @@ class GraphicsTestsBase {
                     return 16;
                 }
             case PixelFormat::RGBA_12121212_UINT:
+                if (channel == gralloc4::PlaneLayoutComponentType_R) {
+                    return 4;
+                } else if (channel == gralloc4::PlaneLayoutComponentType_G) {
+                    return 20;
+                } else if (channel == gralloc4::PlaneLayoutComponentType_B) {
+                    return 36;
+                } else {
+                    return 52;
+                }
             case PixelFormat::RGBA_14141414_UINT:
-            case PixelFormat::RGBA_10101010:
+                if (channel == gralloc4::PlaneLayoutComponentType_R) {
+                    return 2;
+                } else if (channel == gralloc4::PlaneLayoutComponentType_G) {
+                    return 18;
+                } else if (channel == gralloc4::PlaneLayoutComponentType_B) {
+                    return 34;
+                } else {
+                    return 50;
+                }
             case PixelFormat::RGBA_FP16:
                 if (channel == gralloc4::PlaneLayoutComponentType_R) {
                     return 0;
@@ -737,6 +827,16 @@ class GraphicsTestsBase {
                     return 32;
                 } else {
                     return 48;
+                }
+            case PixelFormat::RGBA_10101010:
+                if (channel == gralloc4::PlaneLayoutComponentType_R) {
+                    return 6;
+                } else if (channel == gralloc4::PlaneLayoutComponentType_G) {
+                    return 22;
+                } else if (channel == gralloc4::PlaneLayoutComponentType_B) {
+                    return 38;
+                } else {
+                    return 54;
                 }
             case PixelFormat::UNSPECIFIED:
             case PixelFormat::YCBCR_422_SP:
@@ -749,6 +849,7 @@ class GraphicsTestsBase {
             case PixelFormat::RAW_OPAQUE:
             case PixelFormat::RAW10:
             case PixelFormat::RAW12:
+            case PixelFormat::RAW14:
             case PixelFormat::Y8:
             case PixelFormat::Y16:
             case PixelFormat::YV12:
@@ -781,6 +882,7 @@ class GraphicsTestsBase {
             case PixelFormat::RGBX_8888:
             case PixelFormat::RGBA_1010102:
             case PixelFormat::BGRA_1010102:
+            case PixelFormat::BGRX_1010102:
             case PixelFormat::RG_1212_UINT:
             case PixelFormat::RG_1414_UINT:
             case PixelFormat::RG_1616_UINT:
@@ -803,6 +905,7 @@ class GraphicsTestsBase {
             case PixelFormat::RAW_OPAQUE:
             case PixelFormat::RAW10:
             case PixelFormat::RAW12:
+            case PixelFormat::RAW14:
             case PixelFormat::Y8:
             case PixelFormat::Y16:
             case PixelFormat::YV12:
@@ -860,6 +963,7 @@ class GraphicsMapperStableCRgbaLockTests
             case PixelFormat::RAW_OPAQUE:
             case PixelFormat::RAW10:
             case PixelFormat::RAW12:
+            case PixelFormat::RAW14:
             case PixelFormat::RGBA_1010102:
             case PixelFormat::Y8:
             case PixelFormat::Y16:
@@ -884,6 +988,7 @@ class GraphicsMapperStableCRgbaLockTests
             case PixelFormat::RGBA_12121212_UINT:
             case PixelFormat::RGBA_14141414_UINT:
             case PixelFormat::BGRA_1010102:
+            case PixelFormat::BGRX_1010102:
                 return false;
         }
     }
@@ -917,6 +1022,16 @@ TEST_P(GraphicsMapperStableCTests, AllV5CallbacksDefined) {
     EXPECT_TRUE(mapper()->v5.getReservedRegion);
 }
 
+TEST_P(GraphicsMapperStableCTests, AllV6CallbacksDefined) {
+    if (mapper()->version < AIMAPPER_VERSION_6) {
+        GTEST_SKIP() << "IMapper is not 6+";
+    }
+
+    EXPECT_TRUE(mapper()->v6.getBaseView);
+    EXPECT_TRUE(mapper()->v6.importViewBuffer);
+    EXPECT_TRUE(mapper()->v6.getMultiViewInfo);
+}
+
 TEST_P(GraphicsMapperStableCTests, DualLoadIsIdentical) {
     ASSERT_GE(mapper()->version, AIMAPPER_VERSION_5);
     AIMapper* secondMapper;
@@ -936,6 +1051,147 @@ TEST_P(GraphicsMapperStableCTests, DualLoadIsIdentical) {
     EXPECT_EQ(secondMapper->v5.listSupportedMetadataTypes, mapper()->v5.listSupportedMetadataTypes);
     EXPECT_EQ(secondMapper->v5.dumpBuffer, mapper()->v5.dumpBuffer);
     EXPECT_EQ(secondMapper->v5.getReservedRegion, mapper()->v5.getReservedRegion);
+}
+
+TEST_P(GraphicsMapperStableCTests, DualLoadV6IsIdentical) {
+    if (mapper()->version < AIMAPPER_VERSION_6) {
+        GTEST_SKIP() << "IMapper is not 6+";
+    }
+    AIMapper* secondMapper;
+    ASSERT_EQ(AIMAPPER_ERROR_NONE, getIMapperLoader()(&secondMapper));
+
+    EXPECT_EQ(secondMapper->v6.getBaseView, mapper()->v6.getBaseView);
+    EXPECT_EQ(secondMapper->v6.importViewBuffer, mapper()->v6.importViewBuffer);
+    EXPECT_EQ(secondMapper->v6.getMultiViewInfo, mapper()->v6.getMultiViewInfo);
+}
+
+TEST_P(GraphicsMapperStableCTests, GetBaseView) {
+    if (mapper()->version < AIMAPPER_VERSION_6) {
+        GTEST_SKIP() << "IMapper is not 6+";
+    }
+    if (getIAllocatorVersion() < 3) {
+        GTEST_SKIP() << "IAllocator version is " << getIAllocatorVersion()
+                     << ", but version 3 is required for multi-view allocation.";
+    }
+
+    BufferDescriptorInfo desc{
+            .name = {"VTS_TEMP"},
+            .width = 2121,
+            .height = 1212,
+            .layerCount = 1,
+            .format = PixelFormat::RGBA_8888,
+            .usage = BufferUsage::CPU_WRITE_OFTEN,
+            .reservedSize = 0,
+    };
+    std::vector<BufferDescriptorInfo> descs = {desc};
+    if (!isMultiViewSupported(descs, 1)) {
+        GTEST_SKIP() << "Multi-view allocation is not supported for the given descriptor.";
+    }
+    auto buffer = allocateMultiView(descs, 0);
+
+    ASSERT_NE(nullptr, buffer.get());
+    EXPECT_GE(buffer->stride(), 64);
+
+    uint32_t base_view = 0;
+    auto bufferHandle = buffer->import();
+    ASSERT_TRUE(bufferHandle);
+
+    int result = mapper()->v6.getBaseView(*bufferHandle, &base_view);
+    EXPECT_EQ(AIMAPPER_ERROR_NONE, result);
+    EXPECT_EQ(base_view, 1);
+    ASSERT_EQ(AIMAPPER_ERROR_NONE, result);
+}
+
+TEST_P(GraphicsMapperStableCTests, ImportViewBuffer) {
+    if (mapper()->version < AIMAPPER_VERSION_6) {
+        GTEST_SKIP() << "IMapper is not 6+";
+    }
+    if (getIAllocatorVersion() < 3) {
+        GTEST_SKIP() << "IAllocator version is " << getIAllocatorVersion()
+                     << ", but version 3 is required for multi-view allocation.";
+    }
+
+    BufferDescriptorInfo desc{
+            .name = {"VTS_TEMP"},
+            .width = 2121,
+            .height = 1212,
+            .layerCount = 1,
+            .format = PixelFormat::RGBA_8888,
+            .usage = BufferUsage::CPU_WRITE_OFTEN,
+            .reservedSize = 0,
+    };
+    std::vector<BufferDescriptorInfo> descs = {desc};
+    if (!isMultiViewSupported(descs, 1)) {
+        GTEST_SKIP() << "Multi-view allocation is not supported for the given descriptor.";
+    }
+    auto buffer = allocateMultiView(descs, 0);
+
+    ASSERT_NE(nullptr, buffer.get());
+    EXPECT_GE(buffer->stride(), 64);
+
+    uint32_t base_view = 0;
+    auto bufferHandle = buffer->import();
+    ASSERT_TRUE(bufferHandle);
+
+    int result = mapper()->v6.getBaseView(*bufferHandle, &base_view);
+    EXPECT_EQ(AIMAPPER_ERROR_NONE, result);
+    EXPECT_EQ(base_view, 1);
+    ASSERT_EQ(AIMAPPER_ERROR_NONE, result);
+
+    buffer_handle_t raw_hnd_1 = nullptr;
+    result = mapper()->v6.importViewBuffer(*bufferHandle, base_view, &raw_hnd_1);
+    EXPECT_EQ(AIMAPPER_ERROR_NONE, result);
+    EXPECT_NE(nullptr, raw_hnd_1);
+    BufferHandle hnd_1(mapper(), const_cast<native_handle_t*>(raw_hnd_1));
+    EXPECT_TRUE(hnd_1);
+}
+
+TEST_P(GraphicsMapperStableCTests, GetMultiViewInfo) {
+    if (mapper()->version < AIMAPPER_VERSION_6) {
+        GTEST_SKIP() << "IMapper is not 6+";
+    }
+    if (getIAllocatorVersion() < 3) {
+        GTEST_SKIP() << "IAllocator version is " << getIAllocatorVersion()
+                     << ", but version 3 is required for multi-view allocation.";
+    }
+
+    BufferDescriptorInfo desc{
+            .name = {"VTS_TEMP"},
+            .width = 2121,
+            .height = 1212,
+            .layerCount = 1,
+            .format = PixelFormat::RGBA_8888,
+            .usage = BufferUsage::CPU_WRITE_OFTEN,
+            .reservedSize = 0,
+    };
+    std::vector<BufferDescriptorInfo> descs = {desc};
+    if (!isMultiViewSupported(descs, 1)) {
+        GTEST_SKIP() << "Multi-view allocation is not supported for the given descriptor.";
+    }
+    auto buffer = allocateMultiView(descs, 0);
+
+    ASSERT_NE(nullptr, buffer.get());
+    EXPECT_GE(buffer->stride(), 64);
+
+    size_t numberOfViews = 0;
+    const uint32_t* viewListPtr = nullptr;
+
+    auto bufferHandle = buffer->import();
+    ASSERT_TRUE(bufferHandle);
+
+    int result = mapper()->v6.getMultiViewInfo(*bufferHandle, &viewListPtr, &numberOfViews);
+    ASSERT_EQ(numberOfViews, 2);
+
+    std::vector<uint32_t> viewList(numberOfViews);
+    viewListPtr = viewList.data();
+
+    result = mapper()->v6.getMultiViewInfo(*bufferHandle, &viewListPtr, &numberOfViews);
+    ASSERT_EQ(AIMAPPER_ERROR_NONE, result);
+    ASSERT_NE(nullptr, viewListPtr);
+
+    // View Validation
+    EXPECT_EQ(viewListPtr[0], 1);
+    EXPECT_EQ(viewListPtr[1], 2);
 }
 
 TEST_P(GraphicsMapperStableCTests, CanAllocate) {
@@ -1378,6 +1634,10 @@ TEST_P(GraphicsMapperStableCTests, Lock_RAW10) {
     EXPECT_EQ(0, planeLayoutComponent.offsetInBits % 8);
     EXPECT_EQ(-1, planeLayoutComponent.sizeInBits);
 
+    EXPECT_EQ(planeLayout.strideInBytes, buffer->stride());
+    EXPECT_GE(buffer->stride(), info.width * 10 / 8);
+    EXPECT_GE(planeLayout.totalSizeInBytes, planeLayout.strideInBytes * info.height);
+
     int releaseFence = -1;
     ASSERT_EQ(AIMAPPER_ERROR_NONE, mapper()->v5.unlock(*handle, &releaseFence));
     if (releaseFence != -1) {
@@ -1399,6 +1659,60 @@ TEST_P(GraphicsMapperStableCTests, Lock_RAW12) {
     if (!buffer) {
         ASSERT_FALSE(isSupported(info));
         GTEST_SUCCEED() << "RAW12 format is unsupported";
+        return;
+    }
+
+    // lock buffer for writing
+    const ARect region{0, 0, info.width, info.height};
+    auto handle = buffer->import();
+    uint8_t* data = nullptr;
+    ASSERT_EQ(AIMAPPER_ERROR_NONE, mapper()->v5.lock(*handle, static_cast<int64_t>(info.usage),
+                                                     region, -1, (void**)&data));
+
+    auto decodeResult = getStandardMetadata<StandardMetadataType::PLANE_LAYOUTS>(*handle);
+    ASSERT_TRUE(decodeResult.has_value());
+    const auto& planeLayouts = *decodeResult;
+
+    ASSERT_EQ(1, planeLayouts.size());
+    auto planeLayout = planeLayouts[0];
+
+    EXPECT_EQ(0, planeLayout.sampleIncrementInBits);
+    EXPECT_EQ(1, planeLayout.horizontalSubsampling);
+    EXPECT_EQ(1, planeLayout.verticalSubsampling);
+
+    ASSERT_EQ(1, planeLayout.components.size());
+    auto planeLayoutComponent = planeLayout.components[0];
+
+    EXPECT_EQ(PlaneLayoutComponentType::RAW,
+              static_cast<PlaneLayoutComponentType>(planeLayoutComponent.type.value));
+    EXPECT_EQ(0, planeLayoutComponent.offsetInBits % 8);
+    EXPECT_EQ(-1, planeLayoutComponent.sizeInBits);
+
+    EXPECT_EQ(planeLayout.strideInBytes, buffer->stride());
+    EXPECT_GE(buffer->stride(), info.width * 12 / 8);
+    EXPECT_GE(planeLayout.totalSizeInBytes, planeLayout.strideInBytes * info.height);
+
+    int releaseFence = -1;
+    ASSERT_EQ(AIMAPPER_ERROR_NONE, mapper()->v5.unlock(*handle, &releaseFence));
+    if (releaseFence != -1) {
+        close(releaseFence);
+    }
+}
+
+TEST_P(GraphicsMapperStableCTests, Lock_RAW14) {
+    BufferDescriptorInfo info{
+            .name = {"VTS_TEMP"},
+            .width = 64,
+            .height = 64,
+            .layerCount = 1,
+            .format = PixelFormat::RAW14,
+            .usage = BufferUsage::CPU_WRITE_OFTEN | BufferUsage::CPU_READ_OFTEN,
+            .reservedSize = 0,
+    };
+    auto buffer = allocate(info, false);
+    if (!buffer) {
+        ASSERT_FALSE(isSupported(info));
+        GTEST_SUCCEED() << "RAW14 format is unsupported";
         return;
     }
 
@@ -2002,6 +2316,39 @@ TEST_P(GraphicsMapperStableCTests, GetSmpte2094_40) {
     }
 }
 
+TEST_P(GraphicsMapperStableCTests, GetSetSmpte2094_50) {
+    auto buffer = allocateGeneric();
+    ASSERT_TRUE(buffer);
+    auto bufferHandle = buffer->import();
+    ASSERT_TRUE(bufferHandle);
+    auto value = getStandardMetadata<StandardMetadataType::SMPTE2094_50>(*bufferHandle);
+    if (!value.has_value()) {
+        GTEST_SKIP() << "SMPTE 2094-50 is not supported!";
+        return;
+    }
+    EXPECT_FALSE(value->has_value());
+
+    // Test a 10 KB allocation. In practice the payload should be compressed a bit more, but
+    // ¯\_(ツ)_/¯
+    static constexpr auto sTestSize = 10 * 1028;
+    std::independent_bits_engine<std::default_random_engine, CHAR_BIT, uint8_t> engine;
+    auto payload = std::vector<uint8_t>(sTestSize);
+    std::generate(payload.begin(), payload.end(), engine);
+
+    EXPECT_EQ(AIMAPPER_ERROR_NONE,
+              setStandardMetadata<StandardMetadataType::SMPTE2094_50>(*bufferHandle, payload));
+    value = getStandardMetadata<StandardMetadataType::SMPTE2094_50>(*bufferHandle);
+    ASSERT_TRUE(value.has_value());
+    ASSERT_TRUE(value->has_value());
+    EXPECT_EQ(payload, *value);
+
+    EXPECT_EQ(AIMAPPER_ERROR_NONE,
+              setStandardMetadata<StandardMetadataType::SMPTE2094_50>(*bufferHandle, std::nullopt));
+    value = getStandardMetadata<StandardMetadataType::SMPTE2094_50>(*bufferHandle);
+    ASSERT_TRUE(value.has_value());
+    EXPECT_FALSE(value->has_value());
+}
+
 TEST_P(GraphicsMapperStableCTests, GetStride) {
     auto buffer = allocateGeneric();
     ASSERT_TRUE(buffer);
@@ -2099,6 +2446,7 @@ TEST_P(GraphicsMapperStableCTests, CheckRequiredSettersIfHasGetters) {
             switch (type) {
                 case StandardMetadataType::SMPTE2094_10:
                 case StandardMetadataType::SMPTE2094_40:
+                case StandardMetadataType::SMPTE2094_50:
                     if (it.isGettable) {
                         EXPECT_TRUE(it.isSettable)
                                 << "Type " << toString(type) << " must be settable if gettable";
@@ -2251,7 +2599,7 @@ std::vector<std::tuple<std::string, std::shared_ptr<IAllocator>>> getIAllocators
     filteredInstances.reserve(instanceNames.size());
     for (const auto& name : instanceNames) {
         auto allocator =
-                IAllocator::fromBinder(ndk::SpAIBinder(AServiceManager_checkService(name.c_str())));
+                IAllocator::fromBinder(ndk::SpAIBinder(AServiceManager_waitForService(name.c_str())));
         int32_t version = 0;
         if (allocator->getInterfaceVersion(&version).isOk()) {
             if (version >= minVersion) {
@@ -2270,6 +2618,7 @@ INSTANTIATE_TEST_CASE_P(PerInstance, GraphicsMapperStableCTests,
                                     std::to_string(info.index) + "/" + std::get<0>(info.param);
                             return Sanitize(name);
                         });
+
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(GraphicsMapperStableCRgbaLockTests);
 INSTANTIATE_TEST_CASE_P(
         PerInstance, GraphicsMapperStableCRgbaLockTests,
@@ -2283,7 +2632,7 @@ INSTANTIATE_TEST_CASE_P(
                                          PixelFormat::R_14_UINT, PixelFormat::RG_1212_UINT,
                                          PixelFormat::RG_1414_UINT, PixelFormat::RGBA_12121212_UINT,
                                          PixelFormat::RGBA_14141414_UINT,
-                                         PixelFormat::BGRA_1010102)),
+                                         PixelFormat::BGRA_1010102, PixelFormat::BGRX_1010102)),
         [](auto info) -> std::string {
             std::string name =
                     std::to_string(info.index) + "/" + std::get<0>(std::get<0>(info.param));

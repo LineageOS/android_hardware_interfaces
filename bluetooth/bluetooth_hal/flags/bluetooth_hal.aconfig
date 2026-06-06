@@ -1,0 +1,44 @@
+package: "com.android.bluetooth.bluetooth_hal.flags"
+container: "vendor"
+
+flag {
+    name: "bt_activities_subscription"
+    namespace: "pixel_bluetooth"
+    description: "Flag for adding bt activities subscription"
+    bug: "454214776"
+}
+
+flag {
+    name: "async_hci_router"
+    namespace: "pixel_bluetooth"
+    description: "A mutex free asynchronous HCI router"
+    bug: "465886035"
+}
+
+flag {
+    name: "bluetooth_hal_multi_transport"
+    namespace: "pixel_bluetooth"
+    description: "Support multi-transport in libbluetooth_hal"
+    bug: "509674617"
+}
+
+flag {
+    name: "bluetooth_hal_rust"
+    namespace: "pixel_bluetooth"
+    description: "Transform the Bluetooth HAL to rust"
+    bug: "498814454"
+}
+
+flag {
+    name: "using_rt_priority"
+    namespace: "pixel_bluetooth"
+    description: "Option to use realtime priority for worker"
+    bug: "509451528"
+}
+
+flag {
+    name: "ccc_async_drain_timesync"
+    namespace: "pixel_bluetooth"
+    description: "Drain CCC timesync queue asynchronously on Bluetooth enable"
+    bug: "513097827"
+}

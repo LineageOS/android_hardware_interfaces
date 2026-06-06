@@ -35,7 +35,7 @@ aidl_interface {
     name: "android.hardware.audio.common",
     defaults: [
         "android.hardware.audio_defaults",
-        "latest_android_media_audio_common_types_import_interface",
+        "system_android_media_audio_common_types_import_interface",
     ],
     srcs: [
         "android/hardware/audio/common/AudioOffloadMetadata.aidl",
@@ -85,6 +85,10 @@ aidl_interface {
             version: "4",
             imports: ["android.media.audio.common.types-V4"],
         },
+        {
+            version: "5",
+            imports: ["android.media.audio.common.types-V5"],
+        },
 
         // IMPORTANT: Update latest_android_hardware_audio_common every time you
         // add the latest frozen version to versions_with_info
@@ -92,12 +96,51 @@ aidl_interface {
 
 }
 
+// DEPRECATED: Do not use directly. Will not be updated.
+// Use system_android_hardware_audio_common_... for system modules
+// or latest_android_hardware_audio_common_... defaults for vendor modules instead.
+latest_android_hardware_audio_common = "android.hardware.audio.common-V5"
 // Note: This should always be one version ahead of the last frozen version
-latest_android_hardware_audio_common = "android.hardware.audio.common-V4"
+system_android_hardware_audio_common = "android.hardware.audio.common-V5"
 
 // Modules that depend on android.hardware.audio.common directly can include
-// the following cc_defaults to avoid explicitly managing dependency versions
+// the following '..._defaults' to avoid explicitly managing dependency versions
 // across many scattered files.
+cc_defaults {
+    name: "system_android_hardware_audio_common_cpp_static",
+    static_libs: [
+        system_android_hardware_audio_common + "-cpp",
+    ],
+}
+
+cc_defaults {
+    name: "system_android_hardware_audio_common_ndk_static",
+    static_libs: [
+        system_android_hardware_audio_common + "-ndk",
+    ],
+}
+
+cc_defaults {
+    name: "system_android_hardware_audio_common_ndk_shared",
+    shared_libs: [
+        system_android_hardware_audio_common + "-ndk",
+    ],
+}
+
+rust_defaults {
+    name: "system_android_hardware_audio_common_rust",
+    rustlibs: [
+        system_android_hardware_audio_common + "-rust",
+    ],
+}
+
+aidl_interface_defaults {
+    name: "system_android_hardware_audio_common_import_interface",
+    imports: [
+        system_android_hardware_audio_common,
+    ],
+}
+
 cc_defaults {
     name: "latest_android_hardware_audio_common_cpp_static",
     static_libs: [
@@ -137,10 +180,10 @@ aidl_interface {
     name: "android.hardware.audio.core",
     defaults: [
         "android.hardware.audio_defaults",
-        "latest_android_hardware_audio_common_import_interface",
-        "latest_android_hardware_audio_core_sounddose_import_interface",
-        "latest_android_hardware_audio_effect_import_interface",
-        "latest_android_media_audio_common_types_import_interface",
+        "system_android_hardware_audio_common_import_interface",
+        "system_android_hardware_audio_core_sounddose_import_interface",
+        "system_android_hardware_audio_effect_import_interface",
+        "system_android_media_audio_common_types_import_interface",
     ],
     srcs: [
         "android/hardware/audio/core/AudioPatch.aidl",
@@ -209,6 +252,17 @@ aidl_interface {
                 "android.hardware.common.fmq-V1",
             ],
         },
+        {
+            version: "4",
+            imports: [
+                "android.media.audio.common.types-V5",
+                "android.hardware.audio.effect-V4",
+                "android.hardware.audio.core.sounddose-V4",
+                "android.hardware.audio.common-V5",
+                "android.hardware.common-V2",
+                "android.hardware.common.fmq-V1",
+            ],
+        },
 
         // IMPORTANT: Update latest_android_hardware_audio_core every time you
         // add the latest frozen version to versions_with_info
@@ -216,12 +270,44 @@ aidl_interface {
     frozen: true,
 }
 
+// DEPRECATED: Do not use directly. Will not be updated.
+// Use system_android_hardware_audio_core_... for system modules
+// or latest_android_hardware_audio_core_... defaults for vendor modules instead.
+latest_android_hardware_audio_core = "android.hardware.audio.core-V4"
 // Note: This should always be one version ahead of the last frozen version
-latest_android_hardware_audio_core = "android.hardware.audio.core-V3"
+system_android_hardware_audio_core = "android.hardware.audio.core-V4"
 
 // Modules that depend on android.hardware.audio.core directly can include
-// the following cc_defaults to avoid explicitly managing dependency versions
+// the following '.._defaults' to avoid explicitly managing dependency versions
 // across many scattered files.
+cc_defaults {
+    name: "system_android_hardware_audio_core_ndk_shared",
+    shared_libs: [
+        system_android_hardware_audio_core + "-ndk",
+    ],
+}
+
+cc_defaults {
+    name: "system_android_hardware_audio_core_ndk_static",
+    static_libs: [
+        system_android_hardware_audio_core + "-ndk",
+    ],
+}
+
+aidl_interface_defaults {
+    name: "system_android_hardware_audio_core_import_interface",
+    imports: [
+        system_android_hardware_audio_core,
+    ],
+}
+
+rust_defaults {
+    name: "system_android_hardware_audio_core_rust",
+    rustlibs: [
+        system_android_hardware_audio_core + "-rust",
+    ],
+}
+
 cc_defaults {
     name: "latest_android_hardware_audio_core_ndk_shared",
     shared_libs: [
@@ -255,7 +341,7 @@ aidl_interface {
     name: "android.hardware.audio.core.sounddose",
     defaults: [
         "android.hardware.audio_defaults",
-        "latest_android_media_audio_common_types_import_interface",
+        "system_android_media_audio_common_types_import_interface",
     ],
     srcs: [
         "android/hardware/audio/core/sounddose/ISoundDose.aidl",
@@ -282,6 +368,10 @@ aidl_interface {
             version: "3",
             imports: ["android.media.audio.common.types-V4"],
         },
+        {
+            version: "4",
+            imports: ["android.media.audio.common.types-V5"],
+        },
 
         // IMPORTANT: Update latest_android_hardware_audio_core_sounddose every time you
         // add the latest frozen version to versions_with_info
@@ -289,12 +379,51 @@ aidl_interface {
     frozen: true,
 }
 
+// DEPRECATED: Do not use directly. Will not be updated.
+// Use system_android_hardware_audio_core_sounddose_... for system modules
+// or latest_android_hardware_audio_core_sounddose_... defaults for vendor modules instead.
+latest_android_hardware_audio_core_sounddose = "android.hardware.audio.core.sounddose-V4"
 // Note: This should always be one version ahead of the last frozen version
-latest_android_hardware_audio_core_sounddose = "android.hardware.audio.core.sounddose-V3"
+system_android_hardware_audio_core_sounddose = "android.hardware.audio.core.sounddose-V4"
 
 // Modules that depend on android.hardware.audio.core.sounddose directly can include
-// the following cc_defaults to avoid explicitly managing dependency versions
+// the following '..._defaults' to avoid explicitly managing dependency versions
 // across many scattered files.
+cc_defaults {
+    name: "system_android_hardware_audio_core_sounddose_ndk_shared",
+    shared_libs: [
+        system_android_hardware_audio_core_sounddose + "-ndk",
+    ],
+}
+
+cc_defaults {
+    name: "system_android_hardware_audio_core_sounddose_ndk_export_shared_lib_header",
+    export_shared_lib_headers: [
+        system_android_hardware_audio_core_sounddose + "-ndk",
+    ],
+}
+
+cc_defaults {
+    name: "system_android_hardware_audio_core_sounddose_ndk_static",
+    static_libs: [
+        system_android_hardware_audio_core_sounddose + "-ndk",
+    ],
+}
+
+aidl_interface_defaults {
+    name: "system_android_hardware_audio_core_sounddose_import_interface",
+    imports: [
+        system_android_hardware_audio_core_sounddose,
+    ],
+}
+
+rust_defaults {
+    name: "system_android_hardware_audio_core_sounddose_rust",
+    rustlibs: [
+        system_android_hardware_audio_core_sounddose + "-rust",
+    ],
+}
+
 cc_defaults {
     name: "latest_android_hardware_audio_core_sounddose_ndk_shared",
     shared_libs: [
@@ -323,13 +452,20 @@ aidl_interface_defaults {
     ],
 }
 
+rust_defaults {
+    name: "latest_android_hardware_audio_core_sounddose_rust",
+    rustlibs: [
+        latest_android_hardware_audio_core_sounddose + "-rust",
+    ],
+}
+
 aidl_interface {
     name: "android.hardware.audio.effect",
     defaults: [
         "android.hardware.audio_defaults",
-        "latest_android_hardware_audio_common_import_interface",
-        "latest_android_media_audio_common_types_import_interface",
-        "latest_android_media_audio_eraser_types_import_interface",
+        "system_android_hardware_audio_common_import_interface",
+        "system_android_media_audio_common_types_import_interface",
+        "system_android_media_audio_eraser_types_import_interface",
     ],
     srcs: [
         "android/hardware/audio/effect/AcousticEchoCanceler.aidl",
@@ -404,18 +540,57 @@ aidl_interface {
                 "android.hardware.common.fmq-V1",
             ],
         },
+        {
+            version: "4",
+            imports: [
+                "android.media.audio.eraser.types-V2",
+                "android.media.audio.common.types-V5",
+                "android.hardware.audio.common-V5",
+                "android.hardware.common-V2",
+                "android.hardware.common.fmq-V1",
+            ],
+        },
 
     ],
     frozen: true,
 
 }
 
-latest_android_hardware_audio_effect = "android.hardware.audio.effect-V3"
+latest_android_hardware_audio_effect = "android.hardware.audio.effect-V4"
+system_android_hardware_audio_effect = "android.hardware.audio.effect-V4"
+
+cc_defaults {
+    name: "system_android_hardware_audio_effect_ndk_shared",
+    shared_libs: [
+        system_android_hardware_audio_effect + "-ndk",
+    ],
+}
+
+cc_defaults {
+    name: "system_android_hardware_audio_effect_ndk_static",
+    static_libs: [
+        system_android_hardware_audio_effect + "-ndk",
+    ],
+}
+
+aidl_interface_defaults {
+    name: "system_android_hardware_audio_effect_import_interface",
+    imports: [
+        system_android_hardware_audio_effect,
+    ],
+}
+
+rust_defaults {
+    name: "system_android_hardware_audio_effect_rust",
+    rustlibs: [
+        system_android_hardware_audio_effect + "-rust",
+    ],
+}
 
 cc_defaults {
     name: "latest_android_hardware_audio_effect_ndk_shared",
     shared_libs: [
-        latest_android_hardware_audio_effect + "-ndk",
+        system_android_hardware_audio_effect + "-ndk",
     ],
 }
 
@@ -430,5 +605,12 @@ aidl_interface_defaults {
     name: "latest_android_hardware_audio_effect_import_interface",
     imports: [
         latest_android_hardware_audio_effect,
+    ],
+}
+
+rust_defaults {
+    name: "latest_android_hardware_audio_effect_rust",
+    rustlibs: [
+        latest_android_hardware_audio_effect + "-rust",
     ],
 }

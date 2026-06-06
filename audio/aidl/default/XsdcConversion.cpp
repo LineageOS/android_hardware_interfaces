@@ -19,7 +19,7 @@
 #include <unordered_set>
 
 #define LOG_TAG "AHAL_Config"
-#include <android-base/logging.h>
+#include <Log.h>
 #include <android-base/strings.h>
 #include <android/binder_enums.h>
 
@@ -112,7 +112,7 @@ ConversionResult<int32_t> convertAudioFlagsToAidl(
     }
     ConversionResult<int32_t> result = legacy2aidl_audio_flags_mask_t_int32_t_mask(
             static_cast<audio_flags_mask_t>(legacyFlagMask));
-    if (!result.ok()) {
+    if (!result.has_value()) {
         LOG(ERROR) << __func__ << " Review Audio Policy config, " << legacyFlagMask
                    << " has invalid flag(s).";
         return unexpected(BAD_VALUE);
@@ -130,7 +130,7 @@ ConversionResult<AudioStreamType> convertAudioStreamTypeToAidl(const eng_xsd::St
     }
     ConversionResult<AudioStreamType> result =
             legacy2aidl_audio_stream_type_t_AudioStreamType(legacyStreamType);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         LOG(ERROR) << __func__ << " Review Audio Policy config, " << legacyStreamType
                    << " is not a valid audio stream type.";
         return unexpected(BAD_VALUE);
@@ -148,7 +148,7 @@ ConversionResult<AudioSource> convertAudioSourceToAidl(
         return unexpected(BAD_VALUE);
     }
     ConversionResult<AudioSource> result = legacy2aidl_audio_source_t_AudioSource(legacySourceType);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         LOG(ERROR) << __func__ << " Review Audio Policy config, " << legacySourceType
                    << " is not a valid audio source.";
         return unexpected(BAD_VALUE);
@@ -167,7 +167,7 @@ ConversionResult<AudioContentType> convertAudioContentTypeToAidl(
     }
     ConversionResult<AudioContentType> result =
             legacy2aidl_audio_content_type_t_AudioContentType(legacyContentType);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         LOG(ERROR) << __func__ << " Review Audio Policy config, " << legacyContentType
                    << " is not a valid audio content type.";
         return unexpected(BAD_VALUE);
@@ -182,7 +182,7 @@ ConversionResult<AudioUsage> convertAudioUsageToAidl(const eng_xsd::UsageEnumTyp
         return unexpected(BAD_VALUE);
     }
     ConversionResult<AudioUsage> result = legacy2aidl_audio_usage_t_AudioUsage(legacyUsage);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         LOG(ERROR) << __func__ << " Review Audio Policy config, not a valid audio usage.";
         return unexpected(BAD_VALUE);
     }
@@ -194,7 +194,7 @@ ConversionResult<AudioFormatDescription> convertAudioFormatToAidl(const std::str
     ConversionResult<AudioFormatDescription> result =
             legacy2aidl_audio_format_t_AudioFormatDescription(legacyFormat);
     if ((legacyFormat == AUDIO_FORMAT_DEFAULT && xsdcFormat.compare("AUDIO_FORMAT_DEFAULT") != 0) ||
-        !result.ok()) {
+        !result.has_value()) {
         LOG(ERROR) << __func__ << " Review Audio Policy config: " << xsdcFormat
                    << " is not a valid audio format.";
         return unexpected(BAD_VALUE);
@@ -220,7 +220,7 @@ ConversionResult<AudioDeviceDescription> convertDeviceTypeToAidl(const std::stri
     ::android::DeviceConverter::fromString(xType, legacyDeviceType);
     ConversionResult<AudioDeviceDescription> result =
             legacy2aidl_audio_devices_t_AudioDeviceDescription(legacyDeviceType);
-    if ((legacyDeviceType == AUDIO_DEVICE_NONE) || !result.ok()) {
+    if ((legacyDeviceType == AUDIO_DEVICE_NONE) || !result.has_value()) {
         LOG(ERROR) << __func__ << " Review Audio Policy config: " << xType
                    << " is not a valid device type.";
         return unexpected(BAD_VALUE);
@@ -286,7 +286,14 @@ ConversionResult<int> convertGainModeToAidl(const std::vector<ap_xsd::AudioGainM
             gainModeMask |= static_cast<int>(legacyGainMode);
         }
     }
-    return gainModeMask;
+    ConversionResult<int> result = legacy2aidl_audio_gain_mode_t_int32_t_mask(
+            static_cast<audio_gain_mode_t>(gainModeMask));
+    if (!result.has_value()) {
+        LOG(ERROR) << __func__ << " Review Audio Policy config, " << gainModeMask
+                   << " has invalid gain mode(s).";
+        return unexpected(BAD_VALUE);
+    }
+    return result;
 }
 
 ConversionResult<AudioChannelLayout> convertChannelMaskToAidl(
@@ -297,7 +304,7 @@ ConversionResult<AudioChannelLayout> convertChannelMaskToAidl(
             legacy2aidl_audio_channel_mask_t_AudioChannelLayout(
                     legacyChannelMask,
                     /* isInput= */ xChannelMaskLiteral.find("AUDIO_CHANNEL_IN_") == 0);
-    if ((legacyChannelMask == AUDIO_CHANNEL_INVALID) || !result.ok()) {
+    if ((legacyChannelMask == AUDIO_CHANNEL_INVALID) || !result.has_value()) {
         LOG(ERROR) << __func__ << " Review Audio Policy config: " << xChannelMaskLiteral
                    << " is not a valid audio channel mask.";
         return unexpected(BAD_VALUE);
@@ -829,10 +836,11 @@ std::unordered_map<std::string, int> getLegacyProductStrategyMap() {
                            AudioProductStrategyType::SONIFICATION_RESPECTFUL),
             STRATEGY_ENTRY(DTMF, AudioProductStrategyType::DTMF),
             STRATEGY_ENTRY(ENFORCED_AUDIBLE, AudioProductStrategyType::ENFORCED_AUDIBLE),
-            STRATEGY_ENTRY(CALL_ASSISTANT, AudioProductStrategyType::SYS_RESERVED_CALL_ASSISTANT),
+            STRATEGY_ENTRY(CALL_ASSISTANT, AudioProductStrategyType::CALL_ASSISTANT),
             STRATEGY_ENTRY(TRANSMITTED_THROUGH_SPEAKER,
                            AudioProductStrategyType::TRANSMITTED_THROUGH_SPEAKER),
-            STRATEGY_ENTRY(ACCESSIBILITY, AudioProductStrategyType::ACCESSIBILITY)};
+            STRATEGY_ENTRY(ACCESSIBILITY, AudioProductStrategyType::ACCESSIBILITY),
+            STRATEGY_ENTRY(ASSISTANT, AudioProductStrategyType::ASSISTANT)};
 #undef STRATEGY_ENTRY
 }
 

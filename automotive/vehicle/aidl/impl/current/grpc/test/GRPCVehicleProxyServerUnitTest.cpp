@@ -233,7 +233,7 @@ TEST(GRPCVehicleProxyServerUnitTest, RegisterSupportedValuesChange) {
 
     {
         std::unique_lock lk(m);
-        cv.wait_for(lk, std::chrono::seconds(1),
+        cv.wait_for(lk, kWaitForUpdateDeliveryTime,
                     [&changedPropIdAreaIds] { return !changedPropIdAreaIds.empty(); });
     }
 
@@ -268,7 +268,7 @@ TEST(GRPCVehicleProxyServerUnitTest, Subscribe) {
     auto grpcStatus = server.Subscribe(&context, &request, &returnStatus);
 
     EXPECT_TRUE(grpcStatus.ok());
-    EXPECT_EQ(returnStatus.status_code(), proto::StatusCode::OK);
+    EXPECT_EQ(returnStatus.status_code(), proto::StatusCode::STATUS_CODE_OK);
     EXPECT_EQ(aidlOptions.propId, 1);
     EXPECT_EQ(aidlOptions.areaIds, std::vector<int32_t>{2});
     EXPECT_FLOAT_EQ(aidlOptions.sampleRate, 1.234);
@@ -291,7 +291,7 @@ TEST(GRPCVehicleProxyServerUnitTest, SubscribeNotAvailable) {
     auto grpcStatus = server.Subscribe(&context, &request, &returnStatus);
 
     EXPECT_TRUE(grpcStatus.ok());
-    EXPECT_EQ(returnStatus.status_code(), proto::StatusCode::NOT_AVAILABLE);
+    EXPECT_EQ(returnStatus.status_code(), proto::StatusCode::STATUS_CODE_NOT_AVAILABLE);
 }
 
 TEST(GRPCVehicleProxyServerUnitTest, Unsubscribe) {
@@ -310,7 +310,7 @@ TEST(GRPCVehicleProxyServerUnitTest, Unsubscribe) {
     auto grpcStatus = server.Unsubscribe(&context, &request, &returnStatus);
 
     EXPECT_TRUE(grpcStatus.ok());
-    EXPECT_EQ(returnStatus.status_code(), proto::StatusCode::OK);
+    EXPECT_EQ(returnStatus.status_code(), proto::StatusCode::STATUS_CODE_OK);
 }
 
 TEST(GRPCVehicleProxyServerUnitTest, testGetMinMaxSupportedValues) {
@@ -345,7 +345,7 @@ TEST(GRPCVehicleProxyServerUnitTest, testGetMinMaxSupportedValues) {
 
     ASSERT_TRUE(grpcStatus.ok());
     ASSERT_THAT(result.result(), ::testing::SizeIs(1));
-    EXPECT_EQ(result.result()[0].status(), proto::StatusCode::OK);
+    EXPECT_EQ(result.result()[0].status(), proto::StatusCode::STATUS_CODE_OK);
     ASSERT_THAT(result.result()[0].min_supported_value().int32_values(), ::testing::SizeIs(1));
     EXPECT_EQ(result.result()[0].min_supported_value().int32_values()[0], testValue1);
     ASSERT_THAT(result.result()[0].max_supported_value().int32_values(), ::testing::SizeIs(1));
@@ -386,12 +386,92 @@ TEST(GRPCVehicleProxyServerUnitTest, testGetSupportedValuesLists) {
 
     ASSERT_TRUE(grpcStatus.ok());
     ASSERT_THAT(result.result(), ::testing::SizeIs(1));
-    EXPECT_EQ(result.result()[0].status(), proto::StatusCode::OK);
+    EXPECT_EQ(result.result()[0].status(), proto::StatusCode::STATUS_CODE_OK);
     ASSERT_THAT(result.result()[0].supported_values_list(), ::testing::SizeIs(2));
     ASSERT_THAT(result.result()[0].supported_values_list()[0].int32_values(), ::testing::SizeIs(1));
     EXPECT_THAT(result.result()[0].supported_values_list()[0].int32_values()[0], testValue1);
     ASSERT_THAT(result.result()[0].supported_values_list()[1].int32_values(), ::testing::SizeIs(1));
     EXPECT_THAT(result.result()[0].supported_values_list()[1].int32_values()[0], testValue2);
+}
+
+TEST(GRPCVehicleProxyServerUnitTest, SetValues_AsyncCallbackAfterTimeout) {
+    auto mockHardware = std::make_unique<MockVehicleHardware>();
+    MockVehicleHardware* mockHardwarePtr = mockHardware.get();
+    GrpcVehicleProxyServer server = GrpcVehicleProxyServer("", std::move(mockHardware));
+
+    ::grpc::ServerContext context;
+    proto::VehiclePropValueRequests requests;
+    proto::SetValueResults results;
+
+    auto* request = requests.add_requests();
+    request->set_request_id(12345);
+    request->mutable_value()->set_prop(1);
+
+    std::shared_ptr<const IVehicleHardware::SetValuesCallback> capturedCallback;
+
+    EXPECT_CALL(*mockHardwarePtr, setValues(_, _))
+            .WillOnce([&capturedCallback](
+                              std::shared_ptr<const IVehicleHardware::SetValuesCallback> callback,
+                              const std::vector<aidlvhal::SetValueRequest>& requests) {
+                capturedCallback = callback;
+                return aidlvhal::StatusCode::OK;
+            });
+
+    // This call will timeout because capturedCallback is not invoked.
+    auto grpcStatus = server.SetValues(&context, &requests, &results);
+
+    EXPECT_FALSE(grpcStatus.ok());
+    EXPECT_EQ(grpcStatus.error_code(), ::grpc::StatusCode::INTERNAL);
+    EXPECT_EQ(grpcStatus.error_message(), "The underlying hardware set values timeout.");
+
+    // Now the SetValues stack frame is gone.
+    // Invoke the callback. If it was capturing by reference, this would be a UAF.
+    ASSERT_NE(capturedCallback, nullptr);
+    std::vector<aidlvhal::SetValueResult> aidlResults = {
+            {.requestId = 12345, .status = aidlvhal::StatusCode::OK}};
+
+    // This should not crash or trigger ASAN.
+    (*capturedCallback)(aidlResults);
+}
+
+TEST(GRPCVehicleProxyServerUnitTest, GetValues_AsyncCallbackAfterTimeout) {
+    auto mockHardware = std::make_unique<MockVehicleHardware>();
+    MockVehicleHardware* mockHardwarePtr = mockHardware.get();
+    GrpcVehicleProxyServer server = GrpcVehicleProxyServer("", std::move(mockHardware));
+
+    ::grpc::ServerContext context;
+    proto::VehiclePropValueRequests requests;
+    proto::GetValueResults results;
+
+    auto* request = requests.add_requests();
+    request->set_request_id(12345);
+    request->mutable_value()->set_prop(1);
+
+    std::shared_ptr<const IVehicleHardware::GetValuesCallback> capturedCallback;
+
+    EXPECT_CALL(*mockHardwarePtr, getValues(_, _))
+            .WillOnce([&capturedCallback](
+                              std::shared_ptr<const IVehicleHardware::GetValuesCallback> callback,
+                              const std::vector<aidlvhal::GetValueRequest>& requests) {
+                capturedCallback = callback;
+                return aidlvhal::StatusCode::OK;
+            });
+
+    // This call will timeout because capturedCallback is not invoked.
+    auto grpcStatus = server.GetValues(&context, &requests, &results);
+
+    EXPECT_FALSE(grpcStatus.ok());
+    EXPECT_EQ(grpcStatus.error_code(), ::grpc::StatusCode::INTERNAL);
+    EXPECT_EQ(grpcStatus.error_message(), "The underlying hardware get values timeout.");
+
+    // Now the GetValues stack frame is gone.
+    // Invoke the callback. If it was capturing by reference, this would be a UAF.
+    ASSERT_NE(capturedCallback, nullptr);
+    std::vector<aidlvhal::GetValueResult> aidlResults = {
+            {.requestId = 12345, .status = aidlvhal::StatusCode::OK}};
+
+    // This should not crash or trigger ASAN.
+    (*capturedCallback)(aidlResults);
 }
 
 }  // namespace android::hardware::automotive::vehicle::virtualization

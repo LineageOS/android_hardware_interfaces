@@ -16,36 +16,27 @@
 
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include "bluetooth_hal/config/cs_config_loader.h"
 #include "bluetooth_hal/hal_packet.h"
 #include "gmock/gmock.h"
 
-namespace bluetooth_hal {
-namespace config {
-
-class MockCsConfigLoader;
-static MockCsConfigLoader* mock_cs_config_loader = nullptr;
+namespace bluetooth_hal::config {
 
 class MockCsConfigLoader : public CsConfigLoader {
- public:
-  MOCK_METHOD(bool, LoadConfig, (), (override));
+  public:
+    MOCK_METHOD(bool, LoadConfig, (), (override));
 
-  MOCK_METHOD(const std::vector<::bluetooth_hal::hci::HalPacket>&,
-              GetCsCalibrationCommands, (), (const, override));
-  MOCK_METHOD(std::string, DumpConfigToString, (), (const, override));
+    MOCK_METHOD(const std::vector<::bluetooth_hal::hci::HalPacket>&, GetCsCalibrationCommands, (),
+                (const, override));
+    MOCK_METHOD(std::string, DumpConfigToString, (), (const, override));
 
-  static CsConfigLoader& GetLoader();
+    static CsConfigLoader& GetLoader();
+    static void SetMockLoader(MockCsConfigLoader* loader);
 
-  static void SetMockLoader(MockCsConfigLoader* loader);
+    static inline MockCsConfigLoader* mock_cs_config_loader_{nullptr};
 };
 
-CsConfigLoader& CsConfigLoader::GetLoader() { return *mock_cs_config_loader; }
-
-void MockCsConfigLoader::SetMockLoader(MockCsConfigLoader* loader) {
-  mock_cs_config_loader = loader;
-}
-
-}  // namespace config
-}  // namespace bluetooth_hal
+}  // namespace bluetooth_hal::config

@@ -22,12 +22,12 @@
 #include <android-base/thread_annotations.h>
 
 #include "DriverStubImpl.h"
-#include "StreamAlsa.h"
+#include "StreamAlsaNonBlock.h"
 #include "primary/PrimaryMixer.h"
 
 namespace aidl::android::hardware::audio::core {
 
-class StreamPrimary : public StreamAlsa {
+class StreamPrimary : public StreamAlsaNonBlock {
   public:
     StreamPrimary(StreamContext* context, const Metadata& metadata);
 
@@ -49,11 +49,6 @@ class StreamPrimary : public StreamAlsa {
   protected:
     std::vector<alsa::DeviceProfile> getDeviceProfiles() override;
     bool isStubStream();
-
-    const bool mIsAsynchronous;
-    int64_t mStartTimeNs = 0;
-    long mFramesSinceStart = 0;
-    bool mSkipNextTransfer = false;
 
   private:
     using AlsaDeviceId = std::pair<int, int>;

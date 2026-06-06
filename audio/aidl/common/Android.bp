@@ -40,6 +40,7 @@ cc_library {
         "libutils_headers",
     ],
     srcs: [
+        "DspClipState.cpp",
         "StreamWorker.cpp",
     ],
 }
@@ -78,7 +79,9 @@ cc_test {
         "-Wthread-safety",
     ],
     srcs: [
+        "tests/dspclipstate_tests.cpp",
         "tests/streamworker_tests.cpp",
+        "tests/synchronoustaskqueue_tests.cpp",
         "tests/utils_tests.cpp",
     ],
     test_suites: [

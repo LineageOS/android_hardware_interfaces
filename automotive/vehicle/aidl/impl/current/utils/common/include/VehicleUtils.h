@@ -261,7 +261,7 @@ using StatusError = android::base::Error<VhalError>;
 
 template <class T>
 aidl::android::hardware::automotive::vehicle::StatusCode getErrorCode(const VhalResult<T>& result) {
-    if (result.ok()) {
+    if (result.has_value()) {
         return aidl::android::hardware::automotive::vehicle::StatusCode::OK;
     }
     return result.error().code();
@@ -274,7 +274,7 @@ int getIntErrorCode(const VhalResult<T>& result) {
 
 template <class T, class E>
 std::string getErrorMsg(const android::base::Result<T, E>& result) {
-    if (result.ok()) {
+    if (result.has_value()) {
         return "";
     }
     return result.error().message();
@@ -284,7 +284,7 @@ template <class T, class E>
 ndk::ScopedAStatus toScopedAStatus(const android::base::Result<T, E>& result,
                                    aidl::android::hardware::automotive::vehicle::StatusCode status,
                                    const std::string& additionalErrorMsg) {
-    if (result.ok()) {
+    if (result.has_value()) {
         return ndk::ScopedAStatus::ok();
     }
     return ndk::ScopedAStatus::fromServiceSpecificErrorWithMessage(

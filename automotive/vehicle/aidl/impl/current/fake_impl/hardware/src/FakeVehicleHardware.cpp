@@ -20,6 +20,11 @@
 
 #include "FakeVehicleHardware.h"
 
+// Workaround for AIDL enum conflicting with a macro in system header.
+// See b/427539387 for more information.
+#include <netdb.h>
+#undef TRY_AGAIN
+
 #include <FakeObd2Frame.h>
 #include <JsonFakeValueGenerator.h>
 #include <LinearFakeValueGenerator.h>
@@ -75,6 +80,8 @@ using ::aidl::android::hardware::automotive::vehicle::VehicleApPowerStateReq;
 using ::aidl::android::hardware::automotive::vehicle::VehicleArea;
 using ::aidl::android::hardware::automotive::vehicle::VehicleAreaConfig;
 using ::aidl::android::hardware::automotive::vehicle::VehicleHwKeyInputAction;
+using ::aidl::android::hardware::automotive::vehicle::VehicleLightState;
+using ::aidl::android::hardware::automotive::vehicle::VehicleLightSwitch;
 using ::aidl::android::hardware::automotive::vehicle::VehiclePropConfig;
 using ::aidl::android::hardware::automotive::vehicle::VehicleProperty;
 using ::aidl::android::hardware::automotive::vehicle::VehiclePropertyAccess;
@@ -126,6 +133,7 @@ constexpr char OVERRIDE_PROPERTY[] = "persist.vendor.vhal_init_value_override";
 constexpr char POWER_STATE_REQ_CONFIG_PROPERTY[] = "ro.vendor.fake_vhal.ap_power_state_req.config";
 // The value to be returned if VENDOR_PROPERTY_FOR_ERROR_CODE_TESTING is set as the property
 constexpr int VENDOR_ERROR_CODE = 0x00ab0005;
+constexpr int32_t SYSTEM_PROPERTY_STATUS_MASK = 0xffff;
 // A list of supported options for "--set" command.
 const std::unordered_set<std::string> SET_PROP_OPTIONS = {
         // integer.
@@ -269,6 +277,81 @@ const std::unordered_map<int32_t, std::vector<int32_t>> mAdasEnabledPropToAdasPr
         },
 };
 
+// Map of *_LIGHTS_SWITCH to *_LIGHTS_STATE properties
+const std::unordered_map<int32_t, int32_t> mLightsSwitchToLightsStateProps = {
+        {
+                toInt(VehicleProperty::HEADLIGHTS_SWITCH),
+                toInt(VehicleProperty::HEADLIGHTS_STATE),
+        },
+        {
+                toInt(VehicleProperty::HIGH_BEAM_LIGHTS_SWITCH),
+                toInt(VehicleProperty::HIGH_BEAM_LIGHTS_STATE),
+        },
+        {
+                toInt(VehicleProperty::FRONT_FOG_LIGHTS_SWITCH),
+                toInt(VehicleProperty::FRONT_FOG_LIGHTS_STATE),
+        },
+        {
+                toInt(VehicleProperty::REAR_FOG_LIGHTS_SWITCH),
+                toInt(VehicleProperty::REAR_FOG_LIGHTS_STATE),
+        },
+        {
+                toInt(VehicleProperty::HAZARD_LIGHTS_SWITCH),
+                toInt(VehicleProperty::HAZARD_LIGHTS_STATE),
+        },
+        {
+                toInt(VehicleProperty::CABIN_LIGHTS_SWITCH),
+                toInt(VehicleProperty::CABIN_LIGHTS_STATE),
+        },
+        {
+                toInt(VehicleProperty::READING_LIGHTS_SWITCH),
+                toInt(VehicleProperty::READING_LIGHTS_STATE),
+        },
+        {
+                toInt(VehicleProperty::STEERING_WHEEL_LIGHTS_SWITCH),
+                toInt(VehicleProperty::STEERING_WHEEL_LIGHTS_STATE),
+        },
+        {
+                toInt(VehicleProperty::SEAT_FOOTWELL_LIGHTS_SWITCH),
+                toInt(VehicleProperty::SEAT_FOOTWELL_LIGHTS_STATE),
+        },
+};
+
+const std::unordered_map<int32_t, int32_t> mPropertyStatusToStatusCode = {
+        {
+                toInt(VehiclePropertyStatus::NOT_AVAILABLE_GENERAL),
+                toInt(StatusCode::NOT_AVAILABLE),
+        },
+        {
+                toInt(VehiclePropertyStatus::ERROR),
+                toInt(StatusCode::INTERNAL_ERROR),
+        },
+        {
+                toInt(VehiclePropertyStatus::NOT_AVAILABLE_DISABLED),
+                toInt(StatusCode::NOT_AVAILABLE_DISABLED),
+        },
+        {
+                toInt(VehiclePropertyStatus::NOT_AVAILABLE_SPEED_LOW),
+                toInt(StatusCode::NOT_AVAILABLE_SPEED_LOW),
+        },
+        {
+                toInt(VehiclePropertyStatus::NOT_AVAILABLE_SPEED_HIGH),
+                toInt(StatusCode::NOT_AVAILABLE_SPEED_HIGH),
+        },
+        {
+                toInt(VehiclePropertyStatus::NOT_AVAILABLE_POOR_VISIBILITY),
+                toInt(StatusCode::NOT_AVAILABLE_POOR_VISIBILITY),
+        },
+        {
+                toInt(VehiclePropertyStatus::NOT_AVAILABLE_SAFETY),
+                toInt(StatusCode::NOT_AVAILABLE_SAFETY),
+        },
+        {
+                toInt(VehiclePropertyStatus::NOT_AVAILABLE_SUBSYSTEM_NOT_CONNECTED),
+                toInt(StatusCode::NOT_AVAILABLE_SUBSYSTEM_NOT_CONNECTED),
+        },
+};
+
 // The list of VHAL properties that might be handled by an external power controller.
 const std::unordered_set<int32_t> mPowerPropIds = {toInt(VehicleProperty::VEHICLE_IN_USE),
                                                    toInt(VehicleProperty::AP_POWER_BOOTUP_REASON)};
@@ -357,7 +440,7 @@ void FakeVehicleHardware::storePropInitialValue(const ConfigDeclaration& config)
 
         auto result =
                 mServerSidePropStore->writeValue(mValuePool->obtain(prop), /*updateStatus=*/true);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             ALOGE("failed to write default config value, error: %s, status: %d",
                   getErrorMsg(result).c_str(), getIntErrorCode(result));
         }
@@ -600,9 +683,9 @@ VehiclePropValuePool::RecyclableType FakeVehicleHardware::createApPowerStateReq(
     return req;
 }
 
-VehiclePropValuePool::RecyclableType FakeVehicleHardware::createAdasStateReq(int32_t propertyId,
-                                                                             int32_t areaId,
-                                                                             int32_t state) {
+VehiclePropValuePool::RecyclableType FakeVehicleHardware::createUpdateStateReq(int32_t propertyId,
+                                                                               int32_t areaId,
+                                                                               int32_t state) {
     auto req = mValuePool->obtain(VehiclePropertyType::INT32);
     req->prop = propertyId;
     req->areaId = areaId;
@@ -623,7 +706,7 @@ VhalResult<void> FakeVehicleHardware::setApPowerStateReqShutdown(const VehiclePr
     prop->value.int32Values[1] = powerStateShutdownParam;
     if (auto writeResult = mServerSidePropStore->writeValue(
                 std::move(prop), /*updateStatus=*/true, VehiclePropertyStore::EventMode::ALWAYS);
-        !writeResult.ok()) {
+        !writeResult.has_value()) {
         return StatusError(getErrorCode(writeResult))
                << "failed to write AP_POWER_STATE_REQ into property store, error: "
                << getErrorMsg(writeResult);
@@ -636,7 +719,7 @@ VhalResult<void> FakeVehicleHardware::setApPowerStateReport(const VehiclePropVal
     updatedValue->timestamp = elapsedRealtimeNano();
 
     if (auto writeResult = mServerSidePropStore->writeValue(std::move(updatedValue));
-        !writeResult.ok()) {
+        !writeResult.has_value()) {
         return StatusError(getErrorCode(writeResult))
                << "failed to write value into property store, error: " << getErrorMsg(writeResult);
     }
@@ -662,7 +745,7 @@ VhalResult<void> FakeVehicleHardware::setApPowerStateReport(const VehiclePropVal
             if (auto writeResult =
                         mServerSidePropStore->writeValue(std::move(prop), /*updateStatus=*/true,
                                                          VehiclePropertyStore::EventMode::ALWAYS);
-                !writeResult.ok()) {
+                !writeResult.has_value()) {
                 return StatusError(getErrorCode(writeResult))
                        << "failed to write AP_POWER_STATE_REQ into property store, error: "
                        << getErrorMsg(writeResult);
@@ -679,7 +762,7 @@ VhalResult<void> FakeVehicleHardware::setApPowerStateReport(const VehiclePropVal
             prop = createApPowerStateReq(VehicleApPowerStateReq::FINISHED);
             if (auto writeResult =
                         mServerSidePropStore->writeValue(std::move(prop), /*updateStatus=*/true);
-                !writeResult.ok()) {
+                !writeResult.has_value()) {
                 return StatusError(getErrorCode(writeResult))
                        << "failed to write AP_POWER_STATE_REQ into property store, error: "
                        << getErrorMsg(writeResult);
@@ -739,7 +822,7 @@ VhalResult<void> FakeVehicleHardware::setHvacTemperatureValueSuggestion(
     auto hvacTemperatureSetConfigResult =
             mServerSidePropStore->getPropConfig(toInt(VehicleProperty::HVAC_TEMPERATURE_SET));
 
-    if (!hvacTemperatureSetConfigResult.ok()) {
+    if (!hvacTemperatureSetConfigResult.has_value()) {
         return StatusError(getErrorCode(hvacTemperatureSetConfigResult)) << StringPrintf(
                        "Failed to set HVAC_TEMPERATURE_VALUE_SUGGESTION because"
                        " HVAC_TEMPERATURE_SET could not be retrieved. Error: %s",
@@ -774,7 +857,7 @@ VhalResult<void> FakeVehicleHardware::setHvacTemperatureValueSuggestion(
     auto writeResult = mServerSidePropStore->writeValue(std::move(updatedValue),
                                                         /* updateStatus = */ true,
                                                         VehiclePropertyStore::EventMode::ALWAYS);
-    if (!writeResult.ok()) {
+    if (!writeResult.has_value()) {
         return StatusError(getErrorCode(writeResult))
                << StringPrintf("failed to write value into property store, error: %s",
                                getErrorMsg(writeResult).c_str());
@@ -787,7 +870,7 @@ bool FakeVehicleHardware::isHvacPropAndHvacNotAvailable(int32_t propId, int32_t 
     if (hvacPowerDependentProps.count(propId)) {
         auto hvacPowerOnResults =
                 mServerSidePropStore->readValuesForProperty(toInt(VehicleProperty::HVAC_POWER_ON));
-        if (!hvacPowerOnResults.ok()) {
+        if (!hvacPowerOnResults.has_value()) {
             ALOGW("failed to get HVAC_POWER_ON 0x%x, error: %s",
                   toInt(VehicleProperty::HVAC_POWER_ON), getErrorMsg(hvacPowerOnResults).c_str());
             return false;
@@ -809,7 +892,7 @@ bool FakeVehicleHardware::isHvacPropAndHvacNotAvailable(int32_t propId, int32_t 
 
 VhalResult<void> FakeVehicleHardware::isAdasPropertyAvailable(int32_t adasStatePropertyId) const {
     auto adasStateResult = mServerSidePropStore->readValue(adasStatePropertyId);
-    if (!adasStateResult.ok()) {
+    if (!adasStateResult.has_value()) {
         ALOGW("Failed to get ADAS ENABLED property 0x%x, error: %s", adasStatePropertyId,
               getErrorMsg(adasStateResult).c_str());
         return {};
@@ -842,9 +925,19 @@ VhalResult<void> FakeVehicleHardware::isAdasPropertyAvailable(int32_t adasStateP
     return {};
 }
 
+bool FakeVehicleHardware::isNightModeEnabled() const {
+    auto nightModeResult = mServerSidePropStore->readValue(toInt(VehicleProperty::NIGHT_MODE));
+    if (!nightModeResult.has_value()) {
+        ALOGW("Failed to get NIGHT_MODE property, error: %s", getErrorMsg(nightModeResult).c_str());
+        return false;
+    }
+    return nightModeResult.value()->value.int32Values.size() == 1 &&
+           nightModeResult.value()->value.int32Values[0] == 1;
+}
+
 VhalResult<void> FakeVehicleHardware::setUserHalProp(const VehiclePropValue& value) {
     auto result = mFakeUserHal->onSetProperty(value);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return StatusError(getErrorCode(result))
                << "onSetProperty(): HAL returned error: " << getErrorMsg(result);
     }
@@ -857,7 +950,7 @@ VhalResult<void> FakeVehicleHardware::setUserHalProp(const VehiclePropValue& val
         if (auto writeResult = mServerSidePropStore->writeValue(
                     std::move(result.value()),
                     /*updateStatus=*/true, VehiclePropertyStore::EventMode::ALWAYS);
-            !writeResult.ok()) {
+            !writeResult.has_value()) {
             return StatusError(getErrorCode(writeResult))
                    << "failed to write value into property store, error: "
                    << getErrorMsg(writeResult);
@@ -870,7 +963,7 @@ VhalResult<void> FakeVehicleHardware::synchronizeHvacTemp(int32_t hvacDualOnArea
                                                           std::optional<float> newTempC) const {
     auto hvacTemperatureSetResults = mServerSidePropStore->readValuesForProperty(
             toInt(VehicleProperty::HVAC_TEMPERATURE_SET));
-    if (!hvacTemperatureSetResults.ok()) {
+    if (!hvacTemperatureSetResults.has_value()) {
         return StatusError(StatusCode::NOT_AVAILABLE)
                << "Failed to get HVAC_TEMPERATURE_SET, error: "
                << getErrorMsg(hvacTemperatureSetResults);
@@ -898,7 +991,7 @@ VhalResult<void> FakeVehicleHardware::synchronizeHvacTemp(int32_t hvacDualOnArea
         auto writeResult =
                 mServerSidePropStore->writeValue(std::move(updatedValue), /*updateStatus=*/true,
                                                  VehiclePropertyStore::EventMode::ALWAYS);
-        if (!writeResult.ok()) {
+        if (!writeResult.has_value()) {
             return StatusError(getErrorCode(writeResult))
                    << "Failed to write value into property store, error: "
                    << getErrorMsg(writeResult);
@@ -911,7 +1004,7 @@ std::optional<int32_t> FakeVehicleHardware::getSyncedAreaIdIfHvacDualOn(
         int32_t hvacTemperatureSetAreaId) const {
     auto hvacDualOnResults =
             mServerSidePropStore->readValuesForProperty(toInt(VehicleProperty::HVAC_DUAL_ON));
-    if (!hvacDualOnResults.ok()) {
+    if (!hvacDualOnResults.has_value()) {
         return std::nullopt;
     }
     auto& hvacDualOnValues = hvacDualOnResults.value();
@@ -931,7 +1024,7 @@ FakeVehicleHardware::ValueResultType FakeVehicleHardware::getUserHalProp(
     ALOGI("get(): getting value for prop %s from User HAL", PROP_ID_TO_CSTR(propId));
 
     auto result = mFakeUserHal->onGetProperty(value);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return StatusError(getErrorCode(result))
                << "get(): User HAL returned error: " << getErrorMsg(result);
     } else {
@@ -949,7 +1042,7 @@ FakeVehicleHardware::ValueResultType FakeVehicleHardware::getUserHalProp(
 VhalResult<bool> FakeVehicleHardware::isCruiseControlTypeStandard() const {
     auto isCruiseControlTypeAvailableResult =
             isAdasPropertyAvailable(toInt(VehicleProperty::CRUISE_CONTROL_TYPE));
-    if (!isCruiseControlTypeAvailableResult.ok()) {
+    if (!isCruiseControlTypeAvailableResult.has_value()) {
         return isCruiseControlTypeAvailableResult.error();
     }
     auto cruiseControlTypeValue =
@@ -997,14 +1090,14 @@ FakeVehicleHardware::ValueResultType FakeVehicleHardware::maybeGetSpecialValue(
         case OBD2_FREEZE_FRAME:
             *isSpecialValue = true;
             result = mFakeObd2Frame->getObd2FreezeFrame(value);
-            if (result.ok()) {
+            if (result.has_value()) {
                 result.value()->timestamp = elapsedRealtimeNano();
             }
             return result;
         case OBD2_FREEZE_FRAME_INFO:
             *isSpecialValue = true;
             result = mFakeObd2Frame->getObd2DtcInfo();
-            if (result.ok()) {
+            if (result.has_value()) {
                 result.value()->timestamp = elapsedRealtimeNano();
             }
             return result;
@@ -1014,10 +1107,25 @@ FakeVehicleHardware::ValueResultType FakeVehicleHardware::maybeGetSpecialValue(
         case toInt(TestVendorProperty::VENDOR_PROPERTY_FOR_ERROR_CODE_TESTING):
             *isSpecialValue = true;
             return StatusError((StatusCode)VENDOR_ERROR_CODE);
+        case toInt(TestVendorProperty::VENDOR_PROPERTY_FOR_PROPERTY_STATUS_TESTING): {
+            auto readResult = mServerSidePropStore->readValue(value);
+            if (readResult.has_value()) {
+                int32_t systemStatus =
+                        toInt(readResult.value()->status) & SYSTEM_PROPERTY_STATUS_MASK;
+                if (mPropertyStatusToStatusCode.count(systemStatus)) {
+                    int32_t vendorStatus =
+                            toInt(readResult.value()->status) & ~SYSTEM_PROPERTY_STATUS_MASK;
+                    int32_t status = vendorStatus | mPropertyStatusToStatusCode.at(systemStatus);
+                    *isSpecialValue = true;
+                    return StatusError((StatusCode)status);
+                }
+            }
+            break;
+        }
         case toInt(VehicleProperty::CRUISE_CONTROL_TARGET_SPEED):
             isAdasPropertyAvailableResult =
                     isAdasPropertyAvailable(toInt(VehicleProperty::CRUISE_CONTROL_STATE));
-            if (!isAdasPropertyAvailableResult.ok()) {
+            if (!isAdasPropertyAvailableResult.has_value()) {
                 *isSpecialValue = true;
                 return isAdasPropertyAvailableResult.error();
             }
@@ -1027,12 +1135,12 @@ FakeVehicleHardware::ValueResultType FakeVehicleHardware::maybeGetSpecialValue(
         case toInt(VehicleProperty::ADAPTIVE_CRUISE_CONTROL_LEAD_VEHICLE_MEASURED_DISTANCE): {
             isAdasPropertyAvailableResult =
                     isAdasPropertyAvailable(toInt(VehicleProperty::CRUISE_CONTROL_STATE));
-            if (!isAdasPropertyAvailableResult.ok()) {
+            if (!isAdasPropertyAvailableResult.has_value()) {
                 *isSpecialValue = true;
                 return isAdasPropertyAvailableResult.error();
             }
             auto isCruiseControlTypeStandardResult = isCruiseControlTypeStandard();
-            if (!isCruiseControlTypeStandardResult.ok()) {
+            if (!isCruiseControlTypeStandardResult.has_value()) {
                 *isSpecialValue = true;
                 return isCruiseControlTypeStandardResult.error();
             }
@@ -1107,7 +1215,7 @@ FakeVehicleHardware::ValueResultType FakeVehicleHardware::getApPowerBootupReason
 FakeVehicleHardware::ValueResultType FakeVehicleHardware::getEchoReverseBytes(
         const VehiclePropValue& value) const {
     auto readResult = mServerSidePropStore->readValue(value);
-    if (!readResult.ok()) {
+    if (!readResult.has_value()) {
         return readResult;
     }
     auto& gotValue = readResult.value();
@@ -1123,7 +1231,7 @@ FakeVehicleHardware::ValueResultType FakeVehicleHardware::getEchoReverseBytes(
 void FakeVehicleHardware::sendHvacPropertiesCurrentValues(int32_t areaId, int32_t hvacPowerOnVal) {
     for (auto& powerPropId : hvacPowerDependentProps) {
         auto powerPropResults = mServerSidePropStore->readValuesForProperty(powerPropId);
-        if (!powerPropResults.ok()) {
+        if (!powerPropResults.has_value()) {
             ALOGW("failed to get power prop 0x%x, error: %s", powerPropId,
                   getErrorMsg(powerPropResults).c_str());
             continue;
@@ -1147,7 +1255,7 @@ void FakeVehicleHardware::sendAdasPropertiesState(int32_t propertyId, int32_t st
     auto& adasDependentPropIds = mAdasEnabledPropToAdasPropWithErrorState.find(propertyId)->second;
     for (auto dependentPropId : adasDependentPropIds) {
         auto dependentPropConfigResult = mServerSidePropStore->getPropConfig(dependentPropId);
-        if (!dependentPropConfigResult.ok()) {
+        if (!dependentPropConfigResult.has_value()) {
             ALOGW("Failed to get config for ADAS property 0x%x, error: %s", dependentPropId,
                   getErrorMsg(dependentPropConfigResult).c_str());
             continue;
@@ -1160,11 +1268,31 @@ void FakeVehicleHardware::sendAdasPropertiesState(int32_t propertyId, int32_t st
                 hardcoded_state = toInt(CruiseControlType::ADAPTIVE);
             }
             auto propValue =
-                    createAdasStateReq(dependentPropId, areaConfig.areaId, hardcoded_state);
+                    createUpdateStateReq(dependentPropId, areaConfig.areaId, hardcoded_state);
             // This will trigger a property change event for the current ADAS property value.
             mServerSidePropStore->writeValue(std::move(propValue), /*updateStatus=*/true,
                                              VehiclePropertyStore::EventMode::ALWAYS);
         }
+    }
+}
+
+void FakeVehicleHardware::updateLightsState(int32_t lightsStatePropId, int32_t lightsSwitchAreaId,
+                                            int32_t state) {
+    auto propConfigResult = mServerSidePropStore->getPropConfig(lightsStatePropId);
+    if (!propConfigResult.has_value()) {
+        ALOGW("Failed to get config for *_LIGHTS_STATE property 0x%x, error: %s", lightsStatePropId,
+              getErrorMsg(propConfigResult).c_str());
+        return;
+    }
+    for (auto& areaConfig : propConfigResult.value().areaConfigs) {
+        int32_t areaId = areaConfig.areaId;
+        // Only update the relevant area ID
+        if ((lightsSwitchAreaId & areaId) != areaId) {
+            continue;
+        }
+        auto propValue = createUpdateStateReq(lightsStatePropId, areaId, state);
+        mServerSidePropStore->writeValue(std::move(propValue), /*updateStatus=*/true,
+                                         VehiclePropertyStore::EventMode::ON_VALUE_CHANGE);
     }
 }
 
@@ -1197,6 +1325,30 @@ VhalResult<void> FakeVehicleHardware::maybeSetSpecialValue(const VehiclePropValu
             sendAdasPropertiesState(propId, /* state = */ 1);
         } else {
             sendAdasPropertiesState(propId, toInt(ErrorState::NOT_AVAILABLE_DISABLED));
+        }
+    }
+
+    if (mLightsSwitchToLightsStateProps.count(propId) && value.value.int32Values.size() == 1) {
+        int32_t lightsStatePropId = mLightsSwitchToLightsStateProps.find(propId)->second;
+        int32_t lightsSwitch = value.value.int32Values[0];
+        std::optional<int32_t> lightsState = std::nullopt;
+        switch (lightsSwitch) {
+            case toInt(VehicleLightSwitch::OFF):
+                lightsState = toInt(VehicleLightState::OFF);
+                break;
+            case toInt(VehicleLightSwitch::ON):
+                lightsState = toInt(VehicleLightState::ON);
+                break;
+            case toInt(VehicleLightSwitch::DAYTIME_RUNNING):
+                lightsState = toInt(VehicleLightState::DAYTIME_RUNNING);
+                break;
+            case toInt(VehicleLightSwitch::AUTOMATIC):
+                lightsState = isNightModeEnabled() ? toInt(VehicleLightState::ON)
+                                                   : toInt(VehicleLightState::OFF);
+                break;
+        }
+        if (lightsState.has_value()) {
+            updateLightsState(lightsStatePropId, value.areaId, lightsState.value());
         }
     }
 
@@ -1265,7 +1417,7 @@ VhalResult<void> FakeVehicleHardware::maybeSetSpecialValue(const VehiclePropValu
         case toInt(VehicleProperty::LANE_CENTERING_ASSIST_COMMAND): {
             isAdasPropertyAvailableResult =
                     isAdasPropertyAvailable(toInt(VehicleProperty::LANE_CENTERING_ASSIST_STATE));
-            if (!isAdasPropertyAvailableResult.ok()) {
+            if (!isAdasPropertyAvailableResult.has_value()) {
                 *isSpecialValue = true;
             }
             return isAdasPropertyAvailableResult;
@@ -1273,12 +1425,12 @@ VhalResult<void> FakeVehicleHardware::maybeSetSpecialValue(const VehiclePropValu
         case toInt(VehicleProperty::CRUISE_CONTROL_COMMAND):
             isAdasPropertyAvailableResult =
                     isAdasPropertyAvailable(toInt(VehicleProperty::CRUISE_CONTROL_STATE));
-            if (!isAdasPropertyAvailableResult.ok()) {
+            if (!isAdasPropertyAvailableResult.has_value()) {
                 *isSpecialValue = true;
                 return isAdasPropertyAvailableResult;
             }
             isCruiseControlTypeStandardResult = isCruiseControlTypeStandard();
-            if (!isCruiseControlTypeStandardResult.ok()) {
+            if (!isCruiseControlTypeStandardResult.has_value()) {
                 *isSpecialValue = true;
                 return isCruiseControlTypeStandardResult.error();
             }
@@ -1296,12 +1448,12 @@ VhalResult<void> FakeVehicleHardware::maybeSetSpecialValue(const VehiclePropValu
         case toInt(VehicleProperty::ADAPTIVE_CRUISE_CONTROL_TARGET_TIME_GAP): {
             isAdasPropertyAvailableResult =
                     isAdasPropertyAvailable(toInt(VehicleProperty::CRUISE_CONTROL_STATE));
-            if (!isAdasPropertyAvailableResult.ok()) {
+            if (!isAdasPropertyAvailableResult.has_value()) {
                 *isSpecialValue = true;
                 return isAdasPropertyAvailableResult;
             }
             isCruiseControlTypeStandardResult = isCruiseControlTypeStandard();
-            if (!isCruiseControlTypeStandardResult.ok()) {
+            if (!isCruiseControlTypeStandardResult.has_value()) {
                 *isSpecialValue = true;
                 return isCruiseControlTypeStandardResult.error();
             }
@@ -1336,7 +1488,7 @@ VhalResult<void> FakeVehicleHardware::maybeSetSpecialValue(const VehiclePropValu
             updatedValue->timestamp = elapsedRealtimeNano();
             updatedValue->areaId = value.areaId;
             if (auto writeResult = mServerSidePropStore->writeValue(std::move(updatedValue));
-                !writeResult.ok()) {
+                !writeResult.has_value()) {
                 return StatusError(getErrorCode(writeResult))
                        << "failed to write value into property store, error: "
                        << getErrorMsg(writeResult);
@@ -1374,7 +1526,7 @@ VhalResult<void> FakeVehicleHardware::setValue(const VehiclePropValue& value) {
     bool isSpecialValue = false;
     auto setSpecialValueResult = maybeSetSpecialValue(value, &isSpecialValue);
     if (isSpecialValue) {
-        if (!setSpecialValueResult.ok()) {
+        if (!setSpecialValueResult.has_value()) {
             return StatusError(getErrorCode(setSpecialValueResult)) << StringPrintf(
                            "failed to set special value for property ID: %s, error: %s",
                            PROP_ID_TO_CSTR(value.prop), getErrorMsg(setSpecialValueResult).c_str());
@@ -1388,7 +1540,7 @@ VhalResult<void> FakeVehicleHardware::setValue(const VehiclePropValue& value) {
             std::move(updatedValue),
             /*updateStatus=*/false, /*mode=*/VehiclePropertyStore::EventMode::ON_VALUE_CHANGE,
             /*useCurrentTimestamp=*/true);
-    if (!writeResult.ok()) {
+    if (!writeResult.has_value()) {
         return StatusError(getErrorCode(writeResult))
                << StringPrintf("failed to write value into property store, error: %s",
                                getErrorMsg(writeResult).c_str());
@@ -1401,7 +1553,7 @@ SetValueResult FakeVehicleHardware::handleSetValueRequest(const SetValueRequest&
     SetValueResult setValueResult;
     setValueResult.requestId = request.requestId;
 
-    if (auto result = setValue(request.value); !result.ok()) {
+    if (auto result = setValue(request.value); !result.has_value()) {
         ALOGE("failed to set value, error: %s, code: %d", getErrorMsg(result).c_str(),
               getIntErrorCode(result));
         setValueResult.status = getErrorCode(result);
@@ -1434,7 +1586,7 @@ GetValueResult FakeVehicleHardware::handleGetValueRequest(const GetValueRequest&
     getValueResult.requestId = request.requestId;
 
     auto result = getValue(request.prop);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         ALOGE("failed to get value, error: %s, code: %d", getErrorMsg(result).c_str(),
               getIntErrorCode(result));
         getValueResult.status = getErrorCode(result);
@@ -1453,7 +1605,7 @@ FakeVehicleHardware::ValueResultType FakeVehicleHardware::getValue(
     bool isSpecialValue = false;
     auto result = maybeGetSpecialValue(value, &isSpecialValue);
     if (isSpecialValue) {
-        if (!result.ok()) {
+        if (!result.has_value()) {
             return StatusError(getErrorCode(result))
                    << StringPrintf("failed to get special value: %s, error: %s",
                                    PROP_ID_TO_CSTR(value.prop), getErrorMsg(result).c_str());
@@ -1463,7 +1615,7 @@ FakeVehicleHardware::ValueResultType FakeVehicleHardware::getValue(
     }
 
     auto readResult = mServerSidePropStore->readValue(value);
-    if (!readResult.ok()) {
+    if (!readResult.has_value()) {
         StatusCode errorCode = getErrorCode(readResult);
         if (errorCode == StatusCode::NOT_AVAILABLE) {
             return StatusError(errorCode) << "value has not been set yet";
@@ -1920,7 +2072,8 @@ VehiclePropValue FakeVehicleHardware::createHwMotionInputProp(
 }
 
 void FakeVehicleHardware::eventFromVehicleBus(const VehiclePropValue& value) {
-    mServerSidePropStore->writeValue(mValuePool->obtain(value));
+    mServerSidePropStore->writeValue(mValuePool->obtain(value), /* updateStatus= */ true,
+                                     VehiclePropertyStore::EventMode::ALWAYS);
 }
 
 std::string FakeVehicleHardware::dumpSubscriptions() {
@@ -1949,12 +2102,12 @@ FakeVehicleHardware::parseDumpOptionPropIdAreaId(const std::vector<std::string>&
     const std::string& propIdStr = options[index];
     auto maybePropId = parsePropId(options, index);
     index++;
-    if (!maybePropId.ok()) {
+    if (!maybePropId.has_value()) {
         return Error() << "propId not valid: " << propIdStr;
     }
     int32_t propId = maybePropId.value();
     auto configResult = mServerSidePropStore->getPropConfig(propId);
-    if (!configResult.ok()) {
+    if (!configResult.has_value()) {
         return Error() << "property not supported";
     }
     std::string areaIdStr = "0";
@@ -1966,7 +2119,7 @@ FakeVehicleHardware::parseDumpOptionPropIdAreaId(const std::vector<std::string>&
         }
         areaIdStr = options[index];
         auto maybeAreaId = parseAreaId(options, index, propId);
-        if (!maybeAreaId.ok()) {
+        if (!maybeAreaId.has_value()) {
             return Error() << "areaId not valid: " << areaIdStr;
         }
         areaId = maybeAreaId.value();
@@ -1981,7 +2134,7 @@ Result<void> FakeVehicleHardware::parseAndSetMinMaxValue(int32_t propId, int32_t
                                                          const std::vector<std::string>& options,
                                                          size_t index) {
     auto valuesResult = parseOptionValues<T>(options, index, /*count= */ 2);
-    if (!valuesResult.ok()) {
+    if (!valuesResult.has_value()) {
         return Error() << "Failed to set min/max supported value: "
                        << valuesResult.error().message();
     }
@@ -2008,7 +2161,7 @@ Result<std::vector<T>> FakeVehicleHardware::parseOptionValues(
     std::vector<T> values;
     for (size_t i = index; i < index + count; i++) {
         auto result = safelyParseInt<T>(i, options[i]);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             return Error() << StringPrintf("Value: \"%s\" is not a valid int: %s",
                                            options[i].c_str(), getErrorMsg(result).c_str());
         }
@@ -2027,7 +2180,7 @@ Result<std::vector<float>> FakeVehicleHardware::parseOptionValues(
     std::vector<float> values;
     for (size_t i = index; i < index + count; i++) {
         auto result = safelyParseFloat(i, options[i]);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             return Error() << StringPrintf("Value: \"%s\" is not a valid float: %s",
                                            options[i].c_str(), getErrorMsg(result).c_str());
         }
@@ -2041,7 +2194,7 @@ Result<std::vector<RawPropValues>> FakeVehicleHardware::parseOptionsToSupportedV
         const std::vector<std::string>& options, size_t index) {
     std::vector<RawPropValues> supportedValuesList;
     auto valuesResult = parseOptionValues<T>(options, index, options.size() - index);
-    if (!valuesResult.ok()) {
+    if (!valuesResult.has_value()) {
         return Error() << valuesResult.error().message();
     }
     std::vector<T> values = *valuesResult;
@@ -2056,17 +2209,31 @@ Result<std::vector<RawPropValues>> FakeVehicleHardware::parseOptionsToSupportedV
 
 std::string FakeVehicleHardware::dumpSetMinMaxValue(const std::vector<std::string>& options) {
     // Requires at least --set-minmaxvalue <PropId> <MinValue> <MaxValue>
-    if (auto result = checkArgumentsSize(options, /*minSize=*/4); !result.ok()) {
+    if (auto result = checkArgumentsSize(options, /*minSize=*/4); !result.has_value()) {
         return "Failed to set min/max supported value: Not enough arguments\n";
     }
     size_t index = 1;
     Result<DumpOptionPropIdAreaIdInfo> maybeInfo = parseDumpOptionPropIdAreaId(options, index);
-    if (!maybeInfo.ok()) {
+    if (!maybeInfo.has_value()) {
         return StringPrintf("Failed to set min/max supported value: %s\n",
                             maybeInfo.error().message().c_str());
     }
     int32_t propId = maybeInfo->propId;
     int32_t areaId = maybeInfo->areaId;
+
+    auto configResult = mServerSidePropStore->getPropConfig(propId);
+    auto areaConfig = std::find_if(
+            configResult.value().areaConfigs.begin(), configResult.value().areaConfigs.end(),
+            [areaId](const auto& areaConfig) { return areaConfig.areaId == areaId; });
+    if (areaConfig == configResult.value().areaConfigs.end()) {
+        return "Failed to set min/max supported value: areaId not supported\n";
+    }
+    if (!areaConfig->hasSupportedValueInfo.has_value() ||
+        !areaConfig->hasSupportedValueInfo->hasMinSupportedValue ||
+        !areaConfig->hasSupportedValueInfo->hasMaxSupportedValue) {
+        return "Failed to set min/max supported value: property does not support min/max"
+               " supported value\n";
+    }
 
     Result<void> parseAndSetValueResult = {};
     switch (propId & toInt(VehiclePropertyType::MASK)) {
@@ -2086,7 +2253,7 @@ std::string FakeVehicleHardware::dumpSetMinMaxValue(const std::vector<std::strin
                     "Failed to set min/max supported value: only int32/int64/float type"
                     " property is supported\n");
     }
-    if (!parseAndSetValueResult.ok()) {
+    if (!parseAndSetValueResult.has_value()) {
         return parseAndSetValueResult.error().message();
     }
 
@@ -2097,18 +2264,32 @@ std::string FakeVehicleHardware::dumpSetMinMaxValue(const std::vector<std::strin
 
 std::string FakeVehicleHardware::dumpSetSupportedValues(const std::vector<std::string>& options) {
     // We at least requires set-supportedvalues <PROP> <SUPPORTED_VALUE>
-    if (auto result = checkArgumentsSize(options, /*minSize=*/3); !result.ok()) {
+    if (auto result = checkArgumentsSize(options, /*minSize=*/3); !result.has_value()) {
         return "Failed to set supported values list: Not enough arguments\n";
     }
 
     size_t index = 1;
     Result<DumpOptionPropIdAreaIdInfo> maybeInfo = parseDumpOptionPropIdAreaId(options, index);
-    if (!maybeInfo.ok()) {
+    if (!maybeInfo.has_value()) {
         return StringPrintf("Failed to set supported values list: %s\n",
                             maybeInfo.error().message().c_str());
     }
     int32_t propId = maybeInfo->propId;
     int32_t areaId = maybeInfo->areaId;
+
+    auto configResult = mServerSidePropStore->getPropConfig(propId);
+    auto areaConfig = std::find_if(
+            configResult.value().areaConfigs.begin(), configResult.value().areaConfigs.end(),
+            [areaId](const auto& areaConfig) { return areaConfig.areaId == areaId; });
+    if (areaConfig == configResult.value().areaConfigs.end()) {
+        return "Failed to set supported values list: areaId not supported\n";
+    }
+    if (!areaConfig->hasSupportedValueInfo.has_value() ||
+        !areaConfig->hasSupportedValueInfo->hasSupportedValuesList) {
+        return "Failed to set supported values list: property does not support supported"
+               " values\n";
+    }
+
     Result<std::vector<RawPropValues>> maybeSupportedValues;
     switch (propId & toInt(VehiclePropertyType::MASK)) {
         case toInt(VehiclePropertyType::INT32):
@@ -2125,7 +2306,7 @@ std::string FakeVehicleHardware::dumpSetSupportedValues(const std::vector<std::s
                     "Failed to set supported values list: only int32/int64/float type"
                     " property is supported\n");
     }
-    if (!maybeSupportedValues.ok()) {
+    if (!maybeSupportedValues.has_value()) {
         return StringPrintf("Failed to set supported values list: %s\n",
                             maybeSupportedValues.error().message().c_str());
     }
@@ -2235,7 +2416,7 @@ std::string FakeVehicleHardware::dumpOnePropertyById(int32_t propId, int32_t are
     if (!isSpecialValue) {
         result = mServerSidePropStore->readValue(value);
     }
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return StringPrintf("failed to read property value: %s, error: %s, code: %d\n",
                             PROP_ID_TO_CSTR(propId), getErrorMsg(result).c_str(),
                             getIntErrorCode(result));
@@ -2279,7 +2460,7 @@ Result<int32_t> FakeVehicleHardware::parsePropId(const std::vector<std::string>&
                                                  size_t index) {
     const std::string& propIdStr = options[index];
     auto result = stringToPropId(propIdStr);
-    if (result.ok()) {
+    if (result.has_value()) {
         return result;
     }
     return safelyParseInt<int32_t>(index, propIdStr);
@@ -2291,7 +2472,7 @@ Result<int32_t> FakeVehicleHardware::parseAreaId(const std::vector<std::string>&
                                                  size_t index, int32_t propId) {
     const std::string& areaIdStr = options[index];
     auto result = safelyParseInt<int32_t>(index, areaIdStr);
-    if (result.ok()) {
+    if (result.has_value()) {
         return result;
     }
 
@@ -2308,7 +2489,7 @@ Result<int32_t> FakeVehicleHardware::parseAreaId(const std::vector<std::string>&
     for (std::sregex_iterator it(areaIdStr.begin(), areaIdStr.end(), pattern); it != end; it++) {
         // Parse each areas contained in this areaId.
         auto result = stringToArea(it->str(), propId);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             return result;
         }
         areaId |= result.value();
@@ -2317,7 +2498,7 @@ Result<int32_t> FakeVehicleHardware::parseAreaId(const std::vector<std::string>&
 }
 
 std::string FakeVehicleHardware::dumpSpecificProperty(const std::vector<std::string>& options) {
-    if (auto result = checkArgumentsSize(options, /*minSize=*/2); !result.ok()) {
+    if (auto result = checkArgumentsSize(options, /*minSize=*/2); !result.has_value()) {
         return getErrorMsg(result);
     }
 
@@ -2327,13 +2508,13 @@ std::string FakeVehicleHardware::dumpSpecificProperty(const std::vector<std::str
     std::string msg = "";
     for (size_t i = 1; i < size; ++i) {
         auto propResult = parsePropId(options, i);
-        if (!propResult.ok()) {
+        if (!propResult.has_value()) {
             msg += getErrorMsg(propResult);
             continue;
         }
         int32_t prop = propResult.value();
         auto result = mServerSidePropStore->getPropConfig(prop);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             msg += StringPrintf("No property %s\n", PROP_ID_TO_CSTR(prop));
             continue;
         }
@@ -2360,16 +2541,20 @@ Result<VehiclePropValue> FakeVehicleHardware::parsePropOptions(
         const std::vector<std::string>& options) {
     // Options format:
     // --set/get/inject-event PROP [-f f1 f2...] [-i i1 i2...] [-i64 i1 i2...] [-s s1 s2...]
-    // [-b b1 b2...] [-a a] [-t timestamp]
+    // [-b b1 b2...] [-a a] [-t timestamp] [-p property_status]
+    //
+    // Number formats:
+    // -f: accepts floating point values in decimal or hex with an optional '+' or '-' sign.
+    // -i, -i64, -a, -t, -p: accept integer values in decimal or hex with an optional '+' or '-'
+    // sign.
     size_t optionIndex = 1;
     auto result = parsePropId(options, optionIndex);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return Error() << StringPrintf("Property ID/Name: \"%s\" is not valid: %s\n",
                                        options[optionIndex].c_str(), getErrorMsg(result).c_str());
     }
     VehiclePropValue prop = {};
     prop.prop = result.value();
-    prop.status = VehiclePropertyStatus::AVAILABLE;
     optionIndex++;
     std::unordered_set<std::string> parsedOptions;
     int32_t areaIdIndex = -1;
@@ -2392,7 +2577,7 @@ Result<VehiclePropValue> FakeVehicleHardware::parsePropOptions(
             prop.value.int32Values.resize(argValuesSize);
             for (size_t i = 0; i < argValuesSize; i++) {
                 auto int32Result = safelyParseInt<int32_t>(currentIndex + i, argValues[i]);
-                if (!int32Result.ok()) {
+                if (!int32Result.has_value()) {
                     return Error()
                            << StringPrintf("Value: \"%s\" is not a valid int: %s\n",
                                            argValues[i].c_str(), getErrorMsg(int32Result).c_str());
@@ -2406,7 +2591,7 @@ Result<VehiclePropValue> FakeVehicleHardware::parsePropOptions(
             prop.value.int64Values.resize(argValuesSize);
             for (size_t i = 0; i < argValuesSize; i++) {
                 auto int64Result = safelyParseInt<int64_t>(currentIndex + i, argValues[i]);
-                if (!int64Result.ok()) {
+                if (!int64Result.has_value()) {
                     return Error()
                            << StringPrintf("Value: \"%s\" is not a valid int64: %s\n",
                                            argValues[i].c_str(), getErrorMsg(int64Result).c_str());
@@ -2420,7 +2605,7 @@ Result<VehiclePropValue> FakeVehicleHardware::parsePropOptions(
             prop.value.floatValues.resize(argValuesSize);
             for (size_t i = 0; i < argValuesSize; i++) {
                 auto floatResult = safelyParseFloat(currentIndex + i, argValues[i]);
-                if (!floatResult.ok()) {
+                if (!floatResult.has_value()) {
                     return Error()
                            << StringPrintf("Value: \"%s\" is not a valid float: %s\n",
                                            argValues[i].c_str(), getErrorMsg(floatResult).c_str());
@@ -2437,7 +2622,7 @@ Result<VehiclePropValue> FakeVehicleHardware::parsePropOptions(
                 return Error() << "Expect exact one value when using \"-b\"\n";
             }
             auto bytesResult = parseHexString(argValues[0]);
-            if (!bytesResult.ok()) {
+            if (!bytesResult.has_value()) {
                 return Error() << StringPrintf("value: \"%s\" is not a valid hex string: %s\n",
                                                argValues[0].c_str(),
                                                getErrorMsg(bytesResult).c_str());
@@ -2453,12 +2638,23 @@ Result<VehiclePropValue> FakeVehicleHardware::parsePropOptions(
                 return Error() << "Expect exact one value when using \"-t\"\n";
             }
             auto int64Result = safelyParseInt<int64_t>(currentIndex, argValues[0]);
-            if (!int64Result.ok()) {
+            if (!int64Result.has_value()) {
                 return Error() << StringPrintf("Timestamp: \"%s\" is not a valid int64: %s\n",
                                                argValues[0].c_str(),
                                                getErrorMsg(int64Result).c_str());
             }
             prop.timestamp = int64Result.value();
+        } else if (EqualsIgnoreCase(argType, "-p")) {
+            if (argValuesSize != 1) {
+                return Error() << "Expect exact one value when using \"-p\"\n";
+            }
+            auto statusResult = safelyParseInt<int32_t>(currentIndex, argValues[0]);
+            if (!statusResult.has_value()) {
+                return Error() << StringPrintf("Status: \"%s\" is not a valid int32: %s\n",
+                                               argValues[0].c_str(),
+                                               getErrorMsg(statusResult).c_str());
+            }
+            prop.status = static_cast<VehiclePropertyStatus>(statusResult.value());
         } else {
             return Error() << StringPrintf("Unknown option: %s\n", argType.c_str());
         }
@@ -2466,7 +2662,7 @@ Result<VehiclePropValue> FakeVehicleHardware::parsePropOptions(
 
     if (areaIdIndex != -1) {
         auto int32Result = parseAreaId(options, areaIdIndex, prop.prop);
-        if (!int32Result.ok()) {
+        if (!int32Result.has_value()) {
             return Error() << StringPrintf(
                            "Area ID: \"%s\" is not a valid int or "
                            "one or more area names: %s\n",
@@ -2479,12 +2675,12 @@ Result<VehiclePropValue> FakeVehicleHardware::parsePropOptions(
 }
 
 std::string FakeVehicleHardware::dumpSetProperties(const std::vector<std::string>& options) {
-    if (auto result = checkArgumentsSize(options, 3); !result.ok()) {
+    if (auto result = checkArgumentsSize(options, 3); !result.has_value()) {
         return getErrorMsg(result);
     }
 
     auto parseResult = parsePropOptions(options);
-    if (!parseResult.ok()) {
+    if (!parseResult.has_value()) {
         return getErrorMsg(parseResult);
     }
     VehiclePropValue prop = std::move(parseResult.value());
@@ -2499,7 +2695,7 @@ std::string FakeVehicleHardware::dumpSetProperties(const std::vector<std::string
         setResult = mServerSidePropStore->writeValue(std::move(updatedValue));
     }
 
-    if (setResult.ok()) {
+    if (setResult.has_value()) {
         return StringPrintf("Set property: %s\n", prop.toString().c_str());
     }
     return StringPrintf("failed to set property: %s, error: %s\n", prop.toString().c_str(),
@@ -2507,12 +2703,12 @@ std::string FakeVehicleHardware::dumpSetProperties(const std::vector<std::string
 }
 
 std::string FakeVehicleHardware::dumpGetPropertyWithArg(const std::vector<std::string>& options) {
-    if (auto result = checkArgumentsSize(options, 3); !result.ok()) {
+    if (auto result = checkArgumentsSize(options, 3); !result.has_value()) {
         return getErrorMsg(result);
     }
 
     auto parseResult = parsePropOptions(options);
-    if (!parseResult.ok()) {
+    if (!parseResult.has_value()) {
         return getErrorMsg(parseResult);
     }
     VehiclePropValue prop = std::move(parseResult.value());
@@ -2525,7 +2721,7 @@ std::string FakeVehicleHardware::dumpGetPropertyWithArg(const std::vector<std::s
         result = mServerSidePropStore->readValue(prop);
     }
 
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return StringPrintf("failed to read property value: %s, error: %s, code: %d\n",
                             PROP_ID_TO_CSTR(prop.prop), getErrorMsg(result).c_str(),
                             getIntErrorCode(result));
@@ -2535,12 +2731,12 @@ std::string FakeVehicleHardware::dumpGetPropertyWithArg(const std::vector<std::s
 
 std::string FakeVehicleHardware::dumpSaveProperty(const std::vector<std::string>& options) {
     // Format: --save-prop PROP [-a areaID]
-    if (auto result = checkArgumentsSize(options, 2); !result.ok()) {
+    if (auto result = checkArgumentsSize(options, 2); !result.has_value()) {
         return getErrorMsg(result);
     }
 
     auto parseResult = parsePropOptions(options);
-    if (!parseResult.ok()) {
+    if (!parseResult.has_value()) {
         return getErrorMsg(parseResult);
     }
     // We are only using the prop and areaId option.
@@ -2549,7 +2745,7 @@ std::string FakeVehicleHardware::dumpSaveProperty(const std::vector<std::string>
     int32_t areaId = value.areaId;
 
     auto readResult = mServerSidePropStore->readValue(value);
-    if (!readResult.ok()) {
+    if (!readResult.has_value()) {
         return StringPrintf("Failed to save current property value, error: %s",
                             getErrorMsg(readResult).c_str());
     }
@@ -2565,12 +2761,12 @@ std::string FakeVehicleHardware::dumpSaveProperty(const std::vector<std::string>
 
 std::string FakeVehicleHardware::dumpRestoreProperty(const std::vector<std::string>& options) {
     // Format: --restore-prop PROP [-a areaID]
-    if (auto result = checkArgumentsSize(options, 2); !result.ok()) {
+    if (auto result = checkArgumentsSize(options, 2); !result.has_value()) {
         return getErrorMsg(result);
     }
 
     auto parseResult = parsePropOptions(options);
-    if (!parseResult.ok()) {
+    if (!parseResult.has_value()) {
         return getErrorMsg(parseResult);
     }
     // We are only using the prop and areaId option.
@@ -2599,7 +2795,7 @@ std::string FakeVehicleHardware::dumpRestoreProperty(const std::vector<std::stri
     savedValue->timestamp = elapsedRealtimeNano();
 
     auto writeResult = mServerSidePropStore->writeValue(std::move(savedValue));
-    if (!writeResult.ok()) {
+    if (!writeResult.has_value()) {
         return StringPrintf("Failed to restore property value, error: %s",
                             getErrorMsg(writeResult).c_str());
     }
@@ -2608,12 +2804,12 @@ std::string FakeVehicleHardware::dumpRestoreProperty(const std::vector<std::stri
 }
 
 std::string FakeVehicleHardware::dumpInjectEvent(const std::vector<std::string>& options) {
-    if (auto result = checkArgumentsSize(options, 3); !result.ok()) {
+    if (auto result = checkArgumentsSize(options, 3); !result.has_value()) {
         return getErrorMsg(result);
     }
 
     auto parseResult = parsePropOptions(options);
-    if (!parseResult.ok()) {
+    if (!parseResult.has_value()) {
         return getErrorMsg(parseResult);
     }
     VehiclePropValue prop = std::move(parseResult.value());
@@ -2661,7 +2857,7 @@ StatusCode FakeVehicleHardware::subscribe(SubscribeOptions options) {
     int32_t propId = options.propId;
 
     auto configResult = mServerSidePropStore->getPropConfig(propId);
-    if (!configResult.ok()) {
+    if (!configResult.has_value()) {
         ALOGE("subscribe: property: %" PRId32 " is not supported", propId);
         return StatusCode::INVALID_ARG;
     }
@@ -2917,7 +3113,7 @@ bool FakeVehicleHardware::loadPropConfigsFromDir(
         std::string filePath = dirPath + "/" + std::string(f->d_name);
         ALOGI("loading properties from %s", filePath.c_str());
         auto result = mLoader.loadPropConfig(filePath);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             ALOGE("failed to load config file: %s, error: %s", filePath.c_str(),
                   result.error().message().c_str());
             continue;

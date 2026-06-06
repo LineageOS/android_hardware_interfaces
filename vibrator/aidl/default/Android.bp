@@ -8,15 +8,23 @@ package {
     default_applicable_licenses: ["hardware_interfaces_license"],
 }
 
+vibrator_example_impl_libs = [
+    "libbase",
+    "libbinder_ndk",
+    "libfmq",
+    "libutils",
+    "libcutils",
+    "android.hardware.vibrator-V5-ndk",
+    "android.hardware.common-V2-ndk",
+    "android.hardware.common.fmq-V1-ndk",
+    "android.media.audio.common.types-V5-ndk",
+]
+
 cc_library_static {
     name: "libvibratorexampleimpl",
     vendor_available: true,
     host_supported: true,
-    shared_libs: [
-        "libbase",
-        "libbinder_ndk",
-        "android.hardware.vibrator-V4-ndk",
-    ],
+    shared_libs: vibrator_example_impl_libs,
     export_include_dirs: ["include"],
     srcs: [
         "VibrationSession.cpp",
@@ -47,11 +55,7 @@ cc_binary {
     init_rc: ["vibrator-default.rc"],
     vintf_fragments: ["android.hardware.vibrator.xml"],
     vendor: true,
-    shared_libs: [
-        "libbase",
-        "libbinder_ndk",
-        "android.hardware.vibrator-V4-ndk",
-    ],
+    shared_libs: vibrator_example_impl_libs,
     static_libs: [
         "libvibratorexampleimpl",
     ],
@@ -63,10 +67,20 @@ cc_fuzz {
     host_supported: true,
     defaults: ["service_fuzzer_defaults"],
     static_libs: [
-        "android.hardware.vibrator-V4-ndk",
-        "liblog",
         "libvibratorexampleimpl",
     ],
+    target: {
+        android: {
+            shared_libs: vibrator_example_impl_libs + [
+                "liblog",
+            ],
+        },
+        host: {
+            static_libs: vibrator_example_impl_libs + [
+                "liblog",
+            ],
+        },
+    },
     srcs: ["fuzzer.cpp"],
     fuzz_config: {
         cc: [

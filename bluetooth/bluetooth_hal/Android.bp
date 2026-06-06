@@ -13,6 +13,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// ################################################################################
+// # Defaults
+// ################################################################################
 cc_defaults {
     name: "libbluetooth_hal_defaults",
     srcs: [
@@ -29,12 +32,15 @@ cc_defaults {
         "-Wall",
         "-Werror",
     ],
-    local_include_dirs: ["include/public/"],
+    include_dirs: [
+        "hardware/interfaces/bluetooth/bluetooth_hal/include/public/",
+    ],
     header_libs: [
         "libeigen",
     ],
     whole_static_libs: [
         "hal_proto_lib",
+        "libbluetooth_hal_flags_c_lib",
     ],
     static_libs: [
         "libbluetooth_offload_hal",
@@ -48,9 +54,9 @@ cc_defaults {
         "libprotobuf-cpp-full",
         "server_configurable_flags",
         "libaconfig_storage_read_api_cc",
+        "liblog",
         "android.hardware.bluetooth-V1-ndk",
         "android.hardware.bluetooth.finder-V1-ndk",
-        "android.hardware.bluetooth.ranging-V1-ndk",
     ],
     conlyflags: [
         "-std=c99",
@@ -76,12 +82,17 @@ cc_defaults {
     ],
 }
 
+// ################################################################################
+// # FileGroups
+// ################################################################################
 filegroup {
     name: "hal_common_srcs",
     srcs: [
         "bluetooth_hal.cc",
         "bluetooth_hci.cc",
         "hci_router.cc",
+        "hci_router_interface.cc",
+        "hci_router_async.cc",
         "hci_router_client.cc",
         "hci_router_client_agent.cc",
         "hci_proxy_aidl.cc",
@@ -101,7 +112,6 @@ filegroup {
 filegroup {
     name: "hal_debug_srcs",
     srcs: [
-        "debug/bluetooth_activity.cc",
         "debug/bluetooth_activities.cc",
         "debug/debug_central.cc",
         "debug/debug_client.cc",
@@ -124,21 +134,20 @@ filegroup {
         "bqr/bqr_link_quality_event_v6.cc",
         "bqr/bqr_link_quality_event_v7.cc",
         "bqr/bqr_root_inflammation_event.cc",
+        "bqr/bqr_offload_event.cc",
+        "bqr/bqr_advance_rf_stats_event.cc",
+        "bqr/bqr_advance_rf_stats_event_v7.cc",
+        "bqr/bqr_energy_monitoring_event.cc",
+        "bqr/bqr_energy_monitoring_event_v6.cc",
+        "bqr/bqr_energy_monitoring_event_v7.cc",
     ],
 }
 
 filegroup {
     name: "hal_extension_srcs",
     srcs: [
-        "extensions/cs/bluetooth_channel_sounding.cc",
-        "extensions/cs/bluetooth_channel_sounding_handler.cc",
-        "extensions/cs/bluetooth_channel_sounding_session.cc",
-        "extensions/cs/bluetooth_channel_sounding_util.cc",
-        "extensions/cs/bluetooth_channel_sounding_distance_estimator.cc",
-        "extensions/cs/bluetooth_channel_sounding_distance_estimator_interface.cc",
         "extensions/channel_avoidance/bluetooth_channel_avoidance_handler.cc",
         "extensions/ext/bluetooth_ext_handler.cc",
-        "extensions/finder/bluetooth_finder.cc",
         "extensions/finder/bluetooth_finder_handler.cc",
         "extensions/sar/bluetooth_sar_handler.cc",
         "extensions/thread/socket_processor.cc",
@@ -151,10 +160,34 @@ filegroup {
 }
 
 filegroup {
+    name: "hal_ranging_common_srcs",
+    srcs: [
+        "extensions/cs/bluetooth_channel_sounding_handler.cc",
+        "extensions/cs/bluetooth_channel_sounding_util.cc",
+        "extensions/cs/bluetooth_channel_sounding_distance_estimator.cc",
+    ],
+}
+
+filegroup {
+    name: "hal_ranging_v1_srcs",
+    srcs: [
+        "extensions/cs/bluetooth_channel_sounding_v1.cc",
+        "extensions/cs/bluetooth_channel_sounding_session_v1.cc",
+    ],
+}
+
+filegroup {
+    name: "hal_ranging_v2_srcs",
+    srcs: [
+        "extensions/cs/bluetooth_channel_sounding_v2.cc",
+        "extensions/cs/bluetooth_channel_sounding_session_v2.cc",
+    ],
+}
+
+filegroup {
     name: "hal_hwinit_srcs",
     srcs: [
         "chip/chip_provisioner.cc",
-        "chip/chip_provisioner_interface.cc",
         "chip/async_chip_provisioner.cc",
     ],
 }
@@ -171,6 +204,7 @@ filegroup {
         "util/power/wakelock.cc",
         "util/power/wakelock_watchdog.cc",
         "util/power/power_interface.cc",
+        "util/power/wakelock_logger.cc",
     ],
 }
 
@@ -179,8 +213,9 @@ filegroup {
     srcs: [
         "transport/device_control/uart_manager.cc",
         "transport/device_control/power_manager.cc",
-        "transport/transport_interface.cc",
+        "transport/transport_factory.cc",
         "transport/vendor_packet_validator.cc",
+        "transport/vendor_packet_validator_interface.cc",
         "transport/hci_packet_rescuer.cc",
         "transport/uart_h4/data_processor.cc",
         "transport/uart_h4/hci_packetizer.cc",
@@ -188,10 +223,30 @@ filegroup {
     ],
 }
 
+// ################################################################################
+// # Libraries
+// ################################################################################
+
 cc_library_static {
     name: "libbluetooth_hal",
     vendor_available: true,
     defaults: ["libbluetooth_hal_defaults"],
+    export_include_dirs: ["include/public"],
+}
+
+// These extension libraries should be included in whole_static_libs of the final binary
+// to ensure the constructor of the registrar is called.
+cc_library_static {
+    name: "libbluetooth_hal_finder",
+    vendor_available: true,
+    defaults: ["libbluetooth_hal_extension_defaults"],
+    srcs: [
+        "extensions/finder/bluetooth_finder.cc",
+    ],
+    shared_libs: [
+        "android.hardware.bluetooth.finder-V1-ndk",
+    ],
+    cflags: ["-DUSE_FINDER_V1"],
     export_include_dirs: ["include/public"],
 }
 
@@ -202,9 +257,10 @@ cc_library_static {
     srcs: [
         "extensions/sar/bluetooth_sar.cc",
     ],
-    static_libs: [
+    shared_libs: [
         "//hardware/google/interfaces:hardware.google.bluetooth.sar-V1-ndk",
     ],
+    cflags: ["-DUSE_SAR_V1"],
     export_include_dirs: ["include/public"],
 }
 
@@ -215,9 +271,10 @@ cc_library_static {
     srcs: [
         "extensions/ext/bluetooth_ext.cc",
     ],
-    static_libs: [
+    shared_libs: [
         "//hardware/google/interfaces:hardware.google.bluetooth.ext-V1-ndk",
     ],
+    cflags: ["-DUSE_EXT_V1"],
     export_include_dirs: ["include/public"],
 }
 
@@ -228,9 +285,24 @@ cc_library_static {
     srcs: [
         "extensions/ccc/bluetooth_ccc.cc",
     ],
-    static_libs: [
+    shared_libs: [
         "//hardware/google/interfaces:hardware.google.bluetooth.ccc-V1-ndk",
     ],
+    cflags: ["-DUSE_CCC_V1"],
+    export_include_dirs: ["include/public"],
+}
+
+cc_library_static {
+    name: "libbluetooth_hal_lmp_event",
+    vendor_available: true,
+    defaults: ["libbluetooth_hal_extension_defaults"],
+    srcs: [
+        "extensions/ccc/bluetooth_lmp_event.cc",
+    ],
+    shared_libs: [
+        "android.hardware.bluetooth.lmp_event-V1-ndk",
+    ],
+    cflags: ["-DUSE_CCC_V1"],
     export_include_dirs: ["include/public"],
 }
 
@@ -241,9 +313,42 @@ cc_library_static {
     srcs: [
         "extensions/channel_avoidance/bluetooth_channel_avoidance.cc",
     ],
-    static_libs: [
+    shared_libs: [
         "//hardware/google/interfaces:hardware.google.bluetooth.bt_channel_avoidance-V1-ndk",
     ],
+    cflags: ["-DUSE_CHANNEL_AVOIDANCE_V1"],
+    export_include_dirs: ["include/public"],
+}
+
+cc_library_static {
+    name: "libbluetooth_hal_ranging-V1",
+    vendor_available: true,
+    defaults: ["libbluetooth_hal_extension_defaults"],
+    srcs: [
+        ":hal_ranging_common_srcs",
+        ":hal_ranging_v1_srcs",
+    ],
+    cflags: ["-DUSE_RANGING_V1"],
+    shared_libs: [
+        "android.hardware.bluetooth.ranging-V1-ndk",
+    ],
+    export_shared_lib_headers: ["android.hardware.bluetooth.ranging-V1-ndk"],
+    export_include_dirs: ["include/public"],
+}
+
+cc_library_static {
+    name: "libbluetooth_hal_ranging-V2",
+    vendor_available: true,
+    defaults: ["libbluetooth_hal_extension_defaults"],
+    srcs: [
+        ":hal_ranging_common_srcs",
+        ":hal_ranging_v2_srcs",
+    ],
+    cflags: ["-DUSE_RANGING_V2"],
+    shared_libs: [
+        "android.hardware.bluetooth.ranging-V2-ndk",
+    ],
+    export_shared_lib_headers: ["android.hardware.bluetooth.ranging-V2-ndk"],
     export_include_dirs: ["include/public"],
 }
 
@@ -253,12 +358,19 @@ cc_library_headers {
     proprietary: true,
 }
 
+// ################################################################################
+// # Tests
+// ################################################################################
 cc_defaults {
     name: "bluetooth_hal_test_defaults",
     team: "trendy_team_bluetooth",
     test_suites: ["general-tests"],
     local_include_dirs: ["include/public"],
     cflags: ["-DUNIT_TEST"],
+    static_libs: [
+        "libaconfig_storage_read_api_cc",
+        "libbluetooth_hal_flags_c_lib_for_test",
+    ],
     host_supported: true,
 }
 
@@ -271,13 +383,17 @@ cc_test {
         "hci_router_client_test.cc",
         "hci_router_client.cc",
         "bluetooth_address_test.cc",
+        "util/worker_test.cc",
+        "util/time_queue_test.cc",
         ":test_mock_router_srcs",
+        ":test_mock_util_srcs",
     ],
     static_libs: [
         "libgmock",
     ],
     shared_libs: [
         "libbase",
+        "liblog",
     ],
 }
 
@@ -293,6 +409,7 @@ cc_test {
     ],
     shared_libs: [
         "libbase",
+        "liblog",
     ],
 }
 
@@ -302,14 +419,18 @@ cc_test {
     srcs: [
         "hci_router.cc",
         "hci_router_test.cc",
+        "hci_router_interface.cc",
+        "hci_router_interface_test.cc",
+        "hci_router_async.cc",
+        "hci_router_async_test.cc",
         "hci_router_client.cc",
         "extensions/thread/socket_processor.cc",
         "extensions/thread/thread_daemon.cc",
         "extensions/thread/thread_handler.cc",
-        "util/system_call_wrapper.cc",
         ":test_mock_transport_srcs",
         ":test_mock_util_srcs",
         ":test_mock_debug_srcs",
+        ":test_mock_hal_config_srcs",
         ":test_mock_router_client_agent_srcs",
     ],
     static_libs: [
@@ -317,6 +438,7 @@ cc_test {
     ],
     shared_libs: [
         "libbase",
+        "liblog",
     ],
 }
 
@@ -366,6 +488,7 @@ cc_test {
         "extensions/sar/bluetooth_sar_handler.cc",
         "extensions/sar/bluetooth_sar_handler_test.cc",
         ":test_mock_router_srcs",
+        ":test_mock_hal_config_srcs",
     ],
     static_libs: [
         "libgmock",
@@ -378,21 +501,19 @@ cc_test {
 cc_test {
     name: "bluetooth_hal_channel_sounding_test",
     defaults: ["bluetooth_hal_test_defaults"],
+    host_supported: false,
     srcs: [
         "hci_router_client.cc",
-        "extensions/cs/bluetooth_channel_sounding_session.cc",
-        "extensions/cs/bluetooth_channel_sounding_util.cc",
-        "extensions/cs/bluetooth_channel_sounding_handler.cc",
         "extensions/cs/bluetooth_channel_sounding_handler_test.cc",
-        "extensions/cs/bluetooth_channel_sounding_distance_estimator.cc",
-        "extensions/cs/bluetooth_channel_sounding_distance_estimator_interface.cc",
         ":test_mock_router_srcs",
         ":test_mock_util_srcs",
+        ":test_mock_cs_config_srcs",
     ],
     header_libs: [
         "libeigen",
     ],
     static_libs: [
+        "libbluetooth_hal_ranging-V1",
         "android.hardware.bluetooth-V1-ndk",
         "android.hardware.bluetooth.ranging-V1-ndk",
         "libgmock",
@@ -431,6 +552,7 @@ cc_test {
     srcs: [
         "extensions/thread/socket_processor.cc",
         "extensions/thread/socket_processor_test.cc",
+        ":test_mock_util_srcs",
     ],
     static_libs: [
         "libgmock",
@@ -447,6 +569,7 @@ cc_test {
         "extensions/thread/thread_daemon.cc",
         "extensions/thread/thread_daemon_test.cc",
         ":test_mock_thread_srcs",
+        ":test_mock_util_srcs",
     ],
     static_libs: [
         "libgmock",
@@ -468,6 +591,8 @@ cc_test {
         "extensions/ccc/bluetooth_ccc_timesync_event_test.cc",
         "extensions/ccc/bluetooth_ccc_timesync_command_test.cc",
         "extensions/ccc/bluetooth_ccc_handler_test.cc",
+        ":test_mock_util_srcs",
+        ":test_mock_hal_config_srcs",
     ],
     static_libs: [
         "libgmock",
@@ -509,6 +634,7 @@ cc_test {
     ],
     shared_libs: [
         "libbase",
+        "liblog",
         "libprotobuf-cpp-full",
     ],
 }
@@ -539,6 +665,7 @@ cc_test {
         "config/firmware_config_loader_test.cc",
         ":test_mock_util_srcs",
         ":test_mock_transport_srcs",
+        ":test_mock_hal_config_srcs",
     ],
     static_libs: [
         "libgmock",
@@ -554,11 +681,15 @@ cc_test {
     name: "bluetooth_hal_hci_packetizer_test",
     defaults: ["bluetooth_hal_test_defaults"],
     srcs: [
+        "util/logging.cc",
         "transport/vendor_packet_validator.cc",
+        "transport/vendor_packet_validator_interface.cc",
         "transport/hci_packet_rescuer.cc",
         "transport/uart_h4/hci_packetizer.cc",
         "transport/uart_h4/hci_packetizer_test.cc",
         ":test_mock_debug_srcs",
+        ":test_mock_router_srcs",
+        ":test_mock_hal_config_srcs",
     ],
     static_libs: [
         "libgmock",
@@ -572,7 +703,9 @@ cc_test {
     name: "bluetooth_hal_hci_packet_rescuer_test",
     defaults: ["bluetooth_hal_test_defaults"],
     srcs: [
+        "util/logging.cc",
         "transport/vendor_packet_validator.cc",
+        "transport/vendor_packet_validator_interface.cc",
         "transport/hci_packet_rescuer.cc",
         "transport/hci_packet_rescuer_test.cc",
         ":test_mock_debug_srcs",
@@ -586,32 +719,35 @@ cc_test {
 }
 
 cc_test {
-    name: "bluetooth_hal_transport_interface_test",
+    name: "bluetooth_hal_transport_factory_test",
     defaults: ["bluetooth_hal_test_defaults"],
     srcs: [
+        "util/logging.cc",
         "transport/device_control/uart_manager.cc",
         "transport/device_control/power_manager.cc",
-        "transport/transport_interface.cc",
-        "transport/transport_interface_test.cc",
+        "transport/transport_factory.cc",
+        "transport/transport_factory_test.cc",
         "transport/vendor_packet_validator.cc",
+        "transport/vendor_packet_validator_interface.cc",
         "transport/hci_packet_rescuer.cc",
         "transport/uart_h4/data_processor.cc",
         "transport/uart_h4/hci_packetizer.cc",
         "transport/uart_h4/transport_uart_h4.cc",
         "util/fd_watcher.cc",
-        "util/system_call_wrapper.cc",
         "util/timer_manager.cc",
         ":test_mock_util_srcs",
+        ":test_mock_router_srcs",
         ":test_mock_debug_srcs",
+        ":test_mock_hal_config_srcs",
     ],
     static_libs: [
         "libgmock",
         "hal_proto_lib",
-
     ],
     shared_libs: [
         "libbase",
         "libprotobuf-cpp-full",
+        "liblog",
     ],
 }
 
@@ -619,20 +755,22 @@ cc_test {
     name: "bluetooth_hal_transport_uart_h4_test",
     defaults: ["bluetooth_hal_test_defaults"],
     srcs: [
+        "util/logging.cc",
         "config/hal_config_loader.cc",
         "transport/device_control/uart_manager.cc",
         "transport/device_control/power_manager.cc",
-        "transport/transport_interface.cc",
+        "transport/transport_factory.cc",
         "transport/vendor_packet_validator.cc",
+        "transport/vendor_packet_validator_interface.cc",
         "transport/hci_packet_rescuer.cc",
         "transport/uart_h4/data_processor.cc",
         "transport/uart_h4/hci_packetizer.cc",
         "transport/uart_h4/transport_uart_h4.cc",
         "transport/uart_h4/transport_uart_h4_test.cc",
         "util/fd_watcher.cc",
-        "util/system_call_wrapper.cc",
         "util/timer_manager.cc",
         ":test_mock_util_srcs",
+        ":test_mock_router_srcs",
         ":test_mock_debug_srcs",
     ],
     static_libs: [
@@ -642,6 +780,7 @@ cc_test {
     shared_libs: [
         "libbase",
         "libprotobuf-cpp-full",
+        "liblog",
     ],
 }
 
@@ -649,12 +788,37 @@ cc_test {
     name: "bluetooth_hal_data_processor_test",
     defaults: ["bluetooth_hal_test_defaults"],
     srcs: [
+        "util/logging.cc",
         "transport/vendor_packet_validator.cc",
+        "transport/vendor_packet_validator_interface.cc",
         "transport/hci_packet_rescuer.cc",
         "transport/uart_h4/hci_packetizer.cc",
         "transport/uart_h4/data_processor.cc",
         "transport/uart_h4/data_processor_test.cc",
         "util/fd_watcher.cc",
+        ":test_mock_debug_srcs",
+        ":test_mock_hal_config_srcs",
+        ":test_mock_router_srcs",
+        ":test_mock_util_srcs",
+    ],
+    static_libs: [
+        "libgmock",
+    ],
+    shared_libs: [
+        "libbase",
+        "liblog",
+    ],
+}
+
+cc_test {
+    name: "bluetooth_hal_wakelock_watchdog_test",
+    defaults: ["bluetooth_hal_test_defaults"],
+    srcs: [
+        "util/power/wakelock_watchdog.cc",
+        "util/power/wakelock_watchdog_test.cc",
+        "util/timer_manager.cc",
+        "util/logging.cc",
+        ":test_mock_util_srcs",
         ":test_mock_debug_srcs",
     ],
     static_libs: [
@@ -662,6 +826,7 @@ cc_test {
     ],
     shared_libs: [
         "libbase",
+        "liblog",
     ],
 }
 
@@ -681,6 +846,8 @@ cc_test {
     name: "bluetooth_hal_bqr_test",
     defaults: ["bluetooth_hal_test_defaults"],
     srcs: [
+        "bqr/bqr_handler.cc",
+        "bqr/bqr_handler_test.cc",
         "bqr/bqr_event.cc",
         "bqr/bqr_event_test.cc",
         "bqr/bqr_link_quality_event.cc",
@@ -692,9 +859,46 @@ cc_test {
         "bqr/bqr_link_quality_event_test.cc",
         "bqr/bqr_root_inflammation_event.cc",
         "bqr/bqr_root_inflammation_event_test.cc",
+        "bqr/bqr_offload_event.cc",
+        "bqr/bqr_offload_event_test.cc",
+        "bqr/bqr_advance_rf_stats_event.cc",
+        "bqr/bqr_advance_rf_stats_event_v7.cc",
+        "bqr/bqr_advance_rf_stats_event_test.cc",
+        "bqr/bqr_energy_monitoring_event.cc",
+        "bqr/bqr_energy_monitoring_event_v6.cc",
+        "bqr/bqr_energy_monitoring_event_v7.cc",
+        "bqr/bqr_energy_monitoring_event_test.cc",
+        "hci_router_client.cc",
+        ":test_mock_router_srcs",
+        ":test_mock_debug_srcs",
+    ],
+    static_libs: [
+        "libgmock",
     ],
     shared_libs: [
         "libbase",
+    ],
+}
+
+cc_test {
+    name: "bluetooth_hal_chip_provisioner_test",
+    defaults: ["bluetooth_hal_test_defaults"],
+    srcs: [
+        "chip/chip_provisioner.cc",
+        "chip/chip_provisioner_test.cc",
+        "hci_router_client.cc",
+        ":test_mock_router_srcs",
+        ":test_mock_util_srcs",
+        ":test_mock_hal_config_srcs",
+        ":test_mock_firmware_config_srcs",
+    ],
+    static_libs: [
+        "libgmock",
+        "hal_proto_lib",
+    ],
+    shared_libs: [
+        "libbase",
+        "libprotobuf-cpp-full",
     ],
 }
 
@@ -710,8 +914,11 @@ cc_test {
     ],
     static_libs: [
         "libgmock",
+        "libbluetooth_hal_flags_c_lib_for_test",
     ],
     shared_libs: [
         "libbase",
+        "libaconfig_storage_read_api_cc",
+        "liblog",
     ],
 }

@@ -20,12 +20,11 @@
 #include "radio_config_utils.h"
 #include "radio_sim_utils.h"
 
-#define WAIT_TIMEOUT_PERIOD 75
-
 sim::CardStatus cardStatus = {};
 config::SimSlotStatus slotStatus = {};
 int serial = 0;
 int count_ = 0;
+std::set<int> receivedSerials;
 
 int GetRandomSerialNumber() {
     return rand();
@@ -148,6 +147,7 @@ void RadioServiceTest::SetUp() {
           ::testing::UnitTest::GetInstance()->current_test_info()->name());
     count_ = 0;
     serial = -1;
+    receivedSerials.clear();
 }
 
 void RadioServiceTest::TearDown() {
@@ -162,27 +162,43 @@ void RadioServiceTest::TearDown() {
  */
 void RadioServiceTest::notify(int receivedSerial) {
     std::lock_guard<std::mutex> lock(mtx_);
+    receivedSerials.insert(receivedSerial);
     if (serial == receivedSerial) {
         count_++;
-        cv_.notify_one();
     }
+    cv_.notify_all();
 }
 
 /*
- * Wait till the response message is notified or till WAIT_TIMEOUT_PERIOD.
+ * Wait till the response message is notified or till timeout_seconds.
  */
-std::cv_status RadioServiceTest::wait() {
+std::cv_status RadioServiceTest::wait(int timeout_seconds) {
     std::unique_lock<std::mutex> lock(mtx_);
     std::cv_status status = std::cv_status::no_timeout;
     auto now = std::chrono::system_clock::now();
     while (count_ == 0) {
-        status = cv_.wait_until(lock, now + std::chrono::seconds(WAIT_TIMEOUT_PERIOD));
+        status = cv_.wait_until(lock, now + std::chrono::seconds(timeout_seconds));
         if (status == std::cv_status::timeout) {
             return status;
         }
     }
     count_--;
     return status;
+}
+
+/*
+ * Wait till the response message with targetSerial is notified or till timeout_seconds.
+ */
+std::cv_status RadioServiceTest::waitFor(int targetSerial, int timeout_seconds) {
+    std::unique_lock<std::mutex> lock(mtx_);
+    auto now = std::chrono::system_clock::now();
+    while (receivedSerials.find(targetSerial) == receivedSerials.end()) {
+        std::cv_status status = cv_.wait_until(lock, now + std::chrono::seconds(timeout_seconds));
+        if (status == std::cv_status::timeout) {
+            return status;
+        }
+    }
+    return std::cv_status::no_timeout;
 }
 
 /**

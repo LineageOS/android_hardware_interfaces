@@ -48,6 +48,11 @@ aidl_interface {
         },
         ndk: {
             gen_trace: true,
+            apex_available: [
+                "//apex_available:platform",
+                "com.android.wifi",
+            ],
+            min_sdk_version: "30",
         },
         cpp: {
             enabled: false,
@@ -73,7 +78,11 @@ aidl_interface {
             version: "4",
             imports: ["android.hardware.wifi.common-V2"],
         },
+        {
+            version: "5",
+            imports: ["android.hardware.wifi.common-V2"],
+        },
 
     ],
-    frozen: false,
+    frozen: true,
 }

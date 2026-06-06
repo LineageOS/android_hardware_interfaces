@@ -82,6 +82,16 @@ public:
     bool postSend(
             BufferId bufferId, ConnectionId receiver,
             TransactionId *transactionId, int64_t *timestampMs);
+
+    BufferPoolStatus updateCache(
+            const std::shared_ptr<BufferPoolData> &buffer,
+            const std::shared_ptr<BufferPoolCacheKey> &key,
+            const std::shared_ptr<BufferPoolCachedItem> &item);
+
+    BufferPoolStatus getCache(
+            const std::shared_ptr<BufferPoolData> &buffer,
+            const std::shared_ptr<BufferPoolCacheKey> &key,
+            std::shared_ptr<BufferPoolCachedItem>* _Nonnull item);
 private:
 
     bool postReceive(
@@ -184,6 +194,9 @@ struct BufferPoolClient::Impl::BlockPoolDataDtor {
 };
 
 struct BufferPoolClient::Impl::ClientBuffer {
+public:
+    typedef std::map<std::shared_ptr<BufferPoolCacheKey>,
+            std::shared_ptr<BufferPoolCachedItem>> CACHED_ITEMS;
 private:
     int64_t mExpireMs;
     bool mHasCache;
@@ -192,15 +205,24 @@ private:
     native_handle_t *mHandle;
     std::weak_ptr<BufferPoolData> mCache;
 
+    // This is application specific cached items, for performance improvement.
+    std::shared_ptr<CACHED_ITEMS> mCachedItems;
+
     void updateExpire() {
         mExpireMs = ::android::elapsedRealtime() + kCacheTtlMs;
     }
 
 public:
     ClientBuffer(
-            ConnectionId connectionId, BufferId id, native_handle_t *handle)
+            ConnectionId connectionId, BufferId id,
+            native_handle_t *handle, std::shared_ptr<CACHED_ITEMS> cachedItems = nullptr)
             : mHasCache(false), mConnectionId(connectionId),
               mId(id), mHandle(handle) {
+        if (!cachedItems) {
+            mCachedItems = std::make_shared<CACHED_ITEMS>();
+        } else {
+            mCachedItems = cachedItems;
+        }
         mExpireMs = ::android::elapsedRealtime() + kCacheTtlMs;
     }
 
@@ -267,6 +289,49 @@ public:
         }
         return false;
     }
+
+    std::shared_ptr<CACHED_ITEMS> getAllCachedItems() {
+        return mCachedItems;
+    }
+
+    void updateCachedItem(
+            const std::shared_ptr<BufferPoolData> &buffer,
+            const std::shared_ptr<BufferPoolCacheKey> &key,
+            const std::shared_ptr<BufferPoolCachedItem> &item) {
+        if (!mHasCache) {
+            return;
+        } else {
+            std::shared_ptr<BufferPoolData> cache = mCache.lock();
+            if (!cache || cache != buffer) {
+                return;
+            }
+        }
+        if (!item) {
+            mCachedItems->erase(key);
+        } else {
+            mCachedItems->insert_or_assign(key, item);
+        }
+    }
+
+    bool getCachedItem(
+            const std::shared_ptr<BufferPoolData> &buffer,
+            const std::shared_ptr<BufferPoolCacheKey> &key,
+            std::shared_ptr<BufferPoolCachedItem>* _Nonnull item) {
+        if (!mHasCache) {
+            return false;
+        } else {
+            std::shared_ptr<BufferPoolData> cache = mCache.lock();
+            if (!cache || cache != buffer) {
+                return false;
+            }
+        }
+        auto it = mCachedItems->find(key);
+        if (it == mCachedItems->end()) {
+            return false;
+        }
+        *item = it->second;
+        return true;
+    }
 };
 
 BufferPoolClient::Impl::Impl(const std::shared_ptr<Accessor> &accessor,
@@ -288,6 +353,16 @@ BufferPoolClient::Impl::Impl(const std::shared_ptr<Accessor> &accessor,
                 mReleasing.mStatusChannel->isValid() &&
                 mInvalidationListener &&
                 mInvalidationListener->isValid();
+        if (!mValid) {
+            ALOGE("Failed to initialize BufferPoolClient (local): "
+                  "statusChannel=%d, statusChannelValid=%d, listener=%d, listenerValid=%d",
+                  mReleasing.mStatusChannel != nullptr,
+                  mReleasing.mStatusChannel ? mReleasing.mStatusChannel->isValid() : false,
+                  mInvalidationListener != nullptr,
+                  mInvalidationListener ? mInvalidationListener->isValid() : false);
+        }
+    } else {
+        ALOGE("Accessor connect failed: %d", (int)status);
     }
 }
 
@@ -309,7 +384,16 @@ BufferPoolClient::Impl::Impl(const std::shared_ptr<IAccessor> &accessor,
             mReleasing.mStatusChannel = std::move(channel);
             mInvalidationListener = std::move(observer);
             valid = true;
+        } else {
+            ALOGE("Failed to initialize BufferPoolClient (remote): "
+                  "channel=%d, channelValid=%d, observer=%d, observerValid=%d",
+                  channel != nullptr,
+                  channel ? channel->isValid() : false,
+                  observer != nullptr,
+                  observer ? observer->isValid() : false);
         }
+    } else {
+        ALOGE("Remote accessor(%d) connect failed", (bool)accessor);
     }
     mValid = valid;
 }
@@ -365,12 +449,14 @@ BufferPoolStatus BufferPoolClient::Impl::allocate(
             syncReleased();
             evictCaches();
             auto cacheIt = mCache.mBuffers.find(bufferId);
+            std::shared_ptr<ClientBuffer::CACHED_ITEMS> cachedItems;
             if (cacheIt != mCache.mBuffers.end()) {
                 // TODO: verify it is recycled. (not having active ref)
+                cachedItems = cacheIt->second->getAllCachedItems();
                 mCache.mBuffers.erase(cacheIt);
             }
             auto clientBuffer = std::make_unique<ClientBuffer>(
-                    mConnectionId, bufferId, handle);
+                    mConnectionId, bufferId, handle, cachedItems);
             if (clientBuffer) {
                 auto result = mCache.mBuffers.insert(std::make_pair(
                         bufferId, std::move(clientBuffer)));
@@ -525,6 +611,40 @@ bool BufferPoolClient::Impl::postSend(
         trySyncFromRemote();
     }
     return ret;
+}
+
+BufferPoolStatus BufferPoolClient::Impl::updateCache(
+        const std::shared_ptr<BufferPoolData> &buffer,
+        const std::shared_ptr<BufferPoolCacheKey> &key,
+        const std::shared_ptr<BufferPoolCachedItem> &item) {
+    BufferId id = buffer->mId;
+    {
+        std::lock_guard<std::mutex> lock(mCache.mLock);
+        auto bufferIt = mCache.mBuffers.find(id);
+        if (bufferIt == mCache.mBuffers.end()) {
+            return ResultStatus::CRITICAL_ERROR;
+        }
+        bufferIt->second->updateCachedItem(buffer, key, item);
+    }
+    return ResultStatus::OK;
+}
+
+BufferPoolStatus BufferPoolClient::Impl::getCache(
+        const std::shared_ptr<BufferPoolData> &buffer,
+        const std::shared_ptr<BufferPoolCacheKey> &key,
+        std::shared_ptr<BufferPoolCachedItem>* _Nonnull item) {
+    BufferId id = buffer->mId;
+    {
+        std::lock_guard<std::mutex> lock(mCache.mLock);
+        auto bufferIt = mCache.mBuffers.find(id);
+        if (bufferIt == mCache.mBuffers.end()) {
+            return ResultStatus::CRITICAL_ERROR;
+        }
+        if(!bufferIt->second->getCachedItem(buffer, key, item)) {
+            return ResultStatus::NOT_FOUND;
+        }
+    }
+    return ResultStatus::OK;
 }
 
 bool BufferPoolClient::Impl::postReceive(
@@ -777,11 +897,13 @@ BufferPoolStatus BufferPoolClient::Impl::fetchBufferHandle(
 BufferPoolClient::BufferPoolClient(const std::shared_ptr<Accessor> &accessor,
                                    const std::shared_ptr<IObserver> &observer) {
     mImpl = std::make_shared<Impl>(accessor, observer);
+    mKey = ~0;
 }
 
 BufferPoolClient::BufferPoolClient(const std::shared_ptr<IAccessor> &accessor,
                                    const std::shared_ptr<IObserver> &observer) {
     mImpl = std::make_shared<Impl>(accessor, observer);
+    mKey = ~0;
 }
 
 BufferPoolClient::~BufferPoolClient() {
@@ -794,6 +916,14 @@ bool BufferPoolClient::isValid() {
 
 bool BufferPoolClient::isLocal() {
     return mImpl && mImpl->isLocal();
+}
+
+void BufferPoolClient::setKey(uint32_t key) {
+    mKey = key;
+}
+
+uint32_t BufferPoolClient::getKey() {
+    return mKey;
 }
 
 bool BufferPoolClient::isActive(int64_t *lastTransactionMs, bool clearCache) {
@@ -861,6 +991,26 @@ BufferPoolStatus BufferPoolClient::postSend(
         bool result = mImpl->postSend(
                 buffer->mId, receiverId, transactionId, timestampMs);
         return result ? ResultStatus::OK : ResultStatus::CRITICAL_ERROR;
+    }
+    return ResultStatus::CRITICAL_ERROR;
+}
+
+BufferPoolStatus BufferPoolClient::updateCache(
+        const std::shared_ptr<BufferPoolData> &buffer,
+        const std::shared_ptr<BufferPoolCacheKey> &key,
+        const std::shared_ptr<BufferPoolCachedItem> &item) {
+    if (isValid()) {
+        return mImpl->updateCache(buffer, key, item);
+    }
+    return ResultStatus::CRITICAL_ERROR;
+}
+
+BufferPoolStatus BufferPoolClient::getCache(
+        const std::shared_ptr<BufferPoolData> &buffer,
+        const std::shared_ptr<BufferPoolCacheKey> &key,
+        std::shared_ptr<BufferPoolCachedItem> *item) {
+    if (isValid() && item) {
+        return mImpl->getCache(buffer, key, item);
     }
     return ResultStatus::CRITICAL_ERROR;
 }

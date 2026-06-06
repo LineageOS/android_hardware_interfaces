@@ -32,7 +32,7 @@ aidl_interface {
         "android/hardware/audio/sounddose/ISoundDoseFactory.aidl",
     ],
     imports: [
-        latest_android_hardware_audio_core_sounddose,
+        system_android_hardware_audio_core_sounddose,
     ],
     backend: {
         // The C++ backend is disabled transitively due to use by core audio HAL.
@@ -56,6 +56,10 @@ aidl_interface {
             version: "3",
             imports: ["android.hardware.audio.core.sounddose-V3"],
         },
+        {
+            version: "4",
+            imports: ["android.hardware.audio.core.sounddose-V4"],
+        },
 
         // IMPORTANT: Update latest_android_hardware_audio_sounddose every time you
         // add the latest frozen version to versions_with_info
@@ -63,12 +67,30 @@ aidl_interface {
     frozen: true,
 }
 
+// DEPRECATED: Do not use directly. Will not be updated.
+// Use system_android_hardware_audio_sounddose_... for system modules
+// or latest_android_hardware_audio_sounddose_... defaults for vendor modules instead.
+latest_android_hardware_audio_sounddose = "android.hardware.audio.sounddose-V4"
 // Note: This should always be one version ahead of the last frozen version
-latest_android_hardware_audio_sounddose = "android.hardware.audio.sounddose-V3"
+system_android_hardware_audio_sounddose = "android.hardware.audio.sounddose-V4"
 
 // Modules that depend on android.hardware.audio.sounddose directly can include
 // the following cc_defaults to avoid explicitly managing dependency versions
 // across many scattered files.
+cc_defaults {
+    name: "system_android_hardware_audio_sounddose_ndk_shared",
+    shared_libs: [
+        system_android_hardware_audio_sounddose + "-ndk",
+    ],
+}
+
+cc_defaults {
+    name: "system_android_hardware_audio_sounddose_ndk_static",
+    static_libs: [
+        system_android_hardware_audio_sounddose + "-ndk",
+    ],
+}
+
 cc_defaults {
     name: "latest_android_hardware_audio_sounddose_ndk_shared",
     shared_libs: [

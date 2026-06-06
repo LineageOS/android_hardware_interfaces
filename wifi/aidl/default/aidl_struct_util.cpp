@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+#include <aidl/android/hardware/wifi/NanPeriodicRangingInterval.h>
 #include <android-base/logging.h>
 #include <utils/SystemClock.h>
+#include <iomanip>
 
 #include "aidl_struct_util.h"
 
@@ -1820,6 +1822,8 @@ bool convertAidlNanPublishRequestToLegacy(const NanPublishRequest& aidl_request,
             (aidl_request.baseConfigs.securityConfig.securityType != NanDataPathSecurityType::OPEN)
                     ? legacy_hal::NAN_DP_CONFIG_SECURITY
                     : legacy_hal::NAN_DP_CONFIG_NO_SECURITY;
+    legacy_request->sdea_params.gtk_protection =
+            aidl_request.baseConfigs.securityConfig.requiresEnhancedFrameProtection ? 1 : 0;
 
     legacy_request->sdea_params.ranging_state = aidl_request.baseConfigs.rangingRequired
                                                         ? legacy_hal::NAN_RANGING_ENABLE
@@ -1955,6 +1959,8 @@ bool convertAidlNanSubscribeRequestToLegacy(const NanSubscribeRequest& aidl_requ
             (aidl_request.baseConfigs.securityConfig.securityType != NanDataPathSecurityType::OPEN)
                     ? legacy_hal::NAN_DP_CONFIG_SECURITY
                     : legacy_hal::NAN_DP_CONFIG_NO_SECURITY;
+    legacy_request->sdea_params.gtk_protection =
+            aidl_request.baseConfigs.securityConfig.requiresEnhancedFrameProtection ? 1 : 0;
     legacy_request->sdea_params.ranging_state = aidl_request.baseConfigs.rangingRequired
                                                         ? legacy_hal::NAN_RANGING_ENABLE
                                                         : legacy_hal::NAN_RANGING_DISABLE;
@@ -2252,6 +2258,56 @@ bool convertLegacyNanResponseHeaderToAidl(const legacy_hal::NanResponseMsg& lega
     return true;
 }
 
+static inline int32_t convertLegacyNanPeriodicRangingIntervalsToAidl(
+        NanPeriodicRangingIntervalMask legacy_intervals) {
+    int32_t aidl_bitmask = 0;
+    int32_t legacy_intervals_int = static_cast<int32_t>(legacy_intervals);
+
+    if (legacy_intervals_int & NAN_PERIODIC_RANGING_INTERVAL_128TU) {
+        aidl_bitmask |= static_cast<int32_t>(
+                aidl::android::hardware::wifi::NanPeriodicRangingInterval::INTERVAL_128TU);
+    }
+    if (legacy_intervals_int & NAN_PERIODIC_RANGING_INTERVAL_256TU) {
+        aidl_bitmask |= static_cast<int32_t>(
+                aidl::android::hardware::wifi::NanPeriodicRangingInterval::INTERVAL_256TU);
+    }
+    if (legacy_intervals_int & NAN_PERIODIC_RANGING_INTERVAL_512TU) {
+        aidl_bitmask |= static_cast<int32_t>(
+                aidl::android::hardware::wifi::NanPeriodicRangingInterval::INTERVAL_512TU);
+    }
+    if (legacy_intervals_int & NAN_PERIODIC_RANGING_INTERVAL_1024TU) {
+        aidl_bitmask |= static_cast<int32_t>(
+                aidl::android::hardware::wifi::NanPeriodicRangingInterval::INTERVAL_1024TU);
+    }
+    if (legacy_intervals_int & NAN_PERIODIC_RANGING_INTERVAL_2048TU) {
+        aidl_bitmask |= static_cast<int32_t>(
+                aidl::android::hardware::wifi::NanPeriodicRangingInterval::INTERVAL_2048TU);
+    }
+    if (legacy_intervals_int & NAN_PERIODIC_RANGING_INTERVAL_4096TU) {
+        aidl_bitmask |= static_cast<int32_t>(
+                aidl::android::hardware::wifi::NanPeriodicRangingInterval::INTERVAL_4096TU);
+    }
+    if (legacy_intervals_int & NAN_PERIODIC_RANGING_INTERVAL_8192TU) {
+        aidl_bitmask |= static_cast<int32_t>(
+                aidl::android::hardware::wifi::NanPeriodicRangingInterval::INTERVAL_8192TU);
+    }
+
+    // Check for any bits set in legacy_intervals that are not part of the known C enum values
+    int32_t all_known_legacy_bits =
+            NAN_PERIODIC_RANGING_INTERVAL_128TU | NAN_PERIODIC_RANGING_INTERVAL_256TU |
+            NAN_PERIODIC_RANGING_INTERVAL_512TU | NAN_PERIODIC_RANGING_INTERVAL_1024TU |
+            NAN_PERIODIC_RANGING_INTERVAL_2048TU | NAN_PERIODIC_RANGING_INTERVAL_4096TU |
+            NAN_PERIODIC_RANGING_INTERVAL_8192TU;
+
+    int32_t unknown_bits = legacy_intervals_int & ~all_known_legacy_bits;
+    if (unknown_bits != 0) {
+        LOG(ERROR) << "Unknown bits set in supportedPeriodicRangingIntervals from HAL: 0x"
+                   << std::hex << unknown_bits;
+    }
+
+    return aidl_bitmask;
+}
+
 bool convertLegacyNanCapabilitiesResponseToAidl(const legacy_hal::NanCapabilities& legacy_response,
                                                 NanCapabilities* aidl_response) {
     if (!aidl_response) {
@@ -2286,6 +2342,9 @@ bool convertLegacyNanCapabilitiesResponseToAidl(const legacy_hal::NanCapabilitie
     aidl_response->supportsPeriodicRanging = legacy_response.is_periodic_ranging_supported;
     aidl_response->maxSupportedBandwidth = convertLegacyRttBwToAidl(legacy_response.supported_bw);
     aidl_response->maxNumRxChainsSupported = legacy_response.num_rx_chains_supported;
+    aidl_response->supportedPeriodicRangingIntervals =
+            convertLegacyNanPeriodicRangingIntervalsToAidl(
+                    legacy_response.supported_periodic_ranging_intervals);
 
     return true;
 }
@@ -3648,10 +3707,20 @@ bool convertAidlNanBootstrappingInitiatorRequestToLegacy(
     legacy_request->request_bootstrapping_method =
             convertAidlBootstrappingMethodToLegacy(aidl_request.requestBootstrappingMethod);
     legacy_request->cookie_length = aidl_request.cookie.size();
-
     memcpy(legacy_request->cookie, aidl_request.cookie.data(), legacy_request->cookie_length);
     legacy_request->publish_subscribe_id = static_cast<uint8_t>(aidl_request.discoverySessionId);
     legacy_request->comeback = aidl_request.isComeback ? 0x1 : 0x0;
+    if (aidl_request.serviceSpecificInfo.has_value()) {
+        legacy_request->sdea_service_specific_info_len = aidl_request.serviceSpecificInfo->size();
+        if (legacy_request->sdea_service_specific_info_len >
+            NAN_MAX_SDEA_SERVICE_SPECIFIC_INFO_LEN) {
+            LOG(ERROR) << "convertAidlNanBootstrappingInitiatorRequestToLegacy: "
+                          "sdea_service_specific_info_len too large";
+            return false;
+        }
+        memcpy(legacy_request->sdea_service_specific_info, aidl_request.serviceSpecificInfo->data(),
+               legacy_request->sdea_service_specific_info_len);
+    }
 
     return true;
 }
@@ -3737,6 +3806,12 @@ bool convertLegacyNanBootstrappingRequestIndToAidl(
     aidl_ind->bootstrappingInstanceId = legacy_ind.bootstrapping_instance_id;
     aidl_ind->requestBootstrappingMethod =
             convertLegacyBootstrappingMethodToAidl(legacy_ind.request_bootstrapping_method);
+    if (legacy_ind.sdea_service_specific_info_len > 0 &&
+        legacy_ind.sdea_service_specific_info_len <= NAN_MAX_SDEA_SERVICE_SPECIFIC_INFO_LEN) {
+        aidl_ind->serviceSpecificInfo = std::vector<uint8_t>(
+                legacy_ind.sdea_service_specific_info,
+                legacy_ind.sdea_service_specific_info + legacy_ind.sdea_service_specific_info_len);
+    }
     return true;
 }
 

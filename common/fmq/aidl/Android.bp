@@ -25,7 +25,7 @@ aidl_interface {
             // There is no Java FMQ library, but we support the AIDL type
             // to allow subsets of interfaces that include it to be used in Java
             enabled: true,
-            sdk_version: "module_current",
+            sdk_version: "system_current",
         },
         cpp: {
             // FMQ is only supported for PODs with the cpp backend
@@ -42,6 +42,7 @@ aidl_interface {
             // FMQ is not supported in the rust backend, but we need this AIDL interface for
             // HardwareBuffer.
             enabled: true,
+            min_sdk_version: "35",
         },
     },
     frozen: true,
@@ -50,5 +51,10 @@ aidl_interface {
             version: "1",
             imports: ["android.hardware.common-V2"],
         },
+        {
+            version: "2",
+            imports: ["android.hardware.common-V2"],
+        },
+
     ],
 }

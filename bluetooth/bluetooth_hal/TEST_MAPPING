@@ -52,7 +52,7 @@
       "name": "bluetooth_hal_hci_packet_rescuer_test"
     },
     {
-      "name": "bluetooth_hal_transport_interface_test"
+      "name": "bluetooth_hal_transport_factory_test"
     },
     {
       "name": "bluetooth_hal_transport_uart_h4_test"
@@ -68,6 +68,12 @@
     },
     {
       "name": "bluetooth_hal_bluetooth_activities_test"
+    },
+    {
+      "name": "bluetooth_hal_chip_provisioner_test"
+    },
+    {
+      "name": "libbluetooth_hal_rust_test"
     }
   ]
 }

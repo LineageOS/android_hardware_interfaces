@@ -23,20 +23,20 @@ package {
     default_applicable_licenses: ["hardware_interfaces_license"],
 }
 
-cc_library {
-    name: "libkeymint_support",
+cc_defaults {
+    name: "libkeymint_support_defaults",
     vendor_available: true,
     cflags: [
         "-Wall",
-        "-Wextra",
         "-Werror",
-        "-DKEYMINT_HAL_V4",
+        "-Wextra",
     ],
     srcs: [
         "attestation_record.cpp",
         "authorization_set.cpp",
-        "keymint_utils.cpp",
         "key_param_output.cpp",
+        "keymint_utils.cpp",
+        "openssl_utils.cpp",
     ],
     export_include_dirs: [
         "include",
@@ -44,43 +44,51 @@ cc_library {
     header_libs: [
         "libhardware_headers",
     ],
-    defaults: [
-        "keymint_use_latest_hal_aidl_ndk_shared",
-    ],
     shared_libs: [
         "libbase",
         "libcrypto",
-        "libutils",
         "libhardware",
+        "libutils",
+    ],
+}
+
+// KeyMint support library, including support for the latest version of the HAL.
+//
+// Clients of the library should define the same flags when including header
+// files to ensure that all the entrypoints needed for supporting the latest
+// version are declared.
+cc_library {
+    name: "libkeymint_support",
+    cflags: [
+        "-DKEYMINT_HAL_V4",
+        "-DKEYMINT_HAL_V5",
+    ],
+    defaults: [
+        "keymint_use_latest_hal_aidl_ndk_shared",
+        "libkeymint_support_defaults",
+    ],
+}
+
+cc_library {
+    name: "libkeymint_support_V4",
+    cflags: [
+        "-DKEYMINT_HAL_V4",
+    ],
+    defaults: [
+        "libkeymint_support_defaults",
+    ],
+    shared_libs: [
+        "android.hardware.security.keymint-V4-ndk",
     ],
 }
 
 cc_library {
     name: "libkeymint_support_V3",
-    vendor_available: true,
-    cflags: [
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-    ],
-    srcs: [
-        "attestation_record.cpp",
-        "authorization_set.cpp",
-        "keymint_utils.cpp",
-        "key_param_output.cpp",
-    ],
-    export_include_dirs: [
-        "include",
-    ],
-    header_libs: [
-        "libhardware_headers",
+    defaults: [
+        "libkeymint_support_defaults",
     ],
     shared_libs: [
         "android.hardware.security.keymint-V3-ndk",
-        "libbase",
-        "libcrypto",
-        "libutils",
-        "libhardware",
     ],
 }
 
@@ -108,14 +116,13 @@ cc_library {
         "libcppbor",
         "libcppcose_rkp",
         "libcrypto",
-        "libkeymaster_portable",
         "libjsoncpp",
+        "libkeymaster_portable",
     ],
 }
 
 cc_test {
     name: "libkeymint_remote_prov_support_test",
-    cpp_std: "c++20",
     srcs: ["remote_prov_utils_test.cpp"],
     static_libs: [
         "android.hardware.security.rkp-V3-ndk",

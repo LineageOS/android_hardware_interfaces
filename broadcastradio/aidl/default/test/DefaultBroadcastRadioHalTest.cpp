@@ -19,6 +19,8 @@
 #include <BroadcastRadio.h>
 #include <VirtualRadio.h>
 #include <broadcastradio-utils-aidl/Utils.h>
+#include <broadcastradio-utils-aidl/UtilsV2.h>
+#include <resources.h>
 
 #include <android-base/logging.h>
 #include <gtest/gtest.h>
@@ -177,6 +179,16 @@ TEST_F(DefaultBroadcastRadioHalTest, GetAmFmRegionConfig) {
     EXPECT_EQ(config.fmRds, AmFmRegionConfig::RDS);
 }
 
+TEST_F(DefaultBroadcastRadioHalTest, GetAmFmRegionConfigFromDabRadio) {
+    const VirtualRadio& dabRadioMock = VirtualRadio::getDabRadio();
+    auto dabRadioHal = ::ndk::SharedRefBase::make<BroadcastRadio>(dabRadioMock);
+    AmFmRegionConfig config;
+
+    auto halResult = dabRadioHal->getAmFmRegionConfig(/* full= */ false, &config);
+
+    ASSERT_EQ(halResult.getServiceSpecificError(), utils::resultToInt(Result::NOT_SUPPORTED));
+}
+
 TEST_F(DefaultBroadcastRadioHalTest, GetAmFmRegionConfigWithFullBand) {
     AmFmRegionConfig config;
 
@@ -188,10 +200,20 @@ TEST_F(DefaultBroadcastRadioHalTest, GetAmFmRegionConfigWithFullBand) {
     EXPECT_EQ(config.fmRds, AmFmRegionConfig::RDS | AmFmRegionConfig::RBDS);
 }
 
-TEST_F(DefaultBroadcastRadioHalTest, GetDabRegionConfig) {
+TEST_F(DefaultBroadcastRadioHalTest, GetDabRegionConfigFromAmFmRadio) {
     vector<DabTableEntry> config;
 
     auto halResult = mBroadcastRadioHal->getDabRegionConfig(&config);
+
+    ASSERT_EQ(halResult.getServiceSpecificError(), utils::resultToInt(Result::NOT_SUPPORTED));
+}
+
+TEST_F(DefaultBroadcastRadioHalTest, GetDabRegionConfigFromDabRadio) {
+    const VirtualRadio& dabRadioMock = VirtualRadio::getDabRadio();
+    auto dabRadioHal = ::ndk::SharedRefBase::make<BroadcastRadio>(dabRadioMock);
+    vector<DabTableEntry> config;
+
+    auto halResult = dabRadioHal->getDabRegionConfig(&config);
 
     ASSERT_TRUE(halResult.isOk());
     ASSERT_FALSE(config.empty());
@@ -204,6 +226,39 @@ TEST_F(DefaultBroadcastRadioHalTest, GetImage) {
 
     ASSERT_TRUE(halResult.isOk());
     ASSERT_TRUE(img.empty());
+}
+
+TEST_F(DefaultBroadcastRadioHalTest, UpdateAndGetImage) {
+    // hex data for a tiny 1x1 image or just some arbitrary bytes
+    const char* args[] = {"--updateImage", "123", "deadbeef"};
+    binder_status_t dumpResult = mBroadcastRadioHal->dump(-1, args, 3);
+    ASSERT_EQ(dumpResult, STATUS_OK);
+
+    vector<uint8_t> img;
+    auto halResult = mBroadcastRadioHal->getImage(123, &img);
+
+    ASSERT_TRUE(halResult.isOk());
+    ASSERT_FALSE(img.empty());
+    std::vector<uint8_t> expected = {0xde, 0xad, 0xbe, 0xef};
+    EXPECT_EQ(img, expected);
+}
+
+TEST_F(DefaultBroadcastRadioHalTest, UpdateImageInvalidArguments) {
+    const char* argsInvalidNum[] = {"--updateImage", "123"};
+    binder_status_t dumpResult = mBroadcastRadioHal->dump(-1, argsInvalidNum, 2);
+    ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
+
+    const char* argsInvalidId[] = {"--updateImage", "not_an_int", "deadbeef"};
+    dumpResult = mBroadcastRadioHal->dump(-1, argsInvalidId, 3);
+    ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
+
+    const char* argsInvalidHex[] = {"--updateImage", "123", "deadbee"};
+    dumpResult = mBroadcastRadioHal->dump(-1, argsInvalidHex, 3);
+    ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
+
+    const char* argsInvalidHexChars[] = {"--updateImage", "123", "deadbeez"};
+    dumpResult = mBroadcastRadioHal->dump(-1, argsInvalidHexChars, 3);
+    ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
 }
 
 TEST_F(DefaultBroadcastRadioHalTest, GetProperties) {
@@ -263,6 +318,27 @@ TEST_F(DefaultBroadcastRadioHalTest, TuneWithHdSelectorInProgramList) {
 
     ASSERT_TRUE(halResult.isOk());
     verifyUpdatedProgramInfo(kFmHdFreq1Sel2);
+}
+
+TEST_F(DefaultBroadcastRadioHalTest, HdRadioMetadata) {
+    ASSERT_TRUE(mBroadcastRadioHal->setTunerCallback(mTunerCallback).isOk());
+    mTunerCallback->reset();
+
+    auto halResult = mBroadcastRadioHal->tune(kFmHdFreq1Sel1);
+
+    ASSERT_TRUE(halResult.isOk());
+    ASSERT_TRUE(mTunerCallback->waitOnCurrentProgramInfoChangedCallback());
+    ProgramInfo info = mTunerCallback->getCurrentProgramInfo();
+
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::songAlbum).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::genre).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::hdStationNameShort).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::hdStationNameLong).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::commentShortDescription).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::commentActualText).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::commercial).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::ufids).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::hdSubChannelsAvailable).has_value());
 }
 
 TEST_F(DefaultBroadcastRadioHalTest, TuneWitFrequencyOfHdProgramInProgramList) {

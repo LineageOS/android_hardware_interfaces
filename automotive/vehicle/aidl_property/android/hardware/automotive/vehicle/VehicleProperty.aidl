@@ -5023,7 +5023,16 @@ enum VehicleProperty {
     /**
      * Headlights State
      *
-     * Return the current state of headlights.
+     * This property represents the combined state of the low beam and Daytime Running Lights (DRL).
+     *
+     * The state must be determined as follows:
+     *   VehicleLightState#ON: Low beams are on (DRL state doesn't matter).
+     *   VehicleLightState#DAYTIME_RUNNING: Low beams are off and DRL is on.
+     *   VehicleLightState#OFF: Both low beams and DRL are off.
+     *
+     * This property does not include the state of high beams or fog lights. Use
+     * HIGH_BEAM_LIGHTS_STATE for high beam state and FOG_LIGHTS_STATE or {FRONT_FOG_LIGHTS_STATE,
+     * REAR_FOG_LIGHTS_STATE} for fog light state.
      *
      * For the global area ID (0), the VehicleAreaConfig#supportedEnumValues array must be defined
      * unless all states in VehicleLightState are supported.
@@ -6351,9 +6360,9 @@ enum VehicleProperty {
             + 0x00400000, // VehiclePropertyGroup:SYSTEM,VehicleArea:GLOBAL,VehiclePropertyType:INT32
 
     /**
-     * EU's General security regulation compliance requirement.
+     * EU's General safety regulation compliance requirement.
      *
-     * Returns whether general security regulation compliance is required, if
+     * Returns whether general safety regulation compliance is required, if
      * so, what type of requirement.
      *
      * @change_mode VehiclePropertyChangeMode.STATIC

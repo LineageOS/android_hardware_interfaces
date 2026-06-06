@@ -43,10 +43,13 @@
 #include <aidl/android/hardware/audio/core/IModule.h>
 #include <aidl/android/hardware/audio/core/ITelephony.h>
 #include <aidl/android/hardware/audio/core/sounddose/ISoundDose.h>
+#include <aidl/android/media/audio/common/AudioGainMode.h>
 #include <aidl/android/media/audio/common/AudioIoFlags.h>
 #include <aidl/android/media/audio/common/AudioMMapPolicyInfo.h>
 #include <aidl/android/media/audio/common/AudioMMapPolicyType.h>
 #include <aidl/android/media/audio/common/AudioOutputFlags.h>
+#include <aidl/android/media/audio/common/FlushFromFrameAccuracy.h>
+#include <aidl/android/media/audio/common/FlushFromFrameSupport.h>
 #include <android-base/chrono_utils.h>
 #include <android/binder_enums.h>
 #include <audio_utils/Statistics.h>
@@ -59,10 +62,12 @@
 
 using namespace android;
 using aidl::android::hardware::audio::common::AudioOffloadMetadata;
+using aidl::android::hardware::audio::common::durationMsFromFrameCount;
 using aidl::android::hardware::audio::common::getChannelCount;
 using aidl::android::hardware::audio::common::hasMmapFlag;
 using aidl::android::hardware::audio::common::isAnyBitPositionFlagSet;
 using aidl::android::hardware::audio::common::isBitPositionFlagSet;
+using aidl::android::hardware::audio::common::isPcmFormat;
 using aidl::android::hardware::audio::common::isTelephonyDeviceType;
 using aidl::android::hardware::audio::common::isValidAudioMode;
 using aidl::android::hardware::audio::common::PlaybackTrackMetadata;
@@ -97,6 +102,7 @@ using aidl::android::media::audio::common::AudioEncapsulationMode;
 using aidl::android::media::audio::common::AudioFormatDescription;
 using aidl::android::media::audio::common::AudioFormatType;
 using aidl::android::media::audio::common::AudioGainConfig;
+using aidl::android::media::audio::common::AudioGainMode;
 using aidl::android::media::audio::common::AudioInputFlags;
 using aidl::android::media::audio::common::AudioIoFlags;
 using aidl::android::media::audio::common::AudioLatencyMode;
@@ -116,6 +122,8 @@ using aidl::android::media::audio::common::AudioSource;
 using aidl::android::media::audio::common::AudioUsage;
 using aidl::android::media::audio::common::Boolean;
 using aidl::android::media::audio::common::Float;
+using aidl::android::media::audio::common::FlushFromFrameAccuracy;
+using aidl::android::media::audio::common::FlushFromFrameSupport;
 using aidl::android::media::audio::common::Int;
 using aidl::android::media::audio::common::MicrophoneDynamicInfo;
 using aidl::android::media::audio::common::MicrophoneInfo;
@@ -233,47 +241,67 @@ AudioPort GenerateUniqueDeviceAddress(const AudioPort& port) {
 }
 
 static const AudioFormatDescription kApeFileAudioFormat = {.encoding = "audio/x-ape"};
+static const AudioFormatDescription kMp3FileAudioFormat = {.encoding = "audio/mpeg"};
 static const AudioChannelLayout kApeFileChannelMask =
+        AudioChannelLayout::make<AudioChannelLayout::layoutMask>(AudioChannelLayout::LAYOUT_MONO);
+static const AudioChannelLayout kMp3FileChannelMask =
         AudioChannelLayout::make<AudioChannelLayout::layoutMask>(AudioChannelLayout::LAYOUT_MONO);
 struct MediaFileInfo {
     std::string path;
     int32_t bps;
     int32_t durationMs;
 };
-static const std::map<AudioConfigBase, MediaFileInfo> kMediaFileDataInfos = {
+static const std::map<AudioConfigBase, std::vector<MediaFileInfo>> kMediaFileDataInfos = {
         {{44100, kApeFileChannelMask, kApeFileAudioFormat},
-         {"/data/local/tmp/sine882hz_44100_3s.ape", 217704, 3000}},
+         {{"/data/local/tmp/sine882hz_44100_3s.ape", 217704 /*bps*/, 3000 /*durationMs*/}}},
+        {{44100, kMp3FileChannelMask, kMp3FileAudioFormat},
+         {{"/data/local/tmp/sine882hz_44100_3s_id3v1.mp3", 320000 /*bps*/, 3000 /*durationMs*/},
+          {"/data/local/tmp/sine882hz_44100_3s_id3v2.mp3", 320000 /*bps*/, 3000 /*durationMs*/},
+          {"/data/local/tmp/sine882hz_44100_3s_id3v1_v2.mp3", 320000 /*bps*/, 3000 /*durationMs*/},
+          // The buffer size must be 22049 to induce the partial header/ID3v1 parsing condition.
+          {"/data/local/tmp/sine882hz_44100_3s_id3v1_v2_partialID3v1Tag.mp3", 320000 /*bps*/,
+           3000 /*durationMs*/},
+          {"/data/local/tmp/sine882hz_44100_3s_id3v2_partialHeader.mp3", 320000 /*bps*/,
+           3000 /*durationMs*/}}},
         {{48000, kApeFileChannelMask, kApeFileAudioFormat},
-         {"/data/local/tmp/sine960hz_48000_3s.ape", 236256, 3000}},
-};
+         {{"/data/local/tmp/sine960hz_48000_3s.ape", 236256 /*bps*/, 3000 /*durationMs*/}}},
+        {{48000, kMp3FileChannelMask, kMp3FileAudioFormat},
+         {{"/data/local/tmp/sine960hz_48000_3s_id3v1.mp3", 320000 /*bps*/, 3000 /*durationMs*/},
+          {"/data/local/tmp/sine960hz_48000_3s_id3v2.mp3", 320000 /*bps*/, 3000 /*durationMs*/},
+          {"/data/local/tmp/sine960hz_48000_3s_id3v1_v2.mp3", 320000 /*bps*/,
+           3000 /*durationMs*/}}}};
 
-std::optional<MediaFileInfo> getMediaFileInfoForConfig(const AudioConfigBase& config) {
+std::vector<MediaFileInfo> getMediaFileInfoForConfig(const AudioConfigBase& config) {
     const auto it = kMediaFileDataInfos.find(config);
     if (it != kMediaFileDataInfos.end()) return it->second;
-    return std::nullopt;
+    return {};
 }
 
-std::optional<MediaFileInfo> getMediaFileInfoForConfig(const AudioPortConfig& config) {
+std::vector<MediaFileInfo> getMediaFileInfoForConfig(const AudioPortConfig& config) {
     if (!config.sampleRate.has_value() || !config.format.has_value() ||
         !config.channelMask.has_value()) {
-        return std::nullopt;
+        return {};
     }
     return getMediaFileInfoForConfig(AudioConfigBase{
             config.sampleRate->value, config.channelMask.value(), config.format.value()});
 }
 
-std::optional<AudioOffloadInfo> generateOffloadInfoIfNeeded(const AudioPortConfig& portConfig) {
+std::optional<AudioOffloadInfo> generateOffloadInfoIfNeeded(
+        const AudioPortConfig& portConfig, const MediaFileInfo* fileInfo = nullptr) {
     if (portConfig.flags.has_value() &&
         portConfig.flags.value().getTag() == AudioIoFlags::Tag::output &&
         isBitPositionFlagSet(portConfig.flags.value().get<AudioIoFlags::Tag::output>(),
-                             AudioOutputFlags::COMPRESS_OFFLOAD)) {
+                             AudioOutputFlags::COMPRESS_OFFLOAD)
+            // TODO(b/453737884): Uncomment when AIDL and default impls gets updated
+            /*&& portConfig.format.has_value() &&
+              portConfig.format.value().type == AudioFormatType::NON_PCM*/) {
         AudioOffloadInfo offloadInfo;
         offloadInfo.base.sampleRate = portConfig.sampleRate.value().value;
         offloadInfo.base.channelMask = portConfig.channelMask.value();
         offloadInfo.base.format = portConfig.format.value();
-        if (auto info = getMediaFileInfoForConfig(portConfig); info.has_value()) {
-            offloadInfo.bitRatePerSecond = info->bps;
-            offloadInfo.durationUs = info->durationMs * 1000LL;
+        if (fileInfo != nullptr) {
+            offloadInfo.bitRatePerSecond = fileInfo->bps;
+            offloadInfo.durationUs = fileInfo->durationMs * 1000LL;
         } else {
             offloadInfo.bitRatePerSecond = 256000;                             // Arbitrary value.
             offloadInfo.durationUs = std::chrono::microseconds(1min).count();  // Arbitrary value.
@@ -373,7 +401,15 @@ class WithModuleParameter {
 class WithAudioPortConfig {
   public:
     WithAudioPortConfig() = default;
-    explicit WithAudioPortConfig(const AudioPortConfig& config) : mInitialConfig(config) {}
+    explicit WithAudioPortConfig(const AudioPortConfig& config) : mInitialConfig(config) {
+        static int32_t sHandleCounter = 100;  // Arbitrary base offset
+        if (mInitialConfig.ext.getTag() == AudioPortExt::Tag::mix) {
+            auto& mixExt = mInitialConfig.ext.template get<AudioPortExt::Tag::mix>();
+            if (mixExt.handle == 0) {
+                mixExt.handle = sHandleCounter++;
+            }
+        }
+    }
     WithAudioPortConfig(const WithAudioPortConfig&) = delete;
     WithAudioPortConfig& operator=(const WithAudioPortConfig&) = delete;
     ~WithAudioPortConfig() {
@@ -388,6 +424,9 @@ class WithAudioPortConfig {
         // allowed to provide an empty profiles list for attached devices.
         ASSERT_NO_FATAL_FAILURE(
                 SetUpImpl(module, mInitialConfig.ext.getTag() == AudioPortExt::Tag::device));
+    }
+    ScopedAStatus SetUpNoChecks(IModule* module) {
+        return SetUpImplNoChecks(module, mInitialConfig.ext.getTag() == AudioPortExt::Tag::device);
     }
     int32_t getId() const { return mConfig.id; }
     const AudioPortConfig& get() const { return mConfig; }
@@ -411,6 +450,27 @@ class WithAudioPortConfig {
         } else {
             mConfig = mInitialConfig;
         }
+    }
+    ScopedAStatus SetUpImplNoChecks(IModule* module, bool negotiate) {
+        if (mInitialConfig.id == 0) {
+            AudioPortConfig suggested;
+            bool applied = false;
+            RETURN_STATUS_IF_ERROR(
+                    module->setAudioPortConfig(mInitialConfig, &suggested, &applied));
+            if (!applied && negotiate) {
+                mInitialConfig = suggested;
+                return SetUpImplNoChecks(module, false);
+            } else {
+                if (!applied) {
+                    return ScopedAStatus::fromStatus(EX_ILLEGAL_ARGUMENT);
+                }
+                mConfig = suggested;
+                mModule = module;
+            }
+        } else {
+            mConfig = mInitialConfig;
+        }
+        return ScopedAStatus::ok();
     }
 
     AudioPortConfig mInitialConfig;
@@ -742,7 +802,8 @@ class StreamContext {
     typedef AidlMessageQueue<int8_t, SynchronizedReadWrite> DataMQ;
 
     explicit StreamContext(const StreamDescriptor& descriptor, const AudioConfigBase& config,
-                           AudioIoFlags flags)
+                           AudioIoFlags flags,
+                           FlushFromFrameSupport support = FlushFromFrameSupport::UNSUPPORTED)
         : mFrameSizeBytes(descriptor.frameSizeBytes),
           mConfig(config),
           mCommandMQ(new CommandMQ(descriptor.command)),
@@ -752,7 +813,8 @@ class StreamContext {
           mDataMQ(maybeCreateDataMQ(descriptor)),
           mIsMmapped(isMmapped(descriptor)),
           mMmapBurstSizeFrames(getMmapBurstSizeFrames(descriptor)),
-          mSharedMemoryFd(maybeGetMmapFd(descriptor)) {}
+          mSharedMemoryFd(maybeGetMmapFd(descriptor)),
+          mFlushFromFrameSupport(support) {}
     void checkIsValid() const {
         EXPECT_NE(0UL, mFrameSizeBytes);
         ASSERT_NE(nullptr, mCommandMQ);
@@ -782,6 +844,7 @@ class StreamContext {
     bool isMmapped() const { return mIsMmapped; }
     int32_t getMmapBurstSizeFrames() const { return mMmapBurstSizeFrames; }
     int getMmapFd() const { return mSharedMemoryFd; }
+    FlushFromFrameSupport getFlushFromFrameSupport() const { return mFlushFromFrameSupport; }
 
   private:
     static std::unique_ptr<DataMQ> maybeCreateDataMQ(const StreamDescriptor& descriptor) {
@@ -820,6 +883,7 @@ class StreamContext {
     const bool mIsMmapped;
     const int32_t mMmapBurstSizeFrames;
     const int32_t mSharedMemoryFd;  // owned by StreamDescriptor
+    const FlushFromFrameSupport mFlushFromFrameSupport;
 };
 
 struct StreamWorkerMethods {
@@ -981,6 +1045,10 @@ struct StateSequence {
 // thus "state" is the "from" state.
 using StateTransitionFrom = std::pair<StreamDescriptor::State, TransitionTrigger>;
 
+// Valid values are FlushFromFrameAccuracy::BEST_EFFORT(0) and
+// FlushFromFrameAccuracy::EXACT(1).
+static constexpr int kInvalidFlushFromFrameAccuracy = 2;
+
 static const StreamDescriptor::Command kGetStatusCommand =
         StreamDescriptor::Command::make<StreamDescriptor::Command::Tag::getStatus>(Void{});
 static const StreamDescriptor::Command kStartCommand =
@@ -1002,6 +1070,17 @@ static const StreamDescriptor::Command kPauseCommand =
         StreamDescriptor::Command::make<StreamDescriptor::Command::Tag::pause>(Void{});
 static const StreamDescriptor::Command kFlushCommand =
         StreamDescriptor::Command::make<StreamDescriptor::Command::Tag::flush>(Void{});
+static const StreamDescriptor::Command kFlushFromFrameBestEffortCommand =
+        StreamDescriptor::Command::make<StreamDescriptor::Command::Tag::flushFromFrame>(
+                static_cast<int>(FlushFromFrameAccuracy::BEST_EFFORT)
+                << StreamDescriptor::FLUSH_FROM_FRAME_POSITION_BITS);
+static const StreamDescriptor::Command kFlushFromFrameExactCommand =
+        StreamDescriptor::Command::make<StreamDescriptor::Command::Tag::flushFromFrame>(
+                static_cast<int>(FlushFromFrameAccuracy::EXACT)
+                << StreamDescriptor::FLUSH_FROM_FRAME_POSITION_BITS);
+static const StreamDescriptor::Command kInvalidFlushFromFrameCommand =
+        StreamDescriptor::Command::make<StreamDescriptor::Command::Tag::flushFromFrame>(
+                kInvalidFlushFromFrameAccuracy << StreamDescriptor::FLUSH_FROM_FRAME_POSITION_BITS);
 static const StreamEventReceiver::Event kTransferReadyEvent =
         StreamEventReceiver::Event::TransferReady;
 static const StreamEventReceiver::Event kDrainReadyEvent = StreamEventReceiver::Event::DrainReady;
@@ -1090,6 +1169,9 @@ struct StreamLogicDriver {
 };
 
 class StreamCommonLogic : public StreamLogic {
+  public:
+    void setMediaFilePath(const std::string& filePath) { mFilePath = filePath; }
+
   protected:
     StreamCommonLogic(const StreamContext& context, StreamLogicDriver* driver,
                       StreamWorkerMethods* stream, StreamEventReceiver* eventReceiver)
@@ -1104,9 +1186,10 @@ class StreamCommonLogic : public StreamLogic {
           mMmapBurstSleep(mIsMmapped ? static_cast<double>(context.getMmapBurstSizeFrames()) /
                                                context.getSampleRate()
                                      : 0.0),
-          mIsCompressOffload(context.getFlags().getTag() == AudioIoFlags::output &&
-                             isBitPositionFlagSet(context.getFlags().get<AudioIoFlags::output>(),
-                                                  AudioOutputFlags::COMPRESS_OFFLOAD)),
+          mIsOffload(context.getFlags().getTag() == AudioIoFlags::output &&
+                     isBitPositionFlagSet(context.getFlags().get<AudioIoFlags::output>(),
+                                          AudioOutputFlags::COMPRESS_OFFLOAD)),
+          mIsEncoded(context.getConfig().format.type == AudioFormatType::NON_PCM),
           mConfig(context.getConfig()) {}
     StreamContext::CommandMQ* getCommandMQ() const { return mCommandMQ; }
     const AudioConfigBase& getConfig() const { return mConfig; }
@@ -1115,13 +1198,14 @@ class StreamCommonLogic : public StreamLogic {
     StreamLogicDriver* getDriver() const { return mDriver; }
     StreamEventReceiver* getEventReceiver() const { return mEventReceiver; }
     int getSampleRate() const { return mConfig.sampleRate; }
-    bool isCompressOffload() const { return mIsCompressOffload; }
+    bool isOffload() const { return mIsOffload; }
+    bool isEncoded() const { return mIsEncoded; }
     bool isMmapped() const { return mIsMmapped; }
 
     std::string init() override {
         LOG(DEBUG) << __func__ << ": isMmapped? " << mIsMmapped << ", MmapBurstSleep "
-                   << mMmapBurstSleep << ", isCompressOffload? " << mIsCompressOffload << ", "
-                   << mConfig.toString();
+                   << mMmapBurstSleep << ", isOffload? " << mIsOffload << ", isEncoded? "
+                   << mIsEncoded << ", " << mConfig.toString();
         return "";
     }
     const std::vector<int64_t>& getBurstOccurrences() const { return mBurstOccurrences; }
@@ -1196,6 +1280,7 @@ class StreamCommonLogic : public StreamLogic {
     bool updateMmapSharedMemoryIfNeeded(StreamDescriptor::State state) {
         return isMmapped() ? mMmap.updateMmapSharedMemoryIfNeeded(state) : true;
     }
+    const std::string& getMediaFilePath() const { return mFilePath; }
 
   private:
     StreamContext::CommandMQ* mCommandMQ;
@@ -1209,8 +1294,10 @@ class StreamCommonLogic : public StreamLogic {
     int mLastEventSeq = StreamEventReceiver::kEventSeqInit;
     const bool mIsMmapped;
     const std::chrono::duration<double> mMmapBurstSleep;
-    const bool mIsCompressOffload;
+    const bool mIsOffload;
+    const bool mIsEncoded;
     const AudioConfigBase mConfig;
+    std::string mFilePath;
 };
 
 class StreamReaderLogic : public StreamCommonLogic {
@@ -1319,7 +1406,8 @@ class StreamWriterLogic : public StreamCommonLogic {
   public:
     StreamWriterLogic(const StreamContext& context, StreamLogicDriver* driver,
                       StreamWorkerMethods* stream, StreamEventReceiver* eventReceiver)
-        : StreamCommonLogic(context, driver, stream, eventReceiver) {}
+        : StreamCommonLogic(context, driver, stream, eventReceiver),
+          mFlushFromFrameSupport(context.getFlushFromFrameSupport()) {}
     // Should only be called after the worker has joined.
     using StreamCommonLogic::getBurstOccurrences;
     using StreamCommonLogic::getData;
@@ -1327,17 +1415,17 @@ class StreamWriterLogic : public StreamCommonLogic {
   protected:
     std::string init() override {
         if (auto status = StreamCommonLogic::init(); !status.empty()) return status;
-        if (isCompressOffload()) {
-            const auto info = getMediaFileInfoForConfig(getConfig());
-            if (info) {
-                mCompressedMedia.open(info->path, std::ios::in | std::ios::binary);
+        if (isEncoded()) {
+            auto filePath = getMediaFilePath();
+            if (!filePath.empty()) {
+                mCompressedMedia.open(filePath, std::ios::in | std::ios::binary);
                 if (!mCompressedMedia.is_open()) {
-                    return std::string("failed to open media file \"") + info->path + "\"";
+                    return std::string("failed to open media file \"") + filePath + "\"";
                 }
                 mCompressedMedia.seekg(0, mCompressedMedia.end);
                 mCompressedMediaSize = mCompressedMedia.tellg();
                 mCompressedMedia.seekg(0, mCompressedMedia.beg);
-                LOG(DEBUG) << __func__ << ": using media file \"" << info->path << "\", size "
+                LOG(DEBUG) << __func__ << ": using media file \"" << filePath << "\", size "
                            << mCompressedMediaSize << " bytes";
             }
         }
@@ -1357,31 +1445,29 @@ class StreamWriterLogic : public StreamCommonLogic {
             return Status::ABORT;
         }
         if (actualSize > 0) {
-            if (command.getTag() == StreamDescriptor::Command::burst) {
-                if (!isCompressOffload()) {
-                    fillData(mBurstIteration);
-                    if (mBurstIteration < std::numeric_limits<int8_t>::max()) {
-                        mBurstIteration++;
-                    } else {
-                        mBurstIteration = 0;
-                    }
+            // It's the 'burst' command.
+            if (!isEncoded()) {
+                fillData(mBurstIteration);
+                if (mBurstIteration < std::numeric_limits<int8_t>::max()) {
+                    mBurstIteration++;
                 } else {
-                    fillData(0);
-                    size_t size = std::min(static_cast<size_t>(actualSize),
-                                           mCompressedMediaSize - mCompressedMediaPos);
+                    mBurstIteration = 0;
+                }
+            } else {
+                fillData(0);
+                size_t size = std::min(static_cast<size_t>(actualSize),
+                                       mCompressedMediaSize - mCompressedMediaPos);
+                if (size > 0) {
                     loadData(mCompressedMedia, &size);
                     if (!mCompressedMedia.good()) {
                         LOG(ERROR) << __func__ << ": read failed";
                         return Status::ABORT;
                     }
                     LOG(DEBUG) << __func__ << ": read from file " << size << " bytes";
-                    mCompressedMediaPos += size;
-                    if (mCompressedMediaPos >= mCompressedMediaSize) {
-                        mCompressedMedia.seekg(0, mCompressedMedia.beg);
-                        mCompressedMediaPos = 0;
-                        LOG(DEBUG) << __func__ << ": rewound to the beginning of the file";
-                    }
+                } else {
+                    LOG(DEBUG) << __func__ << ": ran out of compressed data in the media file";
                 }
+                command.get<StreamDescriptor::Command::Tag::burst>() = size;
             }
             if (isMmapped() ? !writeDataToMmap() : !writeDataToMQ()) {
                 return Status::ABORT;
@@ -1407,7 +1493,7 @@ class StreamWriterLogic : public StreamCommonLogic {
         if (getDriver()->interceptRawReply(reply)) {
             return Status::CONTINUE;
         }
-        if (reply.status != STATUS_OK) {
+        if (reply.status != STATUS_OK && !ignoreFlushFromFrameReplyError(command, reply)) {
             LOG(ERROR) << __func__ << ": received error status: " << statusToString(reply.status);
             return Status::ABORT;
         }
@@ -1440,6 +1526,25 @@ class StreamWriterLogic : public StreamCommonLogic {
             LOG(ERROR) << __func__ << ": received invalid stream state: " << toString(reply.state);
             return Status::ABORT;
         }
+        if (isEncoded()) {
+            if (actualSize > 0) {  // 'burst' command.
+                if (const int32_t requested = command.get<StreamDescriptor::Command::Tag::burst>();
+                    reply.fmqByteCount < requested) {
+                    // Rewind back the file position to repeat sending unconsumed data next time.
+                    mCompressedMedia.seekg(reply.fmqByteCount - requested, mCompressedMedia.cur);
+                }
+                mCompressedMediaPos += reply.fmqByteCount;
+                if (mCompressedMediaPos > mCompressedMediaSize) {
+                    mCompressedMediaPos = mCompressedMediaSize;
+                }
+            }
+            if (command.getTag() == StreamDescriptor::Command::Tag::flush ||
+                command.getTag() == StreamDescriptor::Command::Tag::drain) {
+                mCompressedMedia.seekg(0, mCompressedMedia.beg);
+                mCompressedMediaPos = 0;
+                LOG(DEBUG) << __func__ << ": rewound to the beginning of the media file";
+            }
+        }
         if (getDriver()->processValidReply(reply)) {
             return updateMmapSharedMemoryIfNeeded(reply.state) ? Status::CONTINUE : Status::ABORT;
         }
@@ -1448,10 +1553,25 @@ class StreamWriterLogic : public StreamCommonLogic {
     }
 
   private:
+    bool ignoreFlushFromFrameReplyError(const StreamDescriptor::Command& command,
+                                        const StreamDescriptor::Reply& reply) {
+        if (command.getTag() != StreamDescriptor::Command::Tag::flushFromFrame) {
+            return false;
+        }
+        // Ignore the error the accuracy is EXACT and the HAL cannot flush from requested position.
+        return (mFlushFromFrameSupport == FlushFromFrameSupport::UNSUPPORTED &&
+                reply.status == STATUS_INVALID_OPERATION) ||
+               ((command.get<StreamDescriptor::Command::Tag::flushFromFrame>() >>
+                 StreamDescriptor::FLUSH_FROM_FRAME_POSITION_BITS) ==
+                        static_cast<int>(FlushFromFrameAccuracy::EXACT) &&
+                reply.status == STATUS_BAD_VALUE);
+    }
+
     int8_t mBurstIteration = 1;
     std::ifstream mCompressedMedia;
     size_t mCompressedMediaSize = 0;
     size_t mCompressedMediaPos = 0;
+    const FlushFromFrameSupport mFlushFromFrameSupport;
 };
 
 class DefaultStreamEventCallback
@@ -1493,24 +1613,30 @@ class DefaultStreamCallback : public ::aidl::android::hardware::audio::core::BnS
   public:
     // To avoid timing out the whole test suite in case no event is received
     // from the HAL, use a local timeout for event waiting.
-    // TODO: The timeout for 'onTransferReady' should depend on the buffer size.
-    static constexpr auto kEventTimeoutMs = std::chrono::milliseconds(3000);
+    static constexpr int32_t kDefaultEventTimeoutMs = 3000;
 
     StreamEventReceiver* getEventReceiver() { return this; }
     std::tuple<int, Event> getLastEvent() const override {
         std::lock_guard l(mLock);
         return getLastEvent_l();
     }
+    void updateCallbackTimeout(int timeoutMs) {
+        if (mEventTimeoutMs.count() != timeoutMs) {
+            LOG(DEBUG) << __func__ << ": " << timeoutMs << "ms";
+        }
+        mEventTimeoutMs = std::chrono::milliseconds(timeoutMs);
+    }
     std::tuple<int, Event> waitForEvent(int clientEventSeq) override {
         std::unique_lock l(mLock);
         android::base::ScopedLockAssertion lock_assertion(mLock);
         LOG(DEBUG) << __func__ << ": client " << clientEventSeq << ", last " << mLastEventSeq;
-        if (mCv.wait_for(l, kEventTimeoutMs, [&]() {
+        if (mCv.wait_for(l, mEventTimeoutMs, [&]() {
                 android::base::ScopedLockAssertion lock_assertion(mLock);
                 return clientEventSeq < mLastEventSeq;
             })) {
         } else {
-            LOG(WARNING) << __func__ << ": timed out waiting for an event";
+            LOG(WARNING) << __func__ << ": timed out waiting for an event (timeout "
+                         << mEventTimeoutMs.count() << ")";
             putLastEvent_l(Event::None);
         }
         return getLastEvent_l();
@@ -1532,6 +1658,7 @@ class DefaultStreamCallback : public ::aidl::android::hardware::audio::core::BnS
         mLastEvent = event;
     }
 
+    std::chrono::milliseconds mEventTimeoutMs = std::chrono::milliseconds(kDefaultEventTimeoutMs);
     mutable std::mutex mLock;
     std::condition_variable mCv;
     int mLastEventSeq GUARDED_BY(mLock) = kEventSeqInit;
@@ -1555,9 +1682,10 @@ class WithStream : public StreamWorkerMethods {
         std::shared_ptr<IStreamCommon> common;
         ndk::ScopedAStatus status = stream->getStreamCommon(&common);
         if (!status.isOk()) return status;
-        status = common->prepareToClose();
+        status = common->prepareToClose();  // An error here should not prevent calling 'close'.
+        ndk::ScopedAStatus closeStatus = common->close();
         if (!status.isOk()) return status;
-        return common->close();
+        return closeStatus;
     }
 
     WithStream() = default;
@@ -1577,13 +1705,26 @@ class WithStream : public StreamWorkerMethods {
     }
 
     void SetUpPortConfig(IModule* module) { ASSERT_NO_FATAL_FAILURE(mPortConfig.SetUp(module)); }
-    ScopedAStatus SetUpNoChecks(IModule* module, long bufferSizeFrames) {
-        return SetUpNoChecks(module, mPortConfig.get(), bufferSizeFrames);
+    ScopedAStatus SetUpPortConfigNoChecks(IModule* module) {
+        return mPortConfig.SetUpNoChecks(module);
+    }
+    ScopedAStatus SetUpNoChecks(IModule* module, long bufferSizeFrames,
+                                const MediaFileInfo* fileInfo = nullptr) {
+        return SetUpNoChecks(module, mPortConfig.get(), bufferSizeFrames, fileInfo);
     }
     ScopedAStatus SetUpNoChecks(IModule* module, const AudioPortConfig& portConfig,
-                                long bufferSizeFrames);
-    void SetUpStream(IModule* module, long bufferSizeFrames) {
-        ASSERT_IS_OK(SetUpNoChecks(module, bufferSizeFrames)) << "port config id " << getPortId();
+                                long bufferSizeFrames, const MediaFileInfo* fileInfo = nullptr);
+    ScopedAStatus FinishSetUpNoChecks() {
+        const auto& config = mPortConfig.get();
+        const AudioConfigBase cfg{config.sampleRate->value, *config.channelMask, *config.format};
+        mContext.emplace(mDescriptor, cfg, config.flags.value());
+        UpdateCallbackTimeout(*config.format, config.sampleRate->value);
+        return mStream->getInterfaceVersion(&mInterfaceVersion);
+    }
+    void SetUpStream(IModule* module, long bufferSizeFrames,
+                     const MediaFileInfo* fileInfo = nullptr) {
+        ASSERT_IS_OK(SetUpNoChecks(module, bufferSizeFrames, fileInfo))
+                << "port config id " << getPortId();
         ASSERT_NE(nullptr, mStream) << "port config id " << getPortId();
         EXPECT_GE(mDescriptor.bufferSizeFrames, bufferSizeFrames)
                 << "actual buffer size must be no less than requested";
@@ -1593,9 +1734,15 @@ class WithStream : public StreamWorkerMethods {
         ASSERT_TRUE(config.sampleRate.has_value());
         ASSERT_TRUE(config.flags.has_value());
         const AudioConfigBase cfg{config.sampleRate->value, *config.channelMask, *config.format};
-        mContext.emplace(mDescriptor, cfg, config.flags.value());
+        FlushFromFrameSupport flushFromFrameSupport = FlushFromFrameSupport::UNSUPPORTED;
+        if (auto status = module->getFlushFromFrameSupport(config, &flushFromFrameSupport);
+            !status.isOk()) {
+            EXPECT_STATUS_OR_UNKNOWN_TRANSACTION(EX_UNSUPPORTED_OPERATION, status);
+        }
+        mContext.emplace(mDescriptor, cfg, config.flags.value(), flushFromFrameSupport);
         ASSERT_NO_FATAL_FAILURE(mContext.value().checkIsValid());
         ASSERT_IS_OK(mStream->getInterfaceVersion(&mInterfaceVersion));
+        UpdateCallbackTimeout(*config.format, config.sampleRate->value);
     }
     void SetUp(IModule* module, long bufferSizeFrames) {
         ASSERT_NO_FATAL_FAILURE(SetUpPortConfig(module));
@@ -1634,7 +1781,9 @@ class WithStream : public StreamWorkerMethods {
                            << result.getMessage();
             }
         } else {
-            // TODO: Use common->createMmapBuffer after interface update.
+            ScopedAStatus status = common->createMmapBuffer(desc);
+            if (status.isOk()) return true;
+            LOG(ERROR) << __func__ << ": createMmapBuffer failed: " << status.getMessage();
         }
         return false;
     }
@@ -1659,6 +1808,18 @@ class WithStream : public StreamWorkerMethods {
     }
 
   private:
+    void UpdateCallbackTimeout(AudioFormatDescription format, int32_t sampleRate) {
+        // Since the HAL/HW implementation may have internal buffering, assume it's not
+        // larger than 4x + some allowance for notification delays due to system load.
+        static constexpr int kMaxHalInternalBuffers = 6;
+        if (isPcmFormat(format) && mStreamCallback) {
+            mStreamCallback->updateCallbackTimeout(
+                    std::max(DefaultStreamCallback::kDefaultEventTimeoutMs,
+                             durationMsFromFrameCount(mDescriptor.bufferSizeFrames, sampleRate) *
+                                     kMaxHalInternalBuffers));
+        }
+    }
+
     static constexpr const char* kCreateMmapBuffer = "aosp.createMmapBuffer";
 
     WithAudioPortConfig mPortConfig;
@@ -1698,7 +1859,8 @@ OpenInputStreamArguments fillInputStreamArgs(
 template <>
 ScopedAStatus WithStream<IStreamIn>::SetUpNoChecks(IModule* module,
                                                    const AudioPortConfig& portConfig,
-                                                   long bufferSizeFrames) {
+                                                   long bufferSizeFrames,
+                                                   [[maybe_unused]] const MediaFileInfo* fileInfo) {
     auto callback = ndk::SharedRefBase::make<DefaultStreamCallback>();
     OpenInputStreamArguments args = fillInputStreamArgs(portConfig, bufferSizeFrames, callback);
     aidl::android::hardware::audio::core::IModule::OpenInputStreamReturn ret;
@@ -1727,11 +1889,12 @@ SourceMetadata GenerateSourceMetadata(const AudioPortConfig& portConfig,
 
 OpenOutputStreamArguments fillOutputStreamArgs(
         const AudioPortConfig& portConfig, long bufferSizeFrames,
-        const std::shared_ptr<DefaultStreamCallback> outCallback = nullptr) {
+        const std::shared_ptr<DefaultStreamCallback> outCallback = nullptr,
+        const MediaFileInfo* fileInfo = nullptr) {
     OpenOutputStreamArguments args;
     args.portConfigId = portConfig.id;
     args.sourceMetadata = GenerateSourceMetadata(portConfig);
-    args.offloadInfo = generateOffloadInfoIfNeeded(portConfig);
+    args.offloadInfo = generateOffloadInfoIfNeeded(portConfig, fileInfo);
     args.bufferSizeFrames = bufferSizeFrames;
     if (outCallback != nullptr) {
         args.callback = outCallback;
@@ -1742,9 +1905,11 @@ OpenOutputStreamArguments fillOutputStreamArgs(
 template <>
 ScopedAStatus WithStream<IStreamOut>::SetUpNoChecks(IModule* module,
                                                     const AudioPortConfig& portConfig,
-                                                    long bufferSizeFrames) {
+                                                    long bufferSizeFrames,
+                                                    const MediaFileInfo* fileInfo) {
     auto callback = ndk::SharedRefBase::make<DefaultStreamCallback>();
-    OpenOutputStreamArguments args = fillOutputStreamArgs(portConfig, bufferSizeFrames, callback);
+    OpenOutputStreamArguments args =
+            fillOutputStreamArgs(portConfig, bufferSizeFrames, callback, fileInfo);
     aidl::android::hardware::audio::core::IModule::OpenOutputStreamReturn ret;
     ScopedAStatus status = module->openOutputStream(args, &ret);
     if (status.isOk()) {
@@ -1789,6 +1954,10 @@ class WithAudioPatch {
         ASSERT_NO_FATAL_FAILURE(mSrcPortConfig.SetUp(module));
         ASSERT_NO_FATAL_FAILURE(mSinkPortConfig.SetUp(module));
     }
+    ScopedAStatus SetUpPortConfigsNoChecks(IModule* module) {
+        RETURN_STATUS_IF_ERROR(mSrcPortConfig.SetUpNoChecks(module));
+        return mSinkPortConfig.SetUpNoChecks(module);
+    }
     ScopedAStatus SetUpNoChecks(IModule* module) {
         mModule = module;
         mPatch.sourcePortConfigIds = std::vector<int32_t>{mSrcPortConfig.getId()};
@@ -1832,6 +2001,59 @@ class WithAudioPatch {
     IModule* mModule = nullptr;
     AudioPatch mPatch;
 };
+
+using DeviceKey = std::pair<AudioDevice, std::string /*encoding*/>;
+class AudioCoreModuleDeviceFormats : public ::testing::Test {
+  protected:
+    void SetUp() override { mModuleNames = getAidlHalInstanceNames(IModule::descriptor); }
+
+    AudioHalBinderServiceUtil mBinderUtil;
+    std::vector<std::string> mModuleNames;
+};
+
+TEST_F(AudioCoreModuleDeviceFormats, CheckDeviceFormatUniquenessAcrossModules) {
+    std::map<DeviceKey, std::string /*module name*/> deviceEncodings;
+
+    for (const auto& moduleName : mModuleNames) {
+        const std::shared_ptr<IModule>& module =
+                IModule::fromBinder(mBinderUtil.connectToService(moduleName));
+        std::vector<AudioPort> ports;
+        ASSERT_IS_OK(module->getAudioPorts(&ports));
+        for (const auto& port : ports) {
+            if (port.ext.getTag() != AudioPortExt::Tag::device) continue;
+            const AudioPortDeviceExt& deviceExt = port.ext.get<AudioPortExt::Tag::device>();
+            const AudioDevice& device = deviceExt.device;
+
+            // Skipping the check for IN_HEADSET and IN_HEARING_AID type device ports as their
+            // encodings are not specified because they are derived from corresponding
+            // OUT_... device. CheckDevicePorts verifies that there is actually a matching OUT_...
+            // device.
+            if (device.type.type == AudioDeviceType::IN_HEADSET ||
+                device.type.type == AudioDeviceType::IN_HEARING_AID) {
+                continue;
+            }
+
+            if (deviceExt.encodedFormats.empty()) {
+                // Ensure that there is at most one fallback port across all HAL modules for each
+                // DeviceKey.
+                DeviceKey key = std::make_pair(device, "");
+                auto [it, inserted] = deviceEncodings.insert({key, moduleName});
+                EXPECT_TRUE(inserted) << "Multiple fallback ports for device " << device.toString()
+                                      << " found in " << it->second << " and " << moduleName;
+            } else {
+                // Ensure that encoded formats are unique across all HAL modules
+                for (const auto& format : deviceExt.encodedFormats) {
+                    DeviceKey key = std::make_pair(device, format.encoding);
+                    auto [it, inserted] = deviceEncodings.insert({key, moduleName});
+                    EXPECT_TRUE(inserted)
+                            << "Duplicate encoding " << format.encoding << " for device "
+                            << device.toString() << " found in modules " << it->second << " and "
+                            << moduleName;
+                }
+            }
+        }
+    }
+}
 
 TEST_P(AudioCoreModule, Published) {
     // SetUp must complete with no failures.
@@ -1968,6 +2190,23 @@ TEST_P(AudioCoreModule, CheckDevicePorts) {
                     << toString(speakerLayoutTag);
         }
     }
+
+    for (const auto& input : inputs) {
+        if (input.type.type == AudioDeviceType::IN_HEADSET) {
+            AudioDevice outputDevice = input;
+            outputDevice.type.type = AudioDeviceType::OUT_HEADSET;
+            EXPECT_EQ(1UL, outputs.count(outputDevice))
+                    << "For IN_HEADSET device " << input.toString()
+                    << " a matching OUT_HEADSET device not found.";
+        }
+        if (input.type.type == AudioDeviceType::IN_HEARING_AID) {
+            AudioDevice outputDevice = input;
+            outputDevice.type.type = AudioDeviceType::OUT_HEARING_AID;
+            EXPECT_EQ(1UL, outputs.count(outputDevice))
+                    << "For IN_HEARING_AID device " << input.toString()
+                    << " a matching OUT_HEARING_AID device not found.";
+        }
+    }
 }
 
 TEST_P(AudioCoreModule, CheckMixPorts) {
@@ -1987,6 +2226,14 @@ TEST_P(AudioCoreModule, CheckMixPorts) {
             EXPECT_GE(mixPort.maxOpenStreamCount, 0)
                     << "Primary mix port " << port.id << " can not have maxOpenStreamCount "
                     << mixPort.maxOpenStreamCount;
+        }
+        if (aidlVersion >= kAidlVersion4) {
+            std::set<AudioFormatDescription> formats;
+            for (const auto& profile : port.profiles) {
+                EXPECT_TRUE(formats.insert(profile.format).second /*inserted*/)
+                        << "Mix port " << port.id << " has duplicate profiles for format "
+                        << profile.format.toString();
+            }
         }
     }
 }
@@ -2514,6 +2761,33 @@ TEST_P(AudioCoreModule, ExternalDevicePortRoutes) {
         std::sort(routesAfter.begin(), routesAfter.end());
         EXPECT_EQ(routesBefore, routesAfter);
     }
+}
+
+TEST_P(AudioCoreModule, GetFlushFromFrameSupport) {
+    if (aidlVersion < kAidlVersion4) {
+        GTEST_SKIP() << "Current HAL version less than " << kAidlVersion4 << ". Skipping the test ";
+    }
+    AudioPortConfig portConfig;
+    portConfig.flags = std::nullopt;
+    portConfig.format = std::nullopt;
+    FlushFromFrameSupport support = FlushFromFrameSupport::UNSUPPORTED;
+    ndk::ScopedAStatus status = module->getFlushFromFrameSupport(portConfig, &support);
+    if (status.getExceptionCode() == EX_UNSUPPORTED_OPERATION) {
+        GTEST_SKIP() << "GetFlushFromFrameSupport is not supported";
+    }
+    ASSERT_STATUS(EX_ILLEGAL_ARGUMENT, module->getFlushFromFrameSupport(portConfig, &support))
+            << "when both flag and format are not specified";
+    auto outputFlags = AudioIoFlags::make<AudioIoFlags::output>(0);
+    portConfig.flags = outputFlags;
+    ASSERT_STATUS(EX_ILLEGAL_ARGUMENT, module->getFlushFromFrameSupport(portConfig, &support))
+            << "when format is not specified";
+    portConfig.flags = std::nullopt;
+    portConfig.format = AudioFormatDescription();
+    ASSERT_STATUS(EX_ILLEGAL_ARGUMENT, module->getFlushFromFrameSupport(portConfig, &support))
+            << "when flag is not specified";
+    portConfig.flags = outputFlags;
+    ASSERT_IS_OK(module->getFlushFromFrameSupport(portConfig, &support));
+    // No need to check 'support' value as the HAL is not mandatory to support it.
 }
 
 class RoutedPortsProfilesSnapshot {
@@ -3208,9 +3482,11 @@ class StreamLogicDriverInvalidCommand : public StreamLogicDriver {
         const size_t currentCommand = mNextCommand - 1;  // increased by getNextTrigger
         const bool isLastCommand = currentCommand == mCommands.size() - 1;
         // All but the last command should run correctly. The last command must return 'BAD_VALUE'
-        // status.
+        // status or 'INVALID_OPERATION' status if the command is 'flushFromFrame'.
         if ((!isLastCommand && reply.status != STATUS_OK) ||
-            (isLastCommand && reply.status != STATUS_BAD_VALUE)) {
+            (isLastCommand && reply.status != STATUS_BAD_VALUE &&
+             !(mCommands[currentCommand].getTag() == StreamDescriptor::Command::flushFromFrame &&
+               reply.status == STATUS_INVALID_OPERATION))) {
             std::string s = mCommands[currentCommand].toString();
             s.append(", ").append(statusToString(reply.status));
             mStatuses.push_back(std::move(s));
@@ -3260,6 +3536,80 @@ class StreamFixture {
         }
     }
 
+    void SetUpPortConfigForDevicePortWithConfig(
+            IModule* module, ModuleConfig* moduleConfig, const AudioPort& devicePort,
+            bool connectedOnly, const std::optional<AudioDeviceAddress>& connectionAddress,
+            const AudioPortConfig& audioConfig) {
+        std::optional<AudioPort> connectedDevicePort;
+        ASSERT_NO_FATAL_FAILURE(SetUpDevicePort(module, moduleConfig, {devicePort.id},
+                                                connectedOnly, &connectedDevicePort,
+                                                connectionAddress));
+        if (!connectedDevicePort.has_value()) {
+            mSkipTestReason = std::string("Device port id ")
+                                      .append(std::to_string(devicePort.id))
+                                      .append(" can not be set up");
+            return;
+        }
+        const auto mixPorts = moduleConfig->getRoutableMixPortsForDevicePort(
+                *connectedDevicePort, true /*connectedOnly*/);
+        std::optional<AudioPort> mixPort;
+        for (const auto& mp : mixPorts) {
+            // Note: flags are not checked because `audioConfig` may originate from a port of
+            // a different direction.
+            for (const auto& profile : mp.profiles) {
+                if (profile.format == audioConfig.format.value() &&
+                    std::find(profile.sampleRates.begin(), profile.sampleRates.end(),
+                              audioConfig.sampleRate->value) != profile.sampleRates.end() &&
+                    std::find(profile.channelMasks.begin(), profile.channelMasks.end(),
+                              audioConfig.channelMask.value()) != profile.channelMasks.end()) {
+                    mixPort = mp;
+                    break;
+                }
+            }
+        }
+        if (!mixPort.has_value()) {
+            mSkipTestReason = std::string("No routable mix ports supporting config ")
+                                      .append(audioConfig.toString())
+                                      .append(" found for device port id ")
+                                      .append(std::to_string(connectedDevicePort->id));
+            return;
+        }
+        auto mixPortConfig = moduleConfig->generateConfigForPort(*mixPort, audioConfig);
+        ASSERT_TRUE(mixPortConfig.has_value())
+                << "Failed to generate config for mix port id " << mixPort->toString()
+                << " from configuration " << audioConfig.toString();
+        ASSERT_NO_FATAL_FAILURE(
+                SetUpPortConfig(module, moduleConfig, *mixPortConfig, *connectedDevicePort));
+    }
+
+    ScopedAStatus SetUpPortConfigForDevicePortWithMismatchedConfigNoChecks(
+            IModule* module, ModuleConfig* moduleConfig, const AudioPort& devicePort,
+            bool connectedOnly, const std::optional<AudioDeviceAddress>& connectionAddress,
+            const AudioPortConfig& audioConfig) {
+        std::optional<AudioPort> connectedDevicePort;
+        RETURN_STATUS_IF_ERROR(SetUpDevicePortNoChecks(module, moduleConfig, {devicePort.id},
+                                                       connectedOnly, &connectedDevicePort,
+                                                       connectionAddress));
+        if (!connectedDevicePort.has_value()) {
+            mSkipTestReason = std::string("Device port id ")
+                                      .append(std::to_string(devicePort.id))
+                                      .append(" can not be set up");
+            return ScopedAStatus::ok();
+        }
+        auto mixPortConfig = moduleConfig->generateMismatchedConfigForPorts(
+                moduleConfig->getRoutableMixPortsForDevicePort(*connectedDevicePort,
+                                                               true /*connectedOnly*/),
+                audioConfig);
+        if (!mixPortConfig.has_value()) {
+            mSkipTestReason = std::string("Could not generate a non-matching config from ")
+                                      .append(audioConfig.toString())
+                                      .append(" for device port id ")
+                                      .append(std::to_string(connectedDevicePort->id));
+            return ScopedAStatus::ok();
+        }
+        return SetUpPortConfigNoChecks(module, moduleConfig, *mixPortConfig, *connectedDevicePort);
+    }
+
     void SetUpPortConfigForMixPortOrConfig(
             IModule* module, ModuleConfig* moduleConfig, const AudioPort& initialMixPort,
             bool connectedOnly, const std::optional<AudioPortConfig>& mixPortConfig = {}) {
@@ -3292,6 +3642,16 @@ class StreamFixture {
                 << "Unable to generate port config for mix port " << mixPort.toString();
         ASSERT_NO_FATAL_FAILURE(SetUpPortConfig(module, moduleConfig, *mixPortConfig, devicePort));
     }
+    ScopedAStatus SetUpPortConfigNoChecks(IModule* module, ModuleConfig* moduleConfig,
+                                          const AudioPortConfig& mixPortConfig,
+                                          const AudioPort& devicePort) {
+        RETURN_STATUS_IF_ERROR(SetUpPatchNoChecks(module, moduleConfig, mixPortConfig, devicePort));
+        if (!mSkipTestReason.empty()) {
+            return ScopedAStatus::ok();
+        }
+        mStream = std::make_unique<WithStream<Stream>>(mMixPortConfig->get());
+        return mStream->SetUpPortConfigNoChecks(module);
+    }
     void SetUpPortConfig(IModule* module, ModuleConfig* moduleConfig,
                          const AudioPortConfig& mixPortConfig, const AudioPort& devicePort) {
         ASSERT_NO_FATAL_FAILURE(SetUpPatch(module, moduleConfig, mixPortConfig, devicePort));
@@ -3302,8 +3662,9 @@ class StreamFixture {
     ScopedAStatus SetUpStreamNoChecks(IModule* module) {
         return mStream->SetUpNoChecks(module, getMinimumStreamBufferSizeFrames());
     }
-    void SetUpStream(IModule* module) {
-        ASSERT_NO_FATAL_FAILURE(mStream->SetUpStream(module, getMinimumStreamBufferSizeFrames()));
+    void SetUpStream(IModule* module, const MediaFileInfo* fileInfo = nullptr) {
+        ASSERT_NO_FATAL_FAILURE(
+                mStream->SetUpStream(module, getMinimumStreamBufferSizeFrames(), fileInfo));
     }
 
     void SetUpStreamForDevicePort(
@@ -3314,6 +3675,34 @@ class StreamFixture {
                                                              connectedOnly, connectionAddress));
         if (!mSkipTestReason.empty()) return;
         ASSERT_NO_FATAL_FAILURE(SetUpStream(module));
+    }
+    void SetUpStreamForDevicePortForNewMixPortConfig(
+            IModule* module, ModuleConfig* moduleConfig, const AudioPort& devicePort,
+            bool connectedOnly = false,
+            const std::optional<AudioDeviceAddress>& connectionAddress = std::nullopt) {
+        ASSERT_NO_FATAL_FAILURE(SetUpPortConfigForDevicePort(module, moduleConfig, devicePort,
+                                                             connectedOnly, connectionAddress));
+        if (!mSkipTestReason.empty()) return;
+        ASSERT_NO_FATAL_FAILURE(SetUpStream(module));
+    }
+    void SetUpStreamForDevicePortWithConfig(
+            IModule* module, ModuleConfig* moduleConfig, const AudioPort& devicePort,
+            bool connectedOnly, const std::optional<AudioDeviceAddress>& connectionAddress,
+            const AudioPortConfig& audioConfig) {
+        ASSERT_NO_FATAL_FAILURE(SetUpPortConfigForDevicePortWithConfig(
+                module, moduleConfig, devicePort, connectedOnly, connectionAddress, audioConfig));
+        if (!mSkipTestReason.empty()) return;
+        ASSERT_NO_FATAL_FAILURE(SetUpStream(module));
+    }
+    ScopedAStatus SetUpStreamForDevicePortWithMismatchedConfigNoChecks(
+            IModule* module, ModuleConfig* moduleConfig, const AudioPort& devicePort,
+            bool connectedOnly, const std::optional<AudioDeviceAddress>& connectionAddress,
+            const AudioPortConfig& audioConfig) {
+        RETURN_STATUS_IF_ERROR(SetUpPortConfigForDevicePortWithMismatchedConfigNoChecks(
+                module, moduleConfig, devicePort, connectedOnly, connectionAddress, audioConfig));
+        if (!mSkipTestReason.empty()) return ScopedAStatus::ok();
+        RETURN_STATUS_IF_ERROR(SetUpStreamNoChecks(module));
+        return mStream->FinishSetUpNoChecks();
     }
     void SetUpStreamForAnyMixPort(IModule* module, ModuleConfig* moduleConfig,
                                   bool connectedOnly = false) {
@@ -3335,7 +3724,8 @@ class StreamFixture {
         ASSERT_NO_FATAL_FAILURE(SetUpStream(module));
     }
     void SetUpStreamForMixPortConfig(IModule* module, ModuleConfig* moduleConfig,
-                                     const AudioPortConfig& mixPortConfig) {
+                                     const AudioPortConfig& mixPortConfig,
+                                     const MediaFileInfo* fileInfo = nullptr) {
         // Since mix port configs may change after connecting an external device,
         // only connected device ports are considered.
         constexpr bool connectedOnly = true;
@@ -3345,7 +3735,7 @@ class StreamFixture {
         ASSERT_NO_FATAL_FAILURE(SetUpPortConfigForMixPortOrConfig(module, moduleConfig, *mixPortIt,
                                                                   connectedOnly, mixPortConfig));
         if (!mSkipTestReason.empty()) return;
-        ASSERT_NO_FATAL_FAILURE(SetUpStream(module));
+        ASSERT_NO_FATAL_FAILURE(SetUpStream(module, fileInfo));
     }
     void SetUpStreamForNewMixPortConfig(IModule* module, ModuleConfig*,
                                         const AudioPortConfig& existingMixPortConfig,
@@ -3388,12 +3778,12 @@ class StreamFixture {
     void TeardownPatch() { mPatch.reset(); }
     // Assuming that the patch is set up, while the stream isn't yet,
     // tear the patch down and set up stream.
-    void TeardownPatchSetUpStream(IModule* module) {
+    void TeardownPatchSetUpStream(IModule* module, const MediaFileInfo* fileInfo = nullptr) {
         const int32_t bufferSize = getMinimumStreamBufferSizeFrames();
         ASSERT_NO_FATAL_FAILURE(TeardownPatch());
         mStream = std::make_unique<WithStream<Stream>>(mMixPortConfig->get());
         ASSERT_NO_FATAL_FAILURE(mStream->SetUpPortConfig(module));
-        ASSERT_NO_FATAL_FAILURE(mStream->SetUpStream(module, bufferSize));
+        ASSERT_NO_FATAL_FAILURE(mStream->SetUpStream(module, bufferSize, fileInfo));
     }
 
     const AudioDevice& getDevice() const { return mDevice; }
@@ -3413,10 +3803,10 @@ class StreamFixture {
     const std::string& skipTestReason() const { return mSkipTestReason; }
 
   private:
-    void SetUpDevicePort(IModule* module, ModuleConfig* moduleConfig,
-                         const std::set<int32_t>& devicePortIds, bool connectedOnly,
-                         std::optional<AudioPort>* connectedDevicePort,
-                         const std::optional<AudioDeviceAddress>& connectionAddress) {
+    ScopedAStatus SetUpDevicePortNoChecks(
+            IModule* module, ModuleConfig* moduleConfig, const std::set<int32_t>& devicePortIds,
+            bool connectedOnly, std::optional<AudioPort>* connectedDevicePort,
+            const std::optional<AudioDeviceAddress>& connectionAddress) {
         const auto attachedDevicePorts = moduleConfig->getAttachedDevicePorts();
         if (auto it = findAny<AudioPort>(attachedDevicePorts, devicePortIds);
             it != attachedDevicePorts.end()) {
@@ -3440,11 +3830,19 @@ class StreamFixture {
                 }
                 portWithData = GenerateUniqueDeviceAddress(portWithData);
                 mPortConnected = std::make_unique<WithDevicePortConnectedState>(portWithData);
-                ASSERT_NO_FATAL_FAILURE(mPortConnected->SetUp(module, moduleConfig));
+                RETURN_STATUS_IF_ERROR(mPortConnected->SetUpNoChecks(module, moduleConfig));
                 *connectedDevicePort = mPortConnected->get();
                 LOG(DEBUG) << __func__ << ": connected port " << mPortConnected->get().toString();
             }
         }
+        return ScopedAStatus::ok();
+    }
+    void SetUpDevicePort(IModule* module, ModuleConfig* moduleConfig,
+                         const std::set<int32_t>& devicePortIds, bool connectedOnly,
+                         std::optional<AudioPort>* connectedDevicePort,
+                         const std::optional<AudioDeviceAddress>& connectionAddress) {
+        ASSERT_IS_OK(SetUpDevicePortNoChecks(module, moduleConfig, devicePortIds, connectedOnly,
+                                             connectedDevicePort, connectionAddress));
     }
     void SetUpDevicePortForMixPort(IModule* module, ModuleConfig* moduleConfig,
                                    const AudioPort& mixPort, bool connectedOnly,
@@ -3485,11 +3883,32 @@ class StreamFixture {
                 *connectedDevicePort, true /*connectedOnly*/);
         if (mixPorts.empty()) {
             mSkipTestReason = std::string("No routable mix ports found for device port id ")
-                                      .append(std::to_string(devicePort.id));
+                                      .append(std::to_string(connectedDevicePort->id));
             return;
         }
         ASSERT_NO_FATAL_FAILURE(
                 SetUpPortConfig(module, moduleConfig, *mixPorts.begin(), *connectedDevicePort));
+    }
+    ScopedAStatus SetUpPatchNoChecks(IModule* module, ModuleConfig* moduleConfig,
+                                     const AudioPortConfig& mixPortConfig,
+                                     const AudioPort& devicePort) {
+        auto devicePortConfig = moduleConfig->generateConfigForPort(devicePort, mixPortConfig);
+        if (!devicePortConfig.has_value()) {
+            mSkipTestReason = std::string("Could not generate a matching config from ")
+                                      .append(mixPortConfig.toString())
+                                      .append(" for device port id ")
+                                      .append(std::to_string(devicePort.id));
+            return ScopedAStatus::ok();
+        }
+        mMixPortConfig = std::make_unique<WithAudioPortConfig>(mixPortConfig);
+        RETURN_STATUS_IF_ERROR(mMixPortConfig->SetUpNoChecks(module));
+        mDevicePortConfig = std::make_unique<WithAudioPortConfig>(devicePortConfig.value());
+        RETURN_STATUS_IF_ERROR(mDevicePortConfig->SetUpNoChecks(module));
+        mDevice = devicePort.ext.get<AudioPortExt::device>().device;
+        mPatch = std::make_unique<WithAudioPatch>(mIsInput, mMixPortConfig->get(),
+                                                  mDevicePortConfig->get());
+        RETURN_STATUS_IF_ERROR(mPatch->SetUpPortConfigsNoChecks(module));
+        return mPatch->SetUpNoChecks(module);
     }
     void SetUpPatch(IModule* module, ModuleConfig* moduleConfig,
                     const AudioPortConfig& mixPortConfig, const AudioPort& devicePort) {
@@ -3534,6 +3953,7 @@ class StreamLogicDefaultDriver : public StreamLogicDriver {
         // For non-MMap, always return false to pass the validation.
         return mIsMmap ? mHardware.hasRetrogradePosition : false;
     }
+    int32_t getMaxLatencyMs() const { return mMaxLatencyMs; }
     std::string getUnexpectedStateTransition() const { return mUnexpectedTransition; }
 
     bool done() override { return mCommands->done(); }
@@ -3564,6 +3984,7 @@ class StreamLogicDefaultDriver : public StreamLogicDriver {
         if (mIsMmap) {
             mHardware.update(reply.hardware.frames);
         }
+        mMaxLatencyMs = std::max(mMaxLatencyMs, reply.latencyMs);
 
         auto expected = mCommands->getExpectedStates();
         if (expected.count(reply.state) == 0) {
@@ -3611,11 +4032,15 @@ class StreamLogicDefaultDriver : public StreamLogicDriver {
     std::optional<StreamDescriptor::State> mPreviousState;
     FramesCounter mObservable;
     FramesCounter mHardware;
+    int32_t mMaxLatencyMs = StreamDescriptor::LATENCY_UNKNOWN;
     std::string mUnexpectedTransition;
 };
 
+static constexpr size_t kDefaultBurstCount = 10;
 // Defined later together with state transition sequences.
-std::shared_ptr<StateSequence> makeBurstCommands(bool isSync, size_t burstCount = 10,
+StateDag::Node makeAsyncBurstCommands(StateDag* d, size_t burstCount, StateDag::Node last);
+std::shared_ptr<StateSequence> makeBurstCommands(bool isSync,
+                                                 size_t burstCount = kDefaultBurstCount,
                                                  bool standbyInputWhenDone = false);
 std::shared_ptr<StateSequence> makeSyncOutBurstStandbyCommands(size_t burstCount, size_t cycleCount,
                                                                int interCycleSleepNs);
@@ -3630,9 +4055,12 @@ static bool skipStreamIoTestForMixPortConfig(const AudioPortConfig& portConfig,
            (portConfig.flags.value().getTag() == AudioIoFlags::output &&
             (isAnyBitPositionFlagSet(portConfig.flags.value().template get<AudioIoFlags::output>(),
                                      {AudioOutputFlags::VOIP_RX, AudioOutputFlags::INCALL_MUSIC}) ||
+             (portConfig.format.value().type == AudioFormatType::NON_PCM &&
+              getMediaFileInfoForConfig(portConfig).empty()) ||
              (isBitPositionFlagSet(portConfig.flags.value().template get<AudioIoFlags::output>(),
                                    AudioOutputFlags::COMPRESS_OFFLOAD) &&
-              (aidlVersion <= kAidlVersion4 || !getMediaFileInfoForConfig(portConfig)))));
+              portConfig.format.value().type == AudioFormatType::NON_PCM &&
+              (aidlVersion <= kAidlVersion4 || getMediaFileInfoForConfig(portConfig).empty()))));
 }
 
 // Certain types of devices can not be used without special preconditions.
@@ -3659,6 +4087,16 @@ class StreamFixtureWithWorker {
         MaybeSetSkipTestReason();
     }
 
+    void SetUp(IModule* module, ModuleConfig* moduleConfig, const AudioPort& devicePort,
+               const std::optional<AudioDeviceAddress>& connectionAddress,
+               const AudioPortConfig& audioConfig) {
+        mStream = std::make_unique<StreamFixture<Stream>>();
+        ASSERT_NO_FATAL_FAILURE(mStream->SetUpStreamForDevicePortWithConfig(
+                module, moduleConfig, devicePort, false /*connectedOnly*/, connectionAddress,
+                audioConfig));
+        MaybeSetSkipTestReason();
+    }
+
     void SetUp(IModule* module, ModuleConfig* moduleConfig, const AudioPort& mixPort,
                const AudioPort& devicePort) {
         mStream = std::make_unique<StreamFixture<Stream>>();
@@ -3676,7 +4114,21 @@ class StreamFixtureWithWorker {
         MaybeSetSkipTestReason();
     }
 
-    void SendBurstCommands(bool validatePosition = true, size_t burstCount = 10,
+    ScopedAStatus SetUpMismatchedConfigNoChecks(
+            IModule* module, ModuleConfig* moduleConfig, const AudioPort& devicePort,
+            const std::optional<AudioDeviceAddress>& connectionAddress,
+            const AudioPortConfig& audioConfig) {
+        mStream = std::make_unique<StreamFixture<Stream>>();
+        ScopedAStatus result = mStream->SetUpStreamForDevicePortWithMismatchedConfigNoChecks(
+                module, moduleConfig, devicePort, false /*connectedOnly*/, connectionAddress,
+                audioConfig);
+        if (result.isOk() && skipTestReason().empty()) {
+            MaybeSetSkipTestReason();
+        }
+        return result;
+    }
+
+    void SendBurstCommands(bool validatePosition = true, size_t burstCount = kDefaultBurstCount,
                            bool standbyInputWhenDone = false) {
         ASSERT_NO_FATAL_FAILURE(StartWorkerToSendBurstCommands(burstCount, standbyInputWhenDone));
         ASSERT_NO_FATAL_FAILURE(JoinWorkerAfterBurstCommands(validatePosition));
@@ -3693,7 +4145,8 @@ class StreamFixtureWithWorker {
         ASSERT_TRUE(mWorker->start());
     }
 
-    void StartWorkerToSendBurstCommands(size_t burstCount = 10, bool standbyInputWhenDone = false) {
+    void StartWorkerToSendBurstCommands(size_t burstCount = kDefaultBurstCount,
+                                        bool standbyInputWhenDone = false) {
         if (!IOTraits<Stream>::is_input) {
             ASSERT_FALSE(standbyInputWhenDone) << "standbyInputWhenDone only supported for input";
         }
@@ -3883,7 +4336,7 @@ class AudioStream : public AudioCoreModule {
             if (maxStreamCount == 0) {
                 continue;
             }
-            auto portConfigs = moduleConfig->getPortConfigsForMixPorts(isInput, port);
+            auto portConfigs = moduleConfig->getPortConfigsForMixPort(isInput, port);
             if (portConfigs.size() < maxStreamCount + 1) {
                 // Not able to open a sufficient number of streams for this port.
                 continue;
@@ -3930,33 +4383,20 @@ class AudioStream : public AudioCoreModule {
     void SendInvalidCommand() {
         // Since the processing of the 'burst' command is different for MMAP and non-MMAP
         // streams, test them separately.
-        bool hasAtLeastOnePort = false;
-        {
-            auto ports =
-                    moduleConfig->getMixPorts(IOTraits<Stream>::is_input, true /*connectedOnly*/);
-            auto portIt = std::find_if(ports.begin(), ports.end(), [&](const AudioPort& port) {
-                return !isBitPositionFlagSet(port.flags.get<IOTraits<Stream>::flagTag>(),
-                                             IOTraits<Stream>::IoFlags::MMAP_NOIRQ);
-            });
-            if (portIt != ports.end()) {
-                const auto portConfig = moduleConfig->getSingleConfigForMixPort(
-                        IOTraits<Stream>::is_input, *portIt);
-                if (portConfig.has_value()) {
-                    hasAtLeastOnePort = true;
-                    EXPECT_NO_FATAL_FAILURE(SendInvalidCommandImpl(portConfig.value()));
-                }
-            }
+        std::vector<AudioPort> ports = moduleConfig->getNonMmapMixPorts(
+                IOTraits<Stream>::is_input, true /*connectedOnly*/, true /*singlePort*/);
+        if (auto mmapPorts = moduleConfig->getMmapMixPorts(
+                    IOTraits<Stream>::is_input, true /*connectedOnly*/, true /*singlePort*/);
+            !mmapPorts.empty()) {
+            ports.push_back(std::move(*mmapPorts.begin()));
         }
-        {
-            auto ports = moduleConfig->getMmapMixPorts(IOTraits<Stream>::is_input,
-                                                       true /*connectedOnly*/, true /*singlePort*/);
-            if (!ports.empty()) {
-                const auto portConfig = moduleConfig->getSingleConfigForMixPort(
-                        IOTraits<Stream>::is_input, *ports.begin());
-                if (portConfig.has_value()) {
-                    hasAtLeastOnePort = true;
-                    EXPECT_NO_FATAL_FAILURE(SendInvalidCommandImpl(portConfig.value()));
-                }
+        bool hasAtLeastOnePort = false;
+        for (const auto& port : ports) {
+            const auto portConfig =
+                    moduleConfig->getSingleConfigForMixPort(IOTraits<Stream>::is_input, port);
+            if (portConfig.has_value()) {
+                hasAtLeastOnePort = true;
+                EXPECT_NO_FATAL_FAILURE(SendInvalidCommandImpl(portConfig.value()));
             }
         }
         if (!hasAtLeastOnePort) {
@@ -4105,6 +4545,66 @@ class AudioStream : public AudioCoreModule {
         }
     }
 
+    void CreateMmapBufferErrors() {
+        if (aidlVersion < kAidlVersion4) {
+            GTEST_SKIP() << "Not tested for HALs implementing version < " << kAidlVersion4;
+        }
+        bool hasAtLeastOnePort = false;
+        {
+            const std::vector<AudioPort> ports = moduleConfig->getNonMmapMixPorts(
+                    IOTraits<Stream>::is_input, true /*connectedOnly*/, true /*singlePort*/);
+            if (!ports.empty()) {
+                const auto portConfig = moduleConfig->getSingleConfigForMixPort(
+                        IOTraits<Stream>::is_input, *ports.begin());
+                if (portConfig.has_value()) {
+                    hasAtLeastOnePort = true;
+                    EXPECT_NO_FATAL_FAILURE(CreateMmapBufferErrorsImpl(
+                            portConfig.value(), false /*closeStream*/, EX_UNSUPPORTED_OPERATION));
+                }
+            }
+        }
+        {
+            const std::vector<AudioPort> ports = moduleConfig->getMmapMixPorts(
+                    IOTraits<Stream>::is_input, true /*connectedOnly*/, true /*singlePort*/);
+            if (!ports.empty()) {
+                const auto portConfig = moduleConfig->getSingleConfigForMixPort(
+                        IOTraits<Stream>::is_input, *ports.begin());
+                if (portConfig.has_value()) {
+                    hasAtLeastOnePort = true;
+                    // It is not required that the stream in standby must give an error,
+                    // however it is reasonable to require that 'createMmapBuffer' gives an
+                    // error on a closed stream.
+                    EXPECT_NO_FATAL_FAILURE(CreateMmapBufferErrorsImpl(
+                            portConfig.value(), true /*closeStream*/, EX_ILLEGAL_STATE));
+                }
+            }
+        }
+        if (!hasAtLeastOnePort) {
+            GTEST_SKIP() << "No mix port for attached devices";
+        }
+    }
+
+    void CreateMmapBufferErrorsImpl(const AudioPortConfig& portConfig, bool closeStream,
+                                    int expectedError) {
+        std::shared_ptr<IStreamCommon> common;
+        {
+            StreamFixture<Stream> stream;
+            ASSERT_NO_FATAL_FAILURE(stream.SetUpStreamForMixPortConfig(
+                    module.get(), moduleConfig.get(), portConfig));
+            ASSERT_IS_OK(stream.getStream()->getStreamCommon(&common));
+            if (!closeStream) {
+                MmapBufferDescriptor desc;
+                EXPECT_STATUS(expectedError, common->createMmapBuffer(&desc))
+                        << "Expected: " << expectedError;
+            }
+        }
+        if (closeStream) {
+            MmapBufferDescriptor desc;
+            EXPECT_STATUS(expectedError, common->createMmapBuffer(&desc))
+                    << "Expected: " << expectedError;
+        }
+    }
+
     void OpenTwiceSamePortConfigImpl(const AudioPortConfig& portConfig) {
         StreamFixture<Stream> stream1;
         ASSERT_NO_FATAL_FAILURE(
@@ -4144,6 +4644,11 @@ class AudioStream : public AudioCoreModule {
         } else {
             sequences.emplace_back("DrainUnspecified",
                                    std::vector{kStartCommand, kBurstCommand, kDrainInCommand});
+            if (aidlVersion >= kAidlVersion4) {
+                sequences.emplace_back(
+                        "InvalidFlushFromFrameAccuracy",
+                        std::vector{kStartCommand, kBurstCommand, kInvalidFlushFromFrameCommand});
+            }
         }
         for (const auto& seq : sequences) {
             SCOPED_TRACE(std::string("Sequence ").append(seq.first));
@@ -4173,7 +4678,76 @@ class AudioStream : public AudioCoreModule {
         ExecuteDebugDump([&stream](int fd) { return stream.getStream()->dump(fd, {}, 0); });
     }
     const std::vector<std::string> invalidTagValues = {{}, "", "INVALID_TAG", "VX_AB"};
+    const std::vector<std::string> invalidCodecStrings = {"video/avc", "audio/", "aud"};
 };
+
+namespace {
+void forEachValidInputStream(
+        AudioStream<IStreamIn>* fixture,
+        const std::function<void(StreamFixture<IStreamIn>&, const AudioPortConfig&)>& testLogic) {
+    const auto ports = fixture->moduleConfig->getInputMixPorts(true);
+    if (ports.empty()) {
+        GTEST_SKIP() << "No input mix ports for attached devices";
+    }
+
+    bool hasAtLeastOneStreamTested = false;
+    for (const auto& port : ports) {
+        SCOPED_TRACE(port.toString());
+        StreamFixture<IStreamIn> stream;
+        ASSERT_NO_FATAL_FAILURE(stream.SetUpStreamForMixPort(
+                fixture->module.get(), fixture->moduleConfig.get(), port, true /*connectedOnly*/));
+        if (!stream.skipTestReason().empty()) {
+            continue;
+        }
+
+        const auto portConfig = stream.getPortConfig();
+        testLogic(stream, portConfig);
+        // Set no metadata as if all stream track had stopped
+        EXPECT_IS_OK(stream.getStream()->updateMetadata({}));
+        // Restore default configuration
+        EXPECT_IS_OK(stream.getStream()->updateMetadata(GenerateSinkMetadata(portConfig)));
+
+        hasAtLeastOneStreamTested = true;
+    }
+
+    if (!hasAtLeastOneStreamTested) {
+        GTEST_SKIP() << "No port configs were available to run the test";
+    }
+}
+
+void forEachValidOutputStream(
+        AudioStream<IStreamOut>* fixture,
+        const std::function<void(StreamFixture<IStreamOut>&, const AudioPortConfig&)>& testLogic) {
+    const auto ports = fixture->moduleConfig->getOutputMixPorts(true /*connectedOnly*/);
+    if (ports.empty()) {
+        GTEST_SKIP() << "No output mix ports for attached devices";
+    }
+
+    bool hasAtLeastOneStreamTested = false;
+    for (const auto& port : ports) {
+        SCOPED_TRACE(port.toString());
+        StreamFixture<IStreamOut> stream;
+        ASSERT_NO_FATAL_FAILURE(stream.SetUpStreamForMixPort(
+                fixture->module.get(), fixture->moduleConfig.get(), port, true /*connectedOnly*/));
+        if (!stream.skipTestReason().empty()) {
+            continue;
+        }
+
+        const auto portConfig = stream.getPortConfig();
+        testLogic(stream, portConfig);
+        // Set no metadata as if all stream track had stopped
+        EXPECT_IS_OK(stream.getStream()->updateMetadata({}));
+        // Restore default configuration
+        EXPECT_IS_OK(stream.getStream()->updateMetadata(GenerateSourceMetadata(portConfig)));
+
+        hasAtLeastOneStreamTested = true;
+    }
+
+    if (!hasAtLeastOneStreamTested) {
+        GTEST_SKIP() << "No port configs available to run the test";
+    }
+}
+}  // namespace
 using AudioStreamIn = AudioStream<IStreamIn>;
 using AudioStreamOut = AudioStream<IStreamOut>;
 
@@ -4202,6 +4776,7 @@ TEST_IN_AND_OUT_STREAM(SetVendorParameters);
 TEST_IN_AND_OUT_STREAM(HwGainHwVolume);
 TEST_IN_AND_OUT_STREAM(AddRemoveEffectInvalidArguments);
 TEST_IN_AND_OUT_STREAM(StreamDebugDump);
+TEST_IN_AND_OUT_STREAM(CreateMmapBufferErrors);
 
 namespace aidl::android::hardware::audio::core {
 std::ostream& operator<<(std::ostream& os, const IStreamIn::MicrophoneDirection& md) {
@@ -4330,36 +4905,35 @@ const std::vector<float> kTestVolumeLevels = {0.0, 0.5, 1.0};
 const std::vector<AudioSource> kAudioSources = {ndk::enum_range<AudioSource>().begin(),
                                                 ndk::enum_range<AudioSource>().end()};
 
-TEST_P(AudioStreamIn, updateSinkMetadata) {
-    const auto ports = moduleConfig->getInputMixPorts(true /*connectedOnly*/);
-    if (ports.empty()) {
-        GTEST_SKIP() << "No input mix ports for attached devices";
+TEST_P(AudioStreamIn, UpdateSinkMetadata) {
+    ASSERT_NO_FATAL_FAILURE(forEachValidInputStream(
+            this, [&](StreamFixture<IStreamIn>& stream, const AudioPortConfig& portConfig) {
+                for (const AudioSource source : kAudioSources) {
+                    for (float volume : kTestVolumeLevels) {
+                        EXPECT_IS_OK(stream.getStream()->updateMetadata(
+                                GenerateSinkMetadata(portConfig, source, volume)))
+                                << "Source: " << toString(source) << " Volume: " << volume;
+                    }
+                }
+            }));
+}
+
+TEST_P(AudioStreamIn, UpdateSinkMetadataWithInvalidTags) {
+    if (aidlVersion < kAidlVersion4) {
+        GTEST_SKIP() << "Current HAL version less than 4. Skipping the test.";
     }
-    bool hasAtLeastOneStreamUpdatedMetadata = false;
-    for (const auto& port : ports) {
-        SCOPED_TRACE(port.toString());
-        StreamFixture<IStreamIn> stream;
-        AudioPortConfig portConfig;
-        ASSERT_NO_FATAL_FAILURE(stream.SetUpStreamForMixPort(module.get(), moduleConfig.get(), port,
-                                                             true /*connectedOnly*/));
-        if (!stream.skipTestReason().empty()) continue;
-        portConfig = stream.getPortConfig();
-        for (const AudioSource source : kAudioSources) {
-            for (float volume : kTestVolumeLevels) {
-                EXPECT_IS_OK(stream.getStream()->updateMetadata(
-                        GenerateSinkMetadata(portConfig, source, volume)))
-                        << "Source: " << toString(source) << " Volume: " << volume;
+    ASSERT_NO_FATAL_FAILURE(forEachValidInputStream(this, [&](StreamFixture<IStreamIn>& stream,
+                                                              const AudioPortConfig& portConfig) {
+        auto sinkMetaData = GenerateSinkMetadata(portConfig);
+        for (const std::string& tag : invalidTagValues) {
+            for (auto& track : sinkMetaData.tracks) {
+                track.tags = {tag};
             }
+            EXPECT_STATUS(EX_ILLEGAL_ARGUMENT, stream.getStream()->updateMetadata(sinkMetaData))
+                    << "Updating SinkMetaData with invalid tag \"" << tag
+                    << "\" should be rejected.";
         }
-        // Set no metadata as if all stream track had stopped
-        EXPECT_IS_OK(stream.getStream()->updateMetadata({}));
-        // Restore default configuration
-        EXPECT_IS_OK(stream.getStream()->updateMetadata(GenerateSinkMetadata(portConfig)));
-        hasAtLeastOneStreamUpdatedMetadata = true;
-    }
-    if (!hasAtLeastOneStreamUpdatedMetadata) {
-        GTEST_SKIP() << "No port configs available to update sink metadata";
-    }
+    }));
 }
 
 TEST_P(AudioStreamIn, OpenInputStreamWithInvalidTags) {
@@ -4381,8 +4955,8 @@ TEST_P(AudioStreamIn, OpenInputStreamWithInvalidTags) {
                 stream.getPortConfig(), stream.getMinimumStreamBufferSizeFrames(),
                 ndk::SharedRefBase::make<DefaultStreamCallback>());
         for (const std::string& tag : invalidTagValues) {
-            for (auto& each : args.sinkMetadata.tracks) {
-                each.tags = {tag};
+            for (auto& track : args.sinkMetadata.tracks) {
+                track.tags = {tag};
             }
             aidl::android::hardware::audio::core::IModule::OpenInputStreamReturn ret;
             EXPECT_STATUS(EX_ILLEGAL_ARGUMENT, module->openInputStream(args, &ret))
@@ -4398,25 +4972,58 @@ TEST_P(AudioStreamIn, OpenInputStreamWithInvalidTags) {
     }
 }
 
+TEST_P(AudioStreamIn, GetInputFramesLost) {
+    constexpr bool connectedOnly = true;
+    const auto ports = moduleConfig->getInputMixPorts(connectedOnly);
+    if (ports.empty()) {
+        GTEST_SKIP() << "No input mix ports for attached devices";
+    }
+
+    bool hasAtLeastOneStreamTested = false;
+    for (const auto& port : ports) {
+        SCOPED_TRACE(port.toString());
+        StreamFixture<IStreamIn> stream;
+        ASSERT_NO_FATAL_FAILURE(stream.SetUpStreamForMixPort(module.get(), moduleConfig.get(), port,
+                                                             connectedOnly));
+        if (!stream.skipTestReason().empty()) {
+            LOG(INFO) << "Skipping test for port " << port.toString() << ": "
+                      << stream.skipTestReason();
+            continue;
+        }
+
+        // Get the command and reply message queues from the stream context.
+        const auto* context = stream.getStreamContext();
+        ASSERT_NE(nullptr, context);
+        auto* commandMQ = context->getCommandMQ();
+        ASSERT_NE(nullptr, commandMQ);
+        auto* replyMQ = context->getReplyMQ();
+        ASSERT_NE(nullptr, replyMQ);
+
+        StreamDescriptor::Reply reply{};
+        ASSERT_TRUE(commandMQ->writeBlocking(&kGetStatusCommand, 1))
+                << "Failed to write getStatus command";
+        ASSERT_TRUE(replyMQ->readBlocking(&reply, 1)) << "Failed to read getStatus reply";
+
+        EXPECT_EQ(STATUS_OK, reply.status);
+        EXPECT_EQ(0, reply.xrunFrames)
+                << "xrunFrames should be 0 for a never started stream. Reply: " << reply.toString();
+
+        hasAtLeastOneStreamTested = true;
+    }
+
+    if (!hasAtLeastOneStreamTested) {
+        GTEST_SKIP() << "No port configs were available to run the test";
+    }
+}
+
 const std::vector<AudioUsage> kAudioUsages = {ndk::enum_range<AudioUsage>().begin(),
                                               ndk::enum_range<AudioUsage>().end()};
 const std::vector<AudioContentType> kAudioContentTypes = {
         ndk::enum_range<AudioContentType>().begin(), ndk::enum_range<AudioContentType>().end()};
 
-TEST_P(AudioStreamOut, updateSourceMetadata) {
-    const auto ports = moduleConfig->getOutputMixPorts(true /*connectedOnly*/);
-    if (ports.empty()) {
-        GTEST_SKIP() << "No output mix ports for attached devices";
-    }
-    bool hasAtLeastOneStreamUpdatedMetadata = false;
-    for (const auto& port : ports) {
-        SCOPED_TRACE(port.toString());
-        StreamFixture<IStreamOut> stream;
-        AudioPortConfig portConfig;
-        ASSERT_NO_FATAL_FAILURE(stream.SetUpStreamForMixPort(module.get(), moduleConfig.get(), port,
-                                                             true /*connectedOnly*/));
-        if (!stream.skipTestReason().empty()) continue;
-        portConfig = stream.getPortConfig();
+TEST_P(AudioStreamOut, UpdateSourceMetadata) {
+    ASSERT_NO_FATAL_FAILURE(forEachValidOutputStream(this, [&](StreamFixture<IStreamOut>& stream,
+                                                               const AudioPortConfig& portConfig) {
         for (AudioUsage usage : kAudioUsages) {
             for (AudioContentType contentType : kAudioContentTypes) {
                 for (float volume : kTestVolumeLevels) {
@@ -4427,15 +5034,43 @@ TEST_P(AudioStreamOut, updateSourceMetadata) {
                 }
             }
         }
-        // Set no metadata as if all stream track had stopped
-        EXPECT_IS_OK(stream.getStream()->updateMetadata({}));
-        // Restore default configuration
-        EXPECT_IS_OK(stream.getStream()->updateMetadata(GenerateSourceMetadata(portConfig)));
-        hasAtLeastOneStreamUpdatedMetadata = true;
+    }));
+}
+
+TEST_P(AudioStreamOut, UpdateSourceMetadataWithInvalidTags) {
+    if (aidlVersion < kAidlVersion4) {
+        GTEST_SKIP() << "Current HAL version less than 4. Skipping the test.";
     }
-    if (!hasAtLeastOneStreamUpdatedMetadata) {
-        GTEST_SKIP() << "No port configs available to update source metadata";
+    ASSERT_NO_FATAL_FAILURE(forEachValidOutputStream(this, [&](StreamFixture<IStreamOut>& stream,
+                                                               const AudioPortConfig& portConfig) {
+        auto sourceMetaData = GenerateSourceMetadata(portConfig);
+        for (const std::string& tag : invalidTagValues) {
+            for (auto& track : sourceMetaData.tracks) {
+                track.tags = {tag};
+            }
+            EXPECT_STATUS(EX_ILLEGAL_ARGUMENT, stream.getStream()->updateMetadata(sourceMetaData))
+                    << "Updating SourceMetaData with invalid tag \"" << tag
+                    << "\" should be rejected.";
+        }
+    }));
+}
+
+TEST_P(AudioStreamOut, UpdateSourceMetadataWithInvalidCodecProvenance) {
+    if (aidlVersion < kAidlVersion4) {
+        GTEST_SKIP() << "Current HAL version less than 4. Skipping the test.";
     }
+    ASSERT_NO_FATAL_FAILURE(forEachValidOutputStream(this, [&](StreamFixture<IStreamOut>& stream,
+                                                               const AudioPortConfig& portConfig) {
+        auto sourceMetadata = GenerateSourceMetadata(portConfig);
+        for (const std::string& codec : invalidCodecStrings) {
+            for (auto& track : sourceMetadata.tracks) {
+                track.codecProvenance = codec;
+            }
+            EXPECT_STATUS(EX_ILLEGAL_ARGUMENT, stream.getStream()->updateMetadata(sourceMetadata))
+                    << "Updating SourceMetadata with invalid codec provenance \"" << codec
+                    << "\" should be rejected.";
+        }
+    }));
 }
 
 TEST_P(AudioStreamOut, OpenTwicePrimary) {
@@ -4526,13 +5161,13 @@ TEST_P(AudioStreamOut, OpenOutputStreamWithOptionalParameters) {
         OpenOutputStreamArguments args = fillOutputStreamArgs(
                 stream.getPortConfig(), stream.getMinimumStreamBufferSizeFrames(),
                 ndk::SharedRefBase::make<DefaultStreamCallback>());
-        for (auto& each : args.sourceMetadata.tracks) {
-            each.sourceDevice =
+        for (auto& track : args.sourceMetadata.tracks) {
+            track.sourceDevice =
                     singleInputDevicePort.value().ext.get<AudioPortExt::device>().device;
         }
         args.eventCallback = ndk::SharedRefBase::make<DefaultStreamEventCallback>();
-        for (auto& each : args.sourceMetadata.tracks) {
-            each.tags = validTagValues;
+        for (auto& track : args.sourceMetadata.tracks) {
+            track.tags = validTagValues;
         }
         aidl::android::hardware::audio::core::IModule::OpenOutputStreamReturn ret;
         EXPECT_IS_OK(module->openOutputStream(args, &ret)) << args.toString();
@@ -4601,6 +5236,42 @@ TEST_P(AudioStreamOut, OpenOutputStreamWithInvalidTags) {
             EXPECT_STATUS(EX_ILLEGAL_ARGUMENT, module->openOutputStream(args, &ret))
                     << "Opening output streams with invalid tags should be rejected."
                     << args.toString();
+            if (ret.stream != nullptr) {
+                (void)WithStream<IStreamOut>::callClose(ret.stream);
+            }
+        }
+    }
+    if (!atLeastOnePort) {
+        GTEST_SKIP() << "No output mix ports could be tested.";
+    }
+}
+
+TEST_P(AudioStreamOut, OpenOutputStreamWithInvalidCodecProvenance) {
+    if (aidlVersion < kAidlVersion4) {
+        GTEST_SKIP() << "Current HAL version less than " << kAidlVersion4 << ". Skipping the test.";
+    }
+    const auto ports = moduleConfig->getOutputMixPorts(true /*connectedOnly*/);
+    if (ports.empty()) {
+        GTEST_SKIP() << "No output mix ports for attached devices";
+    }
+    bool atLeastOnePort = false;
+    for (const AudioPort& port : ports) {
+        StreamFixture<IStreamOut> stream;
+        ASSERT_NO_FATAL_FAILURE(stream.SetUpPortConfigForMixPortOrConfig(
+                module.get(), moduleConfig.get(), port, true /*connectedOnly*/));
+        if (!stream.skipTestReason().empty()) continue;
+        atLeastOnePort = true;
+        OpenOutputStreamArguments args = fillOutputStreamArgs(
+                stream.getPortConfig(), stream.getMinimumStreamBufferSizeFrames(),
+                ndk::SharedRefBase::make<DefaultStreamCallback>());
+        for (const std::string& codec : invalidCodecStrings) {
+            for (auto& track : args.sourceMetadata.tracks) {
+                track.codecProvenance = codec;
+            }
+            aidl::android::hardware::audio::core::IModule::OpenOutputStreamReturn ret;
+            EXPECT_STATUS(EX_ILLEGAL_ARGUMENT, module->openOutputStream(args, &ret))
+                    << "Opening output streams with invalid codec provenance should be rejected: \""
+                    << codec << "\"";
             if (ret.stream != nullptr) {
                 (void)WithStream<IStreamOut>::callClose(ret.stream);
             }
@@ -4721,6 +5392,7 @@ TEST_P(AudioStreamOut, LatencyMode) {
     }
 }
 
+// @VsrTest = VSR-5.5-004|VSR-5.5-005
 TEST_P(AudioStreamOut, PlaybackRate) {
     static const auto kStatuses = {EX_NONE, EX_UNSUPPORTED_OPERATION};
     const auto offloadMixPorts =
@@ -4735,6 +5407,10 @@ TEST_P(AudioStreamOut, PlaybackRate) {
     if (status.getExceptionCode() == EX_UNSUPPORTED_OPERATION) {
         GTEST_SKIP() << "Audio playback rate configuration is not supported";
     }
+    if (aidlVersion >= kAidlVersion4) {
+        EXPECT_LE(factors.minSpeed, 0.5f);
+        EXPECT_GE(factors.maxSpeed, 2.0f);
+    }
     EXPECT_LE(factors.minSpeed, factors.maxSpeed);
     EXPECT_LE(factors.minPitch, factors.maxPitch);
     EXPECT_LE(factors.minSpeed, 1.0f);
@@ -4747,7 +5423,7 @@ TEST_P(AudioStreamOut, PlaybackRate) {
     constexpr auto tsVoice = AudioPlaybackRate::TimestretchMode::VOICE;
     constexpr auto fbFail = AudioPlaybackRate::TimestretchFallbackMode::FAIL;
     constexpr auto fbMute = AudioPlaybackRate::TimestretchFallbackMode::MUTE;
-    const std::vector<AudioPlaybackRate> validValues = {
+    std::vector<AudioPlaybackRate> validValues = {
             AudioPlaybackRate{1.0f, 1.0f, tsDefault, fbFail},
             AudioPlaybackRate{1.0f, 1.0f, tsDefault, fbMute},
             AudioPlaybackRate{factors.maxSpeed, factors.maxPitch, tsDefault, fbMute},
@@ -4757,6 +5433,12 @@ TEST_P(AudioStreamOut, PlaybackRate) {
             AudioPlaybackRate{factors.maxSpeed, factors.maxPitch, tsVoice, fbMute},
             AudioPlaybackRate{factors.minSpeed, factors.minPitch, tsVoice, fbMute},
     };
+    if (aidlVersion >= kAidlVersion4) {
+        validValues.push_back(AudioPlaybackRate{0.5f, 1.0f, tsDefault, fbFail});
+        validValues.push_back(AudioPlaybackRate{2.0f, 1.0f, tsDefault, fbMute});
+        validValues.push_back(AudioPlaybackRate{0.5f, 1.0f, tsVoice, fbMute});
+        validValues.push_back(AudioPlaybackRate{2.0f, 1.0f, tsVoice, fbFail});
+    }
     const std::vector<AudioPlaybackRate> invalidValues = {
             AudioPlaybackRate{factors.maxSpeed, factors.maxPitch * 2, tsDefault, fbFail},
             AudioPlaybackRate{factors.maxSpeed * 2, factors.maxPitch, tsDefault, fbFail},
@@ -4816,7 +5498,6 @@ TEST_P(AudioStreamOut, PlaybackRate) {
 }
 
 TEST_P(AudioStreamOut, SelectPresentation) {
-    static const auto kStatuses = {EX_ILLEGAL_ARGUMENT, EX_UNSUPPORTED_OPERATION};
     const auto offloadMixPorts =
             moduleConfig->getOffloadMixPorts(true /*connectedOnly*/, false /*singlePort*/);
     if (offloadMixPorts.empty()) {
@@ -4829,9 +5510,18 @@ TEST_P(AudioStreamOut, SelectPresentation) {
         ASSERT_TRUE(portConfig.has_value()) << "No profiles specified for output mix port";
         WithStream<IStreamOut> stream(portConfig.value());
         ASSERT_NO_FATAL_FAILURE(stream.SetUp(module.get(), kDefaultLargeBufferSizeFrames));
-        ndk::ScopedAStatus status;
-        EXPECT_STATUS(kStatuses, status = stream.get()->selectPresentation(0, 0));
-        if (status.getExceptionCode() != EX_UNSUPPORTED_OPERATION) atLeastOneSupports = true;
+        ndk::ScopedAStatus status = stream.get()->selectPresentation(0, 0);
+        if (status.getExceptionCode() == EX_UNSUPPORTED_OPERATION) continue;
+        atLeastOneSupports = true;
+        if (status.getExceptionCode() == EX_ILLEGAL_ARGUMENT) continue;
+        // Negative presentation IDs are not allowed, but '-1' is OK, so use '-2'.
+        ASSERT_STATUS(EX_ILLEGAL_ARGUMENT, stream.get()->selectPresentation(-2, 0));
+        // Program ID can not exceed unsigned 16-bit value range.
+        ASSERT_STATUS(EX_ILLEGAL_ARGUMENT,
+                      stream.get()->selectPresentation(
+                              0, static_cast<int32_t>(std::numeric_limits<uint16_t>::max()) + 1));
+        // Negative program IDs are not allowed, but '-1' is OK, so use '-2'.
+        ASSERT_STATUS(EX_ILLEGAL_ARGUMENT, stream.get()->selectPresentation(0, -2));
     }
     if (!atLeastOneSupports) {
         GTEST_SKIP() << "Presentation selection is not supported";
@@ -4865,6 +5555,157 @@ TEST_P(AudioStreamOut, UpdateOffloadMetadata) {
     }
 }
 
+// @VsrTest = VSR-5.5-003
+TEST_P(AudioStreamOut, HwVolumeAndPortGainIndependence) {
+    if (aidlVersion < kAidlVersion4) {
+        GTEST_SKIP() << "Current HAL version less than 4. Skipping the test.";
+    }
+    constexpr bool connectedOnly = true;
+    const auto ports = moduleConfig->getOutputMixPorts(connectedOnly);
+    if (ports.empty()) {
+        GTEST_SKIP() << "No output mix ports for attached devices";
+    }
+
+    bool atLeastOnePortTested = false;
+    for (const auto& port : ports) {
+        SCOPED_TRACE(port.toString());
+        StreamFixture<IStreamOut> stream;
+        ASSERT_NO_FATAL_FAILURE(stream.SetUpStreamForMixPort(module.get(), moduleConfig.get(), port,
+                                                             connectedOnly));
+        if (!stream.skipTestReason().empty()) {
+            continue;
+        }
+
+        const auto portConfig = stream.getPortConfig();
+        SCOPED_TRACE(portConfig.toString());
+
+        // Check if setHwVolume is supported
+        std::vector<float> initialHwVolume;
+        ScopedAStatus status = stream.getStream()->getHwVolume(&initialHwVolume);
+        if (status.getExceptionCode() == EX_UNSUPPORTED_OPERATION) {
+            continue;
+        }
+        ASSERT_IS_OK(status) << "Unexpected status from getHwVolume: " << status;
+
+        // Check if port gain is supported
+        const auto devicePortConfig = stream.getDevicePortConfig();
+        auto devicePort = moduleConfig->getPort(devicePortConfig.portId);
+        ASSERT_TRUE(devicePort.has_value());
+        if (devicePort->gains.empty()) {
+            continue;  // Skip if device port has no gain control
+        }
+
+        atLeastOnePortTested = true;
+        const int channelCount = getChannelCount(portConfig.channelMask.value());
+        ASSERT_GT(channelCount, 0);
+
+        std::vector<AudioPortConfig> allPortConfigs;
+        ASSERT_IS_OK(module->getAudioPortConfigs(&allPortConfigs));
+
+        // Find the specific config for our Device Port
+        auto activeDevicePortConfig = findById(allPortConfigs, devicePortConfig.id);
+        ASSERT_NE(activeDevicePortConfig, allPortConfigs.end())
+                << "Device port config " << devicePortConfig.id << " not found in HAL";
+        AudioPortConfig initialDevicePortConfig = *activeDevicePortConfig;
+
+        // Change HW volume and verify no change in port gain
+        std::vector<float> testHwVolume = initialHwVolume;
+        std::transform(testHwVolume.begin(), testHwVolume.end(), testHwVolume.begin(), [](float v) {
+            // If current volume is 0, flip to max. Otherwise, halve it.
+            return (v == 0.0f) ? IStreamOut::HW_VOLUME_MAX : v * 0.5f;
+        });
+        ASSERT_IS_OK(stream.getStream()->setHwVolume(testHwVolume));
+
+        allPortConfigs.clear();
+        ASSERT_IS_OK(module->getAudioPortConfigs(&allPortConfigs));
+
+        // Find the specific config for our Device Port
+        activeDevicePortConfig = findById(allPortConfigs, devicePortConfig.id);
+        ASSERT_NE(activeDevicePortConfig, allPortConfigs.end())
+                << "Device port config " << devicePortConfig.id << " not found in HAL";
+        AudioPortConfig currentDevicePortConfig = *activeDevicePortConfig;
+
+        bool gainChanged = false;
+        if (initialDevicePortConfig.gain.has_value()) {
+            if (!currentDevicePortConfig.gain.has_value()) {
+                EXPECT_TRUE(currentDevicePortConfig.gain.has_value())
+                        << "Port gain unexpectedly became empty after setHwVolume";
+                gainChanged = true;
+            } else {
+                if (initialDevicePortConfig.gain.value() != currentDevicePortConfig.gain.value()) {
+                    EXPECT_EQ(initialDevicePortConfig.gain.value(),
+                              currentDevicePortConfig.gain.value())
+                            << "Port gain changed after setHwVolume";
+                    gainChanged = true;
+                }
+            }
+        } else {
+            if (currentDevicePortConfig.gain.has_value()) {
+                EXPECT_FALSE(currentDevicePortConfig.gain.has_value())
+                        << "Port gain unexpectedly appeared after setHwVolume";
+                gainChanged = true;
+            }
+        }
+        if (gainChanged) continue;
+
+        // Restore initial HW volume
+        ASSERT_IS_OK(stream.getStream()->setHwVolume(initialHwVolume));
+
+        // Change port gain and verify no change in HW volume
+        const int gainIndex = 0;
+        const auto& gainController = devicePort->gains[gainIndex];
+
+        const size_t count = (isBitPositionFlagSet(gainController.mode, AudioGainMode::JOINT)) ? 1
+                             : (isBitPositionFlagSet(gainController.mode, AudioGainMode::CHANNELS))
+                                     ? getChannelCount(gainController.channelMask)
+                             : (isBitPositionFlagSet(gainController.mode, AudioGainMode::RAMP)) ? 1
+                                                                                                : 0;
+        const std::vector<int32_t> gains(count, gainController.defaultValue);
+
+        // Set a gain value different from the initial one
+        if (gainController.minValue == gainController.maxValue) {
+            LOG(DEBUG) << "Skipping validation for this port due to single supported gain value: "
+                       << port.toString();
+            continue;
+        }
+        AudioGainConfig testPortGain =
+                (initialDevicePortConfig.gain.has_value() &&
+                 !initialDevicePortConfig.gain.value().values.empty())
+                        ? initialDevicePortConfig.gain.value()
+                        : AudioGainConfig{.index = gainIndex,
+                                          .mode = gainController.mode,
+                                          .channelMask = gainController.channelMask,
+                                          .values = gains,
+                                          .rampDurationMs = 0};
+
+        for (auto& value : testPortGain.values) {
+            value = (value == gainController.minValue) ? gainController.maxValue
+                                                       : gainController.minValue;
+        }
+        testPortGain.index = gainIndex;
+
+        AudioPortConfig deviceConfigToSet = initialDevicePortConfig;
+        deviceConfigToSet.gain = testPortGain;
+        bool applied = false;
+        AudioPortConfig suggestedConfig;
+        ASSERT_IS_OK(module->setAudioPortConfig(deviceConfigToSet, &suggestedConfig, &applied));
+        ASSERT_TRUE(applied) << "Failed to apply initial port config: " << deviceConfigToSet
+                             << ". Suggested: " << suggestedConfig.toString();
+
+        std::vector<float> currentHwVolume;
+        ASSERT_IS_OK(stream.getStream()->getHwVolume(&currentHwVolume));
+        EXPECT_EQ(initialHwVolume, currentHwVolume)
+                << "HW volume changed after setAudioPortConfig with gain";
+    }
+
+    if (!atLeastOnePortTested) {
+        GTEST_SKIP() << "No port found supporting both IStreamOut.setHwVolume and device port gain";
+    }
+}
+
+static constexpr std::string kReadSeqName = "Read";
+static constexpr std::string kWriteSeqName = "Write";
+static constexpr std::string kNegatePropertySupportPrefix = ";";
 enum {
     NAMED_CMD_NAME,
     NAMED_CMD_MIN_INTERFACE_VERSION,
@@ -4874,7 +5715,8 @@ enum {
     NAMED_CMD_CMDS,
     NAMED_CMD_VALIDATE_POS_INCREASE
 };
-enum class StreamTypeFilter { ANY, SYNC, ASYNC, OFFLOAD };
+// Note: OFFLOAD and PCM_OFFLOAD also assume ASYNC.
+enum class StreamTypeFilter { ANY, SYNC, ASYNC, OFFLOAD /*compress offload*/, PCM_OFFLOAD };
 using NamedCommandSequence =
         std::tuple<std::string, int /*minInterfaceVersion*/, std::string /*featureProperty*/,
                    int /*cmdDelayMs*/, StreamTypeFilter, std::shared_ptr<StateSequence>,
@@ -4895,38 +5737,62 @@ class AudioStreamIo : public AudioCoreModuleBase,
             GTEST_SKIP() << "Skip for audio HAL version lower than " << minVersion;
         }
         // When an associated feature property is defined, need to check that either that the HAL
-        // exposes this property, or it's of the version 'NAMED_CMD_MIN_INTERFACE_VERSION' + 1
-        // which must have this functionality implemented by default.
-        if (const std::string featureProperty =
+        // exposes this property, or it's of the version 'NAMED_CMD_MIN_INTERFACE_VERSION' + 1,
+        // or above, which must have this functionality implemented.
+        //
+        // When the feature property name is negated, that means the test must be skipped if the
+        // conditions above are satisfied (which means that it's a legacy test).
+        if (const std::string featurePropertyRaw =
                     std::get<NAMED_CMD_FEATURE_PROPERTY>(std::get<PARAM_CMD_SEQ>(GetParam()));
-            !featureProperty.empty() && aidlVersion < (minVersion + 1)) {
-            std::vector<VendorParameter> parameters;
-            ScopedAStatus result = module->getVendorParameters({featureProperty}, &parameters);
-            if (!result.isOk() || parameters.size() != 1) {
-                GTEST_SKIP() << "Skip as audio HAL does not support feature \"" << featureProperty
-                             << "\"";
+            !featurePropertyRaw.empty()) {
+            const bool requireSupport = featurePropertyRaw[0] != kNegatePropertySupportPrefix[0];
+            const std::string featureProperty =
+                    requireSupport ? featurePropertyRaw : featurePropertyRaw.substr(1);
+            bool featureSupported = aidlVersion > minVersion;
+            if (!featureSupported) {  // check the property
+                std::vector<VendorParameter> parameters;
+                ScopedAStatus result = module->getVendorParameters({featureProperty}, &parameters);
+                featureSupported = result.isOk() && parameters.size() >= 1;
+            }
+            if (requireSupport != featureSupported) {
+                GTEST_SKIP() << "Skip as audio HAL does " << (featureSupported ? "" : "not ")
+                             << "support feature \"" << featureProperty << "\"";
             }
         }
         ASSERT_NO_FATAL_FAILURE(SetUpModuleConfig());
     }
 
     void Run() {
+        using ProfileId = std::tuple<int32_t, std::string, AudioIoFlags, AudioConfigBase>;
+        auto profileIdToString = [](const ProfileId& p) -> std::string {
+            return std::string("profile of mix port ")
+                    .append(std::to_string(std::get<0>(p)))
+                    .append(" \"")
+                    .append(std::get<1>(p))
+                    .append("\" with ")
+                    .append(std::get<2>(p).toString())
+                    .append(", ")
+                    .append(std::get<3>(p).toString());
+        };
+
         const auto allPortConfigs =
                 moduleConfig->getPortConfigsForMixPorts(IOTraits<Stream>::is_input);
         if (allPortConfigs.empty()) {
             GTEST_SKIP() << "No mix ports have attached devices";
         }
+        std::set<ProfileId> skipped;
         const auto& commandsAndStates =
                 std::get<NAMED_CMD_CMDS>(std::get<PARAM_CMD_SEQ>(GetParam()));
         const bool validatePositionIncrease =
                 std::get<NAMED_CMD_VALIDATE_POS_INCREASE>(std::get<PARAM_CMD_SEQ>(GetParam()));
-        auto runStreamIoCommands = [&](const AudioPortConfig& portConfig) {
+        auto runStreamIoCommands = [&](const AudioPortConfig& portConfig,
+                                       const MediaFileInfo* fileInfo = nullptr) {
             if (!std::get<PARAM_SETUP_SEQ>(GetParam())) {
-                ASSERT_NO_FATAL_FAILURE(RunStreamIoCommandsImplSeq1(portConfig, commandsAndStates,
-                                                                    validatePositionIncrease));
+                ASSERT_NO_FATAL_FAILURE(RunStreamIoCommandsImplSeq1(
+                        portConfig, commandsAndStates, validatePositionIncrease, fileInfo));
             } else {
-                ASSERT_NO_FATAL_FAILURE(RunStreamIoCommandsImplSeq2(portConfig, commandsAndStates,
-                                                                    validatePositionIncrease));
+                ASSERT_NO_FATAL_FAILURE(RunStreamIoCommandsImplSeq2(
+                        portConfig, commandsAndStates, validatePositionIncrease, fileInfo));
             }
         };
 
@@ -4935,7 +5801,6 @@ class AudioStreamIo : public AudioCoreModuleBase,
             ASSERT_TRUE(port.has_value());
             SCOPED_TRACE(port->toString());
             SCOPED_TRACE(portConfig.toString());
-            if (skipStreamIoTestForMixPortConfig(portConfig, aidlVersion)) continue;
             const bool isNonBlocking =
                     IOTraits<Stream>::is_input
                             ? false
@@ -4954,39 +5819,72 @@ class AudioStreamIo : public AudioCoreModuleBase,
                                       portConfig.flags.value()
                                               .template get<AudioIoFlags::Tag::output>(),
                                       AudioOutputFlags::COMPRESS_OFFLOAD);
+            const bool isEncoded = portConfig.format.value().type == AudioFormatType::NON_PCM;
+            const bool isMmap = hasMmapFlag(portConfig.flags.value());
             if (auto streamType =
                         std::get<NAMED_CMD_STREAM_TYPE>(std::get<PARAM_CMD_SEQ>(GetParam()));
                 (isNonBlocking && streamType == StreamTypeFilter::SYNC) ||
                 (!isNonBlocking && streamType == StreamTypeFilter::ASYNC) ||
-                (!isOffload && streamType == StreamTypeFilter::OFFLOAD)) {
+                (!(isOffload && isNonBlocking) && (streamType == StreamTypeFilter::OFFLOAD ||
+                                                   streamType == StreamTypeFilter::PCM_OFFLOAD)) ||
+                ((isEncoded || isMmap) && streamType == StreamTypeFilter::PCM_OFFLOAD)) {
                 continue;
             }
+            const auto configBase = AudioConfigBase{portConfig.sampleRate->value,
+                                                    *portConfig.channelMask, *portConfig.format};
+            auto mediaFiles = getMediaFileInfoForConfig(configBase);
+            if (skipStreamIoTestForMixPortConfig(portConfig, aidlVersion) ||
+                (isEncoded && mediaFiles.empty())) {
+                skipped.emplace(port->id, port->name, port->flags, configBase);
+                continue;
+            }
+
             WithDebugFlags delayTransientStates = WithDebugFlags::createNested(*debug);
             delayTransientStates.flags().streamTransientStateDelayMs =
                     std::get<NAMED_CMD_DELAY_MS>(std::get<PARAM_CMD_SEQ>(GetParam()));
             ASSERT_NO_FATAL_FAILURE(delayTransientStates.SetUp(module.get()));
-            ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig));
+
+            if (isEncoded) {
+                for (const auto& fileInfo : mediaFiles) {
+                    SCOPED_TRACE(fileInfo.path);
+                    ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig, &fileInfo));
+                }
+            } else {
+                ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig));
+            }
+            std::string extraParameter;
             if (isNonBlocking) {
                 // Also try running the same sequence with "aosp.forceTransientBurst" set.
                 // This will only work with the default implementation. When it works, the stream
                 // tries always to move to the 'TRANSFERRING' state after a burst.
                 // This helps to check more paths for our test scenarios.
-                WithModuleParameter forceTransientBurst("aosp.forceTransientBurst", Boolean{true});
-                if (forceTransientBurst.SetUpNoChecks(module.get(), true /*failureExpected*/)
-                            .isOk()) {
-                    ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig));
-                }
+                extraParameter = "aosp.forceTransientBurst";
             } else if (!IOTraits<Stream>::is_input) {
                 // Also try running the same sequence with "aosp.forceSynchronousDrain" set.
                 // This will only work with the default implementation. When it works, the stream
                 // tries always to move to the 'IDLE' state after a drain.
                 // This helps to check more paths for our test scenarios.
-                WithModuleParameter forceSynchronousDrain("aosp.forceSynchronousDrain",
-                                                          Boolean{true});
-                if (forceSynchronousDrain.SetUpNoChecks(module.get(), true /*failureExpected*/)
-                            .isOk()) {
-                    ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig));
+                extraParameter = "aosp.forceSynchronousDrain";
+            }
+            if (!extraParameter.empty()) {
+                SCOPED_TRACE(extraParameter);
+                WithModuleParameter param(extraParameter, Boolean{true});
+                if (param.SetUpNoChecks(module.get(), true /*failureExpected*/).isOk()) {
+                    if (isEncoded) {
+                        for (const auto& fileInfo : mediaFiles) {
+                            SCOPED_TRACE(fileInfo.path);
+                            ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig, &fileInfo));
+                        }
+                    } else {
+                        ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig));
+                    }
                 }
+            }
+        }
+        if (const auto seqName = std::get<NAMED_CMD_NAME>(std::get<PARAM_CMD_SEQ>(GetParam()));
+            seqName == kReadSeqName || seqName == kWriteSeqName) {
+            for (const auto& p : skipped) {
+                LOG(WARNING) << profileIdToString(p) << " was not tested for " << seqName;
             }
         }
     }
@@ -4995,25 +5893,17 @@ class AudioStreamIo : public AudioCoreModuleBase,
         return !isTelephonyDeviceType(device.type.type);
     }
 
-    // Set up a patch first, then open a stream.
-    void RunStreamIoCommandsImplSeq1(const AudioPortConfig& portConfig,
-                                     std::shared_ptr<StateSequence> commandsAndStates,
-                                     bool validatePositionIncrease) {
-        StreamFixture<Stream> stream;
-        ASSERT_NO_FATAL_FAILURE(
-                stream.SetUpStreamForMixPortConfig(module.get(), moduleConfig.get(), portConfig));
-        if (skipStreamIoTestForDevice(stream.getDevice())) return;
-        if (skipStreamIoTestForStream(stream.getStreamContext(), stream.getStreamWorkerMethods())) {
-            return;
-        }
-        ASSERT_EQ("", stream.skipTestReason());
-        StreamLogicDefaultDriver driver(commandsAndStates,
-                                        stream.getStreamContext()->getFrameSizeBytes(),
-                                        stream.getStreamContext()->isMmapped());
-        typename IOTraits<Stream>::Worker worker(*stream.getStreamContext(), &driver,
-                                                 stream.getStreamWorkerMethods(),
-                                                 stream.getStreamEventReceiver());
+    size_t CalculateMinBurstCount(const StreamContext* context, int32_t latencyMs) {
+        size_t burstSize = context->isMmapped() ? context->getMmapBurstSizeFrames()
+                                                : context->getBufferSizeFrames();
+        if (burstSize == 0 || context->getSampleRate() == 0) return 0;
+        const int32_t burstDurationMs =
+                durationMsFromFrameCount(burstSize, context->getSampleRate());
+        return static_cast<size_t>(std::ceil(static_cast<double>(latencyMs) / burstDurationMs)) + 2;
+    }
 
+    void RunWorker(StreamFixture<Stream>& stream, StreamLogicDefaultDriver& driver,
+                   typename IOTraits<Stream>::Worker& worker, bool validatePositionIncrease) {
         LOG(DEBUG) << __func__ << ": starting worker...";
         ASSERT_TRUE(worker.start());
         LOG(DEBUG) << __func__ << ": joining worker...";
@@ -5022,50 +5912,76 @@ class AudioStreamIo : public AudioCoreModuleBase,
         EXPECT_EQ("", driver.getUnexpectedStateTransition());
         if (ValidatePosition(stream.getDevice())) {
             if (validatePositionIncrease) {
-                EXPECT_TRUE(driver.hasObservablePositionIncrease());
-                EXPECT_TRUE(driver.hasHardwarePositionIncrease());
+                const size_t minBurstCount =
+                        CalculateMinBurstCount(stream.getStreamContext(), driver.getMaxLatencyMs());
+                if (minBurstCount != 0 && minBurstCount <= kDefaultBurstCount) {
+                    EXPECT_TRUE(driver.hasObservablePositionIncrease());
+                    EXPECT_TRUE(driver.hasHardwarePositionIncrease());
+                    LOG(DEBUG) << __func__ << ": maxLatencyMs " << driver.getMaxLatencyMs();
+                } else {
+                    LOG(INFO) << __func__ << ": skip position increase validation because "
+                              << "latency is too high: " << driver.getMaxLatencyMs() << " ms, "
+                              << "would require " << minBurstCount << " bursts";
+                }
             }
             EXPECT_FALSE(driver.hasObservableRetrogradePosition());
             EXPECT_FALSE(driver.hasHardwareRetrogradePosition());
         }
     }
 
+    // Set up a patch first, then open a stream.
+    void RunStreamIoCommandsImplSeq1(const AudioPortConfig& portConfig,
+                                     std::shared_ptr<StateSequence> commandsAndStates,
+                                     bool validatePositionIncrease, const MediaFileInfo* fileInfo) {
+        StreamFixture<Stream> stream;
+        ASSERT_NO_FATAL_FAILURE(stream.SetUpStreamForMixPortConfig(module.get(), moduleConfig.get(),
+                                                                   portConfig, fileInfo));
+        if (skipStreamIoTestForDevice(stream.getDevice())) return;
+        if (skipStreamIoTestForStream(stream.getStreamContext(), stream.getStreamWorkerMethods())) {
+            return;
+        }
+        ASSERT_EQ("", stream.skipTestReason());
+        StreamLogicDefaultDriver driver(commandsAndStates,
+                                        stream.getStreamContext()->getFrameSizeBytes(),
+                                        stream.getStreamContext()->isMmapped());
+
+        typename IOTraits<Stream>::Worker worker(*stream.getStreamContext(), &driver,
+                                                 stream.getStreamWorkerMethods(),
+                                                 stream.getStreamEventReceiver());
+        if (fileInfo != nullptr) {
+            worker.setMediaFilePath(fileInfo->path);
+        }
+
+        ASSERT_NO_FATAL_FAILURE(RunWorker(stream, driver, worker, validatePositionIncrease));
+    }
+
     // Open a stream, then set up a patch for it. Since first it is needed to get
     // the minimum buffer size, a preliminary patch is set up, then removed.
     void RunStreamIoCommandsImplSeq2(const AudioPortConfig& portConfig,
                                      std::shared_ptr<StateSequence> commandsAndStates,
-                                     bool validatePositionIncrease) {
+                                     bool validatePositionIncrease, const MediaFileInfo* fileInfo) {
         StreamFixture<Stream> stream;
         ASSERT_NO_FATAL_FAILURE(
                 stream.SetUpPatchForMixPortConfig(module.get(), moduleConfig.get(), portConfig));
         if (skipStreamIoTestForDevice(stream.getDevice())) return;
         ASSERT_EQ("", stream.skipTestReason());
-        ASSERT_NO_FATAL_FAILURE(stream.TeardownPatchSetUpStream(module.get()));
+        ASSERT_NO_FATAL_FAILURE(stream.TeardownPatchSetUpStream(module.get(), fileInfo));
         if (skipStreamIoTestForStream(stream.getStreamContext(), stream.getStreamWorkerMethods())) {
             return;
         }
         StreamLogicDefaultDriver driver(commandsAndStates,
                                         stream.getStreamContext()->getFrameSizeBytes(),
                                         stream.getStreamContext()->isMmapped());
+
         typename IOTraits<Stream>::Worker worker(*stream.getStreamContext(), &driver,
                                                  stream.getStreamWorkerMethods(),
                                                  stream.getStreamEventReceiver());
+        if (fileInfo != nullptr) {
+            worker.setMediaFilePath(fileInfo->path);
+        }
         ASSERT_NO_FATAL_FAILURE(stream.ReconnectPatch(module.get()));
 
-        LOG(DEBUG) << __func__ << ": starting worker...";
-        ASSERT_TRUE(worker.start());
-        LOG(DEBUG) << __func__ << ": joining worker...";
-        worker.join();
-        EXPECT_FALSE(worker.hasError()) << worker.getError();
-        EXPECT_EQ("", driver.getUnexpectedStateTransition());
-        if (ValidatePosition(stream.getDevice())) {
-            if (validatePositionIncrease) {
-                EXPECT_TRUE(driver.hasObservablePositionIncrease());
-                EXPECT_TRUE(driver.hasHardwarePositionIncrease());
-            }
-            EXPECT_FALSE(driver.hasObservableRetrogradePosition());
-            EXPECT_FALSE(driver.hasHardwareRetrogradePosition());
-        }
+        ASSERT_NO_FATAL_FAILURE(RunWorker(stream, driver, worker, validatePositionIncrease));
     }
 };
 using AudioStreamIoIn = AudioStreamIo<IStreamIn>;
@@ -5384,6 +6300,224 @@ TEST_P(AudioCoreSoundDose, RegisterSoundDoseNullCallbackThrowsException) {
             << "Registering nullptr sound dose callback should throw EX_ILLEGAL_ARGUMENT";
 }
 
+// Custom State Sequence for Gapless Offload.
+// The logic:
+// 1. Start: IDLE -> BURST -> ACTIVE -> DRAIN(Early) -> DRAINING
+// 2. Loop:  DRAINING -> Wait(DrainReady) -> BURST -> ACTIVE -> DRAIN(Early) -> ...
+// 3. End:   ... -> ACTIVE -> DRAIN(Early) -> DRAINING -> IDLE
+// Note: It is also allowed to go to 'IDLE' directly (skip 'DRAINING') with 'onDrainReady'.
+static std::shared_ptr<StateSequence> makeGaplessOffloadCommands(size_t loopCount,
+                                                                 size_t initialBurstCount) {
+    using State = StreamDescriptor::State;
+    using NodeRef = std::reference_wrapper<StateDag::value_type>;
+    auto d = std::make_unique<StateDag>();
+
+    // Final State
+    StateDag::Node last = d->makeFinalNode(State::IDLE);
+    NodeRef next = last;
+    NodeRef nextAlt = last;
+
+    // Loop Body (Tracks 2 to N)
+    for (size_t i = loopCount; i > 1; --i) {
+        StateDag::Node loopDraining = d->makeNode(State::DRAINING, kDrainReadyEvent, next);
+        if (i < loopCount) {  // nextAlt is IDLE, and so is 'last'.
+            loopDraining.children().push_back(nextAlt);
+        }
+        StateDag::Node loopActive = d->makeNode(State::ACTIVE, kDrainOutEarlyCommand, loopDraining);
+        StateDag::Node remainingBursts =
+                makeAsyncBurstCommands(d.get(), initialBurstCount - 1, loopActive);
+        StateDag::Node waitDraining =
+                d->makeNode(State::DRAINING, kDrainReadyEvent, remainingBursts);
+        waitDraining.children().push_back(
+                d->makeNode(State::TRANSFERRING, kTransferReadyEvent, remainingBursts));
+        StateDag::Node waitTransfer =
+                d->makeNode(State::TRANSFERRING, kTransferReadyEvent, remainingBursts);
+        waitTransfer.children().push_back(
+                d->makeNode(State::DRAINING, kDrainReadyEvent, remainingBursts));
+        // Burst from DRAINING state (Gapless transition)
+        StateDag::Node burst = d->makeNode(State::DRAINING, kBurstCommand, waitTransfer,
+                                           waitDraining, remainingBursts);
+        // Burst from IDLE state (if the stream goes from DRAINING to IDLE)
+        StateDag::Node burstFromIdle = d->makeNode(State::IDLE, kBurstCommand, waitTransfer,
+                                                   waitDraining, remainingBursts);
+        next = burst;
+        nextAlt = burstFromIdle;
+    }
+
+    // First Track
+    StateDag::Node draining = d->makeNode(State::DRAINING, kDrainReadyEvent, next);
+    draining.children().push_back(nextAlt);
+    StateDag::Node drain = d->makeNode(State::ACTIVE, kDrainOutEarlyCommand, draining);
+
+    // Burst from IDLE state
+    StateDag::Node active = makeAsyncBurstCommands(d.get(), initialBurstCount, drain);
+    StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
+    idle.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active));
+    d->makeNode(State::STANDBY, kStartCommand, idle);
+
+    return std::make_shared<StateSequenceFollower>(std::move(d));
+}
+
+// Custom Driver to intercept DRAIN command and update metadata.
+class GaplessStreamLogicDriver : public StreamLogicDefaultDriver {
+  public:
+    GaplessStreamLogicDriver(std::shared_ptr<StateSequence> seq, size_t frameSize,
+                             std::shared_ptr<IStreamOut> stream, const AudioOffloadMetadata& meta)
+        : StreamLogicDefaultDriver(seq, frameSize, false /*isMmap*/),
+          mStream(stream),
+          mMetadata(meta) {}
+
+    TransitionTrigger getNextTrigger(int maxDataSize, int* actualSize) override {
+        auto trigger = StreamLogicDefaultDriver::getNextTrigger(maxDataSize, actualSize);
+
+        // Intercept DRAIN command to update metadata before the drain is executed.
+        if (auto* cmd = std::get_if<StreamDescriptor::Command>(&trigger)) {
+            if (cmd->getTag() == StreamDescriptor::Command::Tag::drain) {
+                mStream->updateOffloadMetadata(mMetadata);
+            }
+        }
+        return trigger;
+    }
+
+  private:
+    std::shared_ptr<IStreamOut> mStream;
+    AudioOffloadMetadata mMetadata;
+};
+
+// @VsrTest = VSR-4.3-002
+TEST_P(AudioCoreModule, Mp3FormatGaplessOffload) {
+    static constexpr int kMp3DelayFrames = 576;
+    static constexpr int kMp3PaddingFrames = 756;
+
+    if (aidlVersion < kAidlVersion4) {
+        GTEST_SKIP() << "Current HAL version less than " << kAidlVersion4 << ". Skipping the test ";
+    }
+
+    std::vector<VendorParameter> parameters;
+    if (module->getVendorParameters({"aosp.clipTransitionSupport"}, &parameters).isOk() &&
+        !parameters.empty()) {
+        GTEST_SKIP() << "Skipping test: aosp.clipTransitionSupport is exposed. "
+                     << "This test relies on a simplified state machine incompatible with clip "
+                        "transition support.";
+    }
+
+    ASSERT_NO_FATAL_FAILURE(SetUpModuleConfig());
+
+    // 'delay' is the amount of frames ignored at the beginning, 'padding' is the amount of frames
+    // ignored at the end of the track. Extra 1000 samples are requested for trimming to reduce the
+    // test running time.
+    const int delayFrames = kMp3DelayFrames + 1000;
+    const int paddingFrames = kMp3PaddingFrames + 1000;
+
+    const int precisionMs = 1000;  // error accumulation we want to detect
+
+    bool atLeastOneConfigTested = false;
+
+    auto offloadPorts =
+            moduleConfig->getOffloadMixPorts(true /*connectedOnly*/, false /*singlePort*/);
+
+    for (const auto& port : offloadPorts) {
+        if (!isBitPositionFlagSet(port.flags.get<AudioIoFlags::Tag::output>(),
+                                  AudioOutputFlags::GAPLESS_OFFLOAD)) {
+            continue;
+        }
+
+        auto portConfigs = moduleConfig->getPortConfigsForMixPort(false, port);
+        for (const auto& portConfig : portConfigs) {
+            SCOPED_TRACE(portConfig.toString());
+
+            if (portConfig.format.value().encoding != kMp3FileAudioFormat.encoding) {
+                continue;
+            }
+
+            const int testSampleRateHz = portConfig.sampleRate.value().value;
+            // How many times to loop the track so that the sum of gapless delay and padding from
+            // the first presentation end to the last is at least 'precisionMs'.
+            const int loopCount =
+                    (precisionMs * testSampleRateHz) / (1000 * (delayFrames + paddingFrames)) + 1;
+            LOG(DEBUG) << "Loop count: " << loopCount;
+
+            auto availableTestFilesInfo = getMediaFileInfoForConfig(portConfig);
+            for (const auto& fileInfo : availableTestFilesInfo) {
+                SCOPED_TRACE("File: " + fileInfo.path);
+
+                atLeastOneConfigTested = true;
+                StreamFixture<IStreamOut> fixture;
+                fixture.SetUpStreamForMixPortConfig(module.get(), moduleConfig.get(), portConfig,
+                                                    &fileInfo);
+                if (!fixture.skipTestReason().empty()) {
+                    ADD_FAILURE() << "Setup failed: " << fixture.skipTestReason();
+                    continue;
+                }
+
+                // Prepare Metadata for the Driver
+                std::optional<AudioOffloadInfo> offloadInfo =
+                        generateOffloadInfoIfNeeded(portConfig, &fileInfo);
+                ASSERT_TRUE(offloadInfo.has_value()) << "Offload info not found";
+                AudioOffloadMetadata gaplessMeta{
+                        .sampleRate = offloadInfo.value().base.sampleRate,
+                        .channelMask = offloadInfo.value().base.channelMask,
+                        .averageBitRatePerSecond = offloadInfo.value().bitRatePerSecond,
+                        .delayFrames = delayFrames,
+                        .paddingFrames = paddingFrames};
+
+                auto context = fixture.getStreamContext();
+
+                // Calculate the number of bursts required to drain the file content
+                std::error_code ec;
+                size_t fileSize = std::filesystem::file_size(fileInfo.path, ec);
+                if (ec) {
+                    ADD_FAILURE() << "Failed to get file size for " << fileInfo.path << ": "
+                                  << ec.message();
+                    continue;
+                }
+                size_t bufferSize = context->getBufferSizeBytes();
+                size_t initialBurstCount = (fileSize + bufferSize - 1) / bufferSize;
+
+                // Create Custom Driver to inject updateOffloadMetadata calls
+                auto driver = std::make_unique<GaplessStreamLogicDriver>(
+                        makeGaplessOffloadCommands(loopCount, initialBurstCount),
+                        context->getFrameSizeBytes(), fixture.getStreamSharedPointer(),
+                        gaplessMeta);
+
+                // Instantiate StreamWriter (Worker Thread)
+                StreamWriter worker(*context, driver.get(), fixture.getStreamWorkerMethods(),
+                                    fixture.getStreamEventReceiver());
+
+                // Supply data directly to the worker logic
+                worker.setMediaFilePath(fileInfo.path);
+
+                auto start = std::chrono::steady_clock::now();
+                // Run the Worker Sequence
+                LOG(DEBUG) << testing::UnitTest::GetInstance()->current_test_info()->name()
+                           << ": starting worker...";
+                ASSERT_TRUE(worker.start());
+                LOG(DEBUG) << testing::UnitTest::GetInstance()->current_test_info()->name()
+                           << ": joining worker...";
+                worker.join();
+                auto end = std::chrono::steady_clock::now();
+                EXPECT_FALSE(worker.hasError()) << worker.getError();
+
+                long avgDuration =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count() /
+                        loopCount;
+
+                const int fullTrackDurationMs =
+                        fileInfo.durationMs +
+                        ((kMp3DelayFrames + kMp3PaddingFrames) * 1000 / testSampleRateHz);
+                const int durationMs = fullTrackDurationMs -
+                                       (delayFrames + paddingFrames) * 1000 / testSampleRateHz;
+
+                EXPECT_NEAR(avgDuration, durationMs, precisionMs * 0.1)
+                        << "Playback Timing Mismatch";
+            }
+        }
+    }
+    if (!atLeastOneConfigTested) {
+        GTEST_SKIP() << "No Gapless MP3 support found or no matching test file available";
+    }
+}
+
 INSTANTIATE_TEST_SUITE_P(AudioCoreModuleTest, AudioCoreModule,
                          testing::ValuesIn(android::getAidlHalInstanceNames(IModule::descriptor)),
                          android::PrintInstanceNameToString);
@@ -5459,13 +6593,13 @@ std::shared_ptr<StateSequence> makeBurstCommands(bool isSync, size_t burstCount,
     return std::make_shared<StateSequenceFollower>(std::move(d));
 }
 static const NamedCommandSequence kReadSeq =
-        std::make_tuple(std::string("Read"), kAidlVersion1, "", 0, StreamTypeFilter::ANY,
+        std::make_tuple(kReadSeqName, kAidlVersion1, "", 0, StreamTypeFilter::ANY,
                         makeBurstCommands(true), true /*validatePositionIncrease*/);
 static const NamedCommandSequence kWriteSyncSeq =
-        std::make_tuple(std::string("Write"), kAidlVersion1, "", 0, StreamTypeFilter::SYNC,
+        std::make_tuple(kWriteSeqName, kAidlVersion1, "", 0, StreamTypeFilter::SYNC,
                         makeBurstCommands(true), true /*validatePositionIncrease*/);
 static const NamedCommandSequence kWriteAsyncSeq =
-        std::make_tuple(std::string("Write"), kAidlVersion1, "", 0, StreamTypeFilter::ASYNC,
+        std::make_tuple(kWriteSeqName, kAidlVersion1, "", 0, StreamTypeFilter::ASYNC,
                         makeBurstCommands(false), true /*validatePositionIncrease*/);
 
 std::shared_ptr<StateSequence> makeAsyncDrainCommands(bool isInput) {
@@ -5501,30 +6635,41 @@ static const NamedCommandSequence kDrainInSeq =
         std::make_tuple(std::string("Drain"), kAidlVersion1, "", 0, StreamTypeFilter::ANY,
                         makeAsyncDrainCommands(true), false /*validatePositionIncrease*/);
 
-std::shared_ptr<StateSequence> makeDrainOutCommands(bool isSync) {
+std::shared_ptr<StateSequence> makeSyncDrainOutCommands() {
     using State = StreamDescriptor::State;
     auto d = std::make_unique<StateDag>();
-    StateDag::Node last = d->makeFinalNode(State::IDLE);
-    StateDag::Node active = d->makeNodes(
-            {std::make_pair(State::ACTIVE, kDrainOutAllCommand),
-             std::make_pair(State::DRAINING, isSync ? TransitionTrigger(kGetStatusCommand)
-                                                    : TransitionTrigger(kDrainReadyEvent))},
-            last);
-    StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
-    if (!isSync) {
-        idle.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active));
-    } else {
-        active.children().push_back(last);
-    }
-    d->makeNode(State::STANDBY, kStartCommand, idle);
+    StateDag::Node lastIdle = d->makeFinalNode(State::IDLE);
+    // In a synchronous drain, polling with getStatus might catch the HAL
+    // mid-drain (DRAINING) or after completion (IDLE).
+    StateDag::Node draining = d->makeNode(State::DRAINING, kGetStatusCommand, lastIdle,
+                                          d->makeFinalNode(State::DRAINING));
+    // From ACTIVE, drainOutAll might synchronously complete immediately (IDLE),
+    // or return that it has started draining (DRAINING).
+    StateDag::Node active = d->makeNode(State::ACTIVE, kDrainOutAllCommand, draining, lastIdle);
+    d->makeNodes({std::make_pair(State::STANDBY, kStartCommand),
+                  std::make_pair(State::IDLE, kBurstCommand)},
+                 active);
     return std::make_shared<StateSequenceFollower>(std::move(d));
 }
 static const NamedCommandSequence kDrainOutSyncSeq =
         std::make_tuple(std::string("Drain"), kAidlVersion1, "", 0, StreamTypeFilter::SYNC,
-                        makeDrainOutCommands(true), false /*validatePositionIncrease*/);
+                        makeSyncDrainOutCommands(), false /*validatePositionIncrease*/);
+
+std::shared_ptr<StateSequence> makeAsyncDrainOutCommands() {
+    using State = StreamDescriptor::State;
+    auto d = std::make_unique<StateDag>();
+    StateDag::Node active = d->makeNodes({std::make_pair(State::ACTIVE, kDrainOutAllCommand),
+                                          std::make_pair(State::DRAINING, kDrainReadyEvent)},
+                                         State::IDLE);
+    StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
+    // Async bursts might route through the TRANSFERRING state.
+    idle.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active));
+    d->makeNode(State::STANDBY, kStartCommand, idle);
+    return std::make_shared<StateSequenceFollower>(std::move(d));
+}
 static const NamedCommandSequence kDrainOutAsyncSeq =
         std::make_tuple(std::string("Drain"), kAidlVersion3, "", 0, StreamTypeFilter::ASYNC,
-                        makeDrainOutCommands(false), false /*validatePositionIncrease*/);
+                        makeAsyncDrainOutCommands(), false /*validatePositionIncrease*/);
 
 std::shared_ptr<StateSequence> makeDrainEarlyOutCommands() {
     using State = StreamDescriptor::State;
@@ -5559,14 +6704,14 @@ std::shared_ptr<StateSequence> makeDrainEarlyOffloadCommands() {
     // The first onDrainReady event.
     StateDag::Node draining = d->makeNode(State::DRAINING, kDrainReadyEvent, continueDraining);
     StateDag::Node drain = d->makeNode(State::ACTIVE, kDrainOutEarlyCommand, draining);
-    StateDag::Node active = makeAsyncBurstCommands(d.get(), 10, drain);
+    StateDag::Node active = makeAsyncBurstCommands(d.get(), kDefaultBurstCount, drain);
     StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
     idle.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active));
     d->makeNode(State::STANDBY, kStartCommand, idle);
     return std::make_shared<StateSequenceFollower>(std::move(d));
 }
 static const NamedCommandSequence kDrainEarlyOffloadSeq =
-        std::make_tuple(std::string("DrainEarly"), kAidlVersion3, "aosp.clipTransitionSupport", 0,
+        std::make_tuple(std::string("DrainEarly"), kAidlVersion4, "aosp.clipTransitionSupport", 0,
                         StreamTypeFilter::OFFLOAD, makeDrainEarlyOffloadCommands(),
                         true /*validatePositionIncrease*/);
 
@@ -5591,14 +6736,14 @@ std::shared_ptr<StateSequence> makeDrainEarlyAddSecondClipOffloadCommands() {
     // The first onDrainReady event.
     StateDag::Node draining = d->makeNode(State::DRAINING, kDrainReadyEvent, secondClip);
     StateDag::Node drain = d->makeNode(State::ACTIVE, kDrainOutEarlyCommand, draining);
-    StateDag::Node active = makeAsyncBurstCommands(d.get(), 10, drain);
+    StateDag::Node active = makeAsyncBurstCommands(d.get(), kDefaultBurstCount, drain);
     StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
     idle.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active));
     d->makeNode(State::STANDBY, kStartCommand, idle);
     return std::make_shared<StateSequenceFollower>(std::move(d));
 }
 static const NamedCommandSequence kDrainEarlyAddSecondClipOffloadSeq = std::make_tuple(
-        std::string("DrainEarlyAddSecondClip"), kAidlVersion3, "aosp.clipTransitionSupport", 0,
+        std::string("DrainEarlyAddSecondClip"), kAidlVersion4, "aosp.clipTransitionSupport", 0,
         StreamTypeFilter::OFFLOAD, makeDrainEarlyAddSecondClipOffloadCommands(),
         true /*validatePositionIncrease*/);
 
@@ -5612,14 +6757,14 @@ std::shared_ptr<StateSequence> makeDrainEarlyCancelOffloadCommands() {
     StateDag::Node draining =
             d->makeNode(State::DRAINING, kBurstCommand, lastIdle, lastTransferring);
     StateDag::Node drain = d->makeNode(State::ACTIVE, kDrainOutEarlyCommand, draining);
-    StateDag::Node active = makeAsyncBurstCommands(d.get(), 10, drain);
+    StateDag::Node active = makeAsyncBurstCommands(d.get(), kDefaultBurstCount, drain);
     StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
     idle.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active));
     d->makeNode(State::STANDBY, kStartCommand, idle);
     return std::make_shared<StateSequenceFollower>(std::move(d));
 }
 static const NamedCommandSequence kDrainEarlyCancelOffloadSeq =
-        std::make_tuple(std::string("DrainEarlyCancel"), kAidlVersion3,
+        std::make_tuple(std::string("DrainEarlyCancel"), kAidlVersion4,
                         "aosp.clipTransitionSupport", 0, StreamTypeFilter::OFFLOAD,
                         makeDrainEarlyOffloadCommands(), true /*validatePositionIncrease*/);
 
@@ -5639,14 +6784,14 @@ std::shared_ptr<StateSequence> makeDrainEarlyPauseBeforeNotifOffloadCommands() {
                                          // The first onDrainReady event.
                                          std::make_pair(State::DRAINING, kDrainReadyEvent)},
                                         continueDraining);
-    StateDag::Node active = makeAsyncBurstCommands(d.get(), 10, drain);
+    StateDag::Node active = makeAsyncBurstCommands(d.get(), kDefaultBurstCount, drain);
     StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
     idle.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active));
     d->makeNode(State::STANDBY, kStartCommand, idle);
     return std::make_shared<StateSequenceFollower>(std::move(d));
 }
 static const NamedCommandSequence kDrainEarlyPauseBeforeNotifOffloadSeq = std::make_tuple(
-        std::string("DrainEarlyPauseBeforeNotif"), kAidlVersion3, "aosp.clipTransitionSupport", 0,
+        std::string("DrainEarlyPauseBeforeNotif"), kAidlVersion4, "aosp.clipTransitionSupport", 0,
         StreamTypeFilter::OFFLOAD, makeDrainEarlyPauseBeforeNotifOffloadCommands(),
         true /*validatePositionIncrease*/);
 
@@ -5654,20 +6799,26 @@ static const NamedCommandSequence kDrainEarlyPauseBeforeNotifOffloadSeq = std::m
 std::shared_ptr<StateSequence> makeDrainEarlyPauseBeforeNotifCancelOffloadCommands() {
     using State = StreamDescriptor::State;
     auto d = std::make_unique<StateDag>();
-    StateDag::Node drain = d->makeNodes(
-            {std::make_pair(State::ACTIVE, kDrainOutEarlyCommand),
-             std::make_pair(State::DRAINING, kPauseCommand),
-             // Pause draining by sending the pause command before the first onDrainReady event.
-             std::make_pair(State::DRAIN_PAUSED, kBurstCommand)},
-            State::TRANSFER_PAUSED);
-    StateDag::Node active = makeAsyncBurstCommands(d.get(), 10, drain);
+    // The intent is to pause draining by sending the pause command before the first onDrainReady
+    // event. However, it is possible that 'pause' is sent at the same time when the HAL is sending
+    // 'onDrainReady' and moving to '_en_sent' sub-state. Receiving 'burst' in
+    // 'DRAIN_PAUSED_en_sent' must leave it in the same state.
+    StateDag::Node resume = d->makeNode(State::DRAIN_PAUSED, kBurstCommand,
+                                        d->makeFinalNode(State::TRANSFER_PAUSED));
+    // See the note above. Ideally we should choose the next state based on the notification
+    // that we could have received, but currently this can not be expressed with the StateSequence.
+    resume.children().push_back(d->makeFinalNode(State::DRAIN_PAUSED));
+    StateDag::Node drain = d->makeNodes({std::make_pair(State::ACTIVE, kDrainOutEarlyCommand),
+                                         std::make_pair(State::DRAINING, kPauseCommand)},
+                                        resume);
+    StateDag::Node active = makeAsyncBurstCommands(d.get(), kDefaultBurstCount, drain);
     StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
     idle.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active));
     d->makeNode(State::STANDBY, kStartCommand, idle);
     return std::make_shared<StateSequenceFollower>(std::move(d));
 }
 static const NamedCommandSequence kDrainEarlyPauseBeforeNotifCancelOffloadSeq = std::make_tuple(
-        std::string("DrainEarlyPauseBeforeNotifCancel"), kAidlVersion3,
+        std::string("DrainEarlyPauseBeforeNotifCancel"), kAidlVersion4,
         "aosp.clipTransitionSupport", 0, StreamTypeFilter::OFFLOAD,
         makeDrainEarlyPauseBeforeNotifCancelOffloadCommands(), true /*validatePositionIncrease*/);
 
@@ -5681,14 +6832,14 @@ std::shared_ptr<StateSequence> makeDrainEarlyPauseBeforeNotifFlushOffloadCommand
              // Cancel draining by sending the flush command before the first onDrainReady event.
              std::make_pair(State::DRAIN_PAUSED, kFlushCommand)},
             State::IDLE);
-    StateDag::Node active = makeAsyncBurstCommands(d.get(), 10, drain);
+    StateDag::Node active = makeAsyncBurstCommands(d.get(), kDefaultBurstCount, drain);
     StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
     idle.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active));
     d->makeNode(State::STANDBY, kStartCommand, idle);
     return std::make_shared<StateSequenceFollower>(std::move(d));
 }
 static const NamedCommandSequence kDrainEarlyPauseBeforeNotifFlushOffloadSeq = std::make_tuple(
-        std::string("DrainEarlyPauseBeforeNotifFlush"), kAidlVersion3, "aosp.clipTransitionSupport",
+        std::string("DrainEarlyPauseBeforeNotifFlush"), kAidlVersion4, "aosp.clipTransitionSupport",
         0, StreamTypeFilter::OFFLOAD, makeDrainEarlyPauseBeforeNotifFlushOffloadCommands(),
         true /*validatePositionIncrease*/);
 
@@ -5703,27 +6854,32 @@ std::shared_ptr<StateSequence> makeDrainEarlyPauseAfterNotifFlushOffloadCommands
              // Cancel draining by sending the flush command after the first onDrainReady event.
              std::make_pair(State::DRAIN_PAUSED, kFlushCommand)},
             State::IDLE);
-    StateDag::Node active = makeAsyncBurstCommands(d.get(), 10, drain);
+    StateDag::Node active = makeAsyncBurstCommands(d.get(), kDefaultBurstCount, drain);
     StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
     idle.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active));
     d->makeNode(State::STANDBY, kStartCommand, idle);
     return std::make_shared<StateSequenceFollower>(std::move(d));
 }
 static const NamedCommandSequence kDrainEarlyPauseAfterNotifFlushOffloadSeq = std::make_tuple(
-        std::string("DrainEarlyPauseAfterNotifFlush"), kAidlVersion3, "aosp.clipTransitionSupport",
+        std::string("DrainEarlyPauseAfterNotifFlush"), kAidlVersion4, "aosp.clipTransitionSupport",
         0, StreamTypeFilter::OFFLOAD, makeDrainEarlyPauseAfterNotifFlushOffloadCommands(),
         true /*validatePositionIncrease*/);
 
 // DRAINING_en ->(onDrainReady) DRAINING_en_sent ->(pause) DRAIN_PAUSED_en_sent ->(burst)
 //   DRAIN_PAUSED_en_sent ->(start) DRAINING_en_sent ->(onDrainReady) IDLE | TRANSFERRING
+//                                                   ->(onTransferReady) DRAINING_en_sent
 std::shared_ptr<StateSequence> makeDrainEarlyPauseAfterReadyOffloadCommands() {
     using State = StreamDescriptor::State;
     auto d = std::make_unique<StateDag>();
+    StateDag::Node lastDraining = d->makeFinalNode(State::DRAINING);
     StateDag::Node lastIdle = d->makeFinalNode(State::IDLE);
     StateDag::Node lastTransferring = d->makeFinalNode(State::TRANSFERRING);
-    // The second onDrainReady event.
-    StateDag::Node continueDraining =
-            d->makeNode(State::DRAINING, kDrainReadyEvent, lastIdle, lastTransferring);
+    // The second onDrainReady event, or onTransferReady (which leaves the stream in DRAINING)
+    StateDag::Node continueDraining = d->makeNode(
+            State::DRAINING,
+            static_cast<StreamEventReceiver::Event>(static_cast<int>(kDrainReadyEvent) |
+                                                    static_cast<int>(kTransferReadyEvent)),
+            lastDraining, lastIdle, lastTransferring);
     StateDag::Node drain = d->makeNodes(
             {std::make_pair(State::ACTIVE, kDrainOutEarlyCommand),
              std::make_pair(State::DRAINING, kDrainReadyEvent),
@@ -5732,63 +6888,86 @@ std::shared_ptr<StateSequence> makeDrainEarlyPauseAfterReadyOffloadCommands() {
              // Burst commands sent in the 'en_sent' sub-state must not affect the state.
              std::make_pair(State::DRAIN_PAUSED, kStartCommand)},
             continueDraining);
-    StateDag::Node active = makeAsyncBurstCommands(d.get(), 10, drain);
+    StateDag::Node active = makeAsyncBurstCommands(d.get(), kDefaultBurstCount, drain);
     StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
     idle.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active));
     d->makeNode(State::STANDBY, kStartCommand, idle);
     return std::make_shared<StateSequenceFollower>(std::move(d));
 }
 static const NamedCommandSequence kDrainEarlyPauseAfterReadyOffloadSeq = std::make_tuple(
-        std::string("DrainEarlyPauseAfterReady"), kAidlVersion3, "aosp.clipTransitionSupport", 0,
+        std::string("DrainEarlyPauseAfterReady"), kAidlVersion4, "aosp.clipTransitionSupport", 0,
         StreamTypeFilter::OFFLOAD, makeDrainEarlyPauseAfterReadyOffloadCommands(),
         true /*validatePositionIncrease*/);
 
-std::shared_ptr<StateSequence> makeDrainPauseOutCommands(bool isSync) {
+std::shared_ptr<StateSequence> makeDrainPauseOutCommands(bool isSync, bool useBurst, bool useEarly,
+                                                         bool allowLastDrainPaused = false) {
     using State = StreamDescriptor::State;
     auto d = std::make_unique<StateDag>();
-    StateDag::Node draining = d->makeNodes({std::make_pair(State::DRAINING, kPauseCommand),
-                                            std::make_pair(State::DRAIN_PAUSED, kStartCommand),
-                                            std::make_pair(State::DRAINING, kPauseCommand),
-                                            std::make_pair(State::DRAIN_PAUSED, kBurstCommand)},
-                                           isSync ? State::PAUSED : State::TRANSFER_PAUSED);
-    StateDag::Node active = d->makeNode(State::ACTIVE, kDrainOutAllCommand, draining);
+    StateDag::Node lastDraining = d->makeFinalNode(State::DRAINING);
+    StateDag::Node lastIdle = d->makeFinalNode(State::IDLE);
+    StateDag::Node lastPaused = d->makeFinalNode(State::PAUSED);
+    StateDag::Node lastTransferPaused = d->makeFinalNode(State::TRANSFER_PAUSED);
+    StateDag::Node paused =
+            d->makeNode(State::DRAIN_PAUSED, useBurst ? kBurstCommand : kStartCommand,
+                        useBurst ? (isSync ? lastPaused : lastTransferPaused) : lastDraining);
+    if (!isSync && useBurst && useEarly && allowLastDrainPaused) {
+        // Depending on whether the HAL sent 'onDrainReady', it will be one of these:
+        //     DRAIN_PAUSED_en -> TRANSFER_PAUSED [label="burst"]; <-- covered above
+        //     DRAIN_PAUSED_en_sent -> DRAIN_PAUSED_en_sent [label="burst"];
+        paused.children().push_back(d->makeFinalNode(State::DRAIN_PAUSED));
+    }
+    StateDag::Node draining = d->makeNode(State::DRAINING, kPauseCommand, paused);
+    StateDag::Node active = d->makeNode(
+            State::ACTIVE, useEarly ? kDrainOutEarlyCommand : kDrainOutAllCommand, draining);
     StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
     if (!isSync) {
-        idle.children().push_back(d->makeNode(State::TRANSFERRING, kDrainOutAllCommand, draining));
+        idle.children().push_back(
+                d->makeNode(State::TRANSFERRING,
+                            useEarly ? kDrainOutEarlyCommand : kDrainOutAllCommand, draining));
     } else {
         // If we get straight into IDLE on drain, no further testing is possible.
-        active.children().push_back(d->makeFinalNode(State::IDLE));
+        active.children().push_back(lastIdle);
     }
     d->makeNode(State::STANDBY, kStartCommand, idle);
     return std::make_shared<StateSequenceFollower>(std::move(d));
 }
-static const NamedCommandSequence kDrainPauseOutSyncSeq =
-        std::make_tuple(std::string("DrainPause"), kAidlVersion1, "",
+static const NamedCommandSequence kDrainPauseStartOutSyncSeq =
+        std::make_tuple(std::string("DrainPauseStart"), kAidlVersion1, "",
                         kStreamTransientStateTransitionDelayMs, StreamTypeFilter::SYNC,
-                        makeDrainPauseOutCommands(true), false /*validatePositionIncrease*/);
-static const NamedCommandSequence kDrainPauseOutAsyncSeq =
-        std::make_tuple(std::string("DrainPause"), kAidlVersion1, "",
+                        makeDrainPauseOutCommands(true, false /*useBurst*/, false /*useEarly*/),
+                        false /*validatePositionIncrease*/);
+static const NamedCommandSequence kDrainPauseBurstOutSyncSeq =
+        std::make_tuple(std::string("DrainPauseBurst"), kAidlVersion1, "",
+                        kStreamTransientStateTransitionDelayMs, StreamTypeFilter::SYNC,
+                        makeDrainPauseOutCommands(true, true /*useBurst*/, false /*useEarly*/),
+                        false /*validatePositionIncrease*/);
+static const NamedCommandSequence kDrainPauseStartOutAsyncSeq =
+        std::make_tuple(std::string("DrainPauseStart"), kAidlVersion1, "",
                         kStreamTransientStateTransitionDelayMs, StreamTypeFilter::ASYNC,
-                        makeDrainPauseOutCommands(false), false /*validatePositionIncrease*/);
-
-std::shared_ptr<StateSequence> makeDrainEarlyPauseOutCommands() {
-    using State = StreamDescriptor::State;
-    auto d = std::make_unique<StateDag>();
-    StateDag::Node draining = d->makeNodes({std::make_pair(State::DRAINING, kPauseCommand),
-                                            std::make_pair(State::DRAIN_PAUSED, kStartCommand),
-                                            std::make_pair(State::DRAINING, kPauseCommand),
-                                            std::make_pair(State::DRAIN_PAUSED, kBurstCommand)},
-                                           State::TRANSFER_PAUSED);
-    StateDag::Node active = d->makeNode(State::ACTIVE, kDrainOutEarlyCommand, draining);
-    StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
-    idle.children().push_back(d->makeNode(State::TRANSFERRING, kDrainOutEarlyCommand, draining));
-    d->makeNode(State::STANDBY, kStartCommand, idle);
-    return std::make_shared<StateSequenceFollower>(std::move(d));
-}
-static const NamedCommandSequence kDrainEarlyPauseOutAsyncSeq =
-        std::make_tuple(std::string("DrainEarlyPause"), kAidlVersion3, "",
+                        makeDrainPauseOutCommands(false, false /*useBurst*/, false /*useEarly*/),
+                        false /*validatePositionIncrease*/);
+static const NamedCommandSequence kDrainPauseBurstOutAsyncSeq =
+        std::make_tuple(std::string("DrainPauseBurst"), kAidlVersion1, "",
                         kStreamTransientStateTransitionDelayMs, StreamTypeFilter::ASYNC,
-                        makeDrainEarlyPauseOutCommands(), false /*validatePositionIncrease*/);
+                        makeDrainPauseOutCommands(false, true /*useBurst*/, false /*useEarly*/),
+                        false /*validatePositionIncrease*/);
+static const NamedCommandSequence kDrainEarlyPauseStartOutAsyncSeq =
+        std::make_tuple(std::string("DrainEarlyPauseStart"), kAidlVersion3, "",
+                        kStreamTransientStateTransitionDelayMs, StreamTypeFilter::ASYNC,
+                        makeDrainPauseOutCommands(false, false /*useBurst*/, true /*useEarly*/),
+                        false /*validatePositionIncrease*/);
+static const NamedCommandSequence kDrainEarlyPauseBurstOutAsyncSeq =
+        std::make_tuple(std::string("DrainEarlyPauseBurst"), kAidlVersion4,
+                        kNegatePropertySupportPrefix + "aosp.clipTransitionSupport",
+                        kStreamTransientStateTransitionDelayMs, StreamTypeFilter::ASYNC,
+                        makeDrainPauseOutCommands(false, true /*useBurst*/, true /*useEarly*/),
+                        false /*validatePositionIncrease*/);
+static const NamedCommandSequence kDrainEarlyPauseBurstPcmOffloadOutAsyncSeq =
+        std::make_tuple(std::string("DrainEarlyPauseBurst"), kAidlVersion4,
+                        "aosp.clipTransitionSupport", 0, StreamTypeFilter::ASYNC,
+                        makeDrainPauseOutCommands(false, true /*useBurst*/, true /*useEarly*/,
+                                                  true /*allowLastDrainPaused*/),
+                        false /*validatePositionIncrease*/);
 
 // This sequence also verifies that the capture / presentation position is not reset on standby.
 std::shared_ptr<StateSequence> makeStandbyCommands(bool isInput, bool isSync) {
@@ -5860,13 +7039,21 @@ std::shared_ptr<StateSequence> makePauseCommands(bool isInput, bool isSync) {
                                             std::make_pair(State::PAUSED, kFlushCommand)},
                                            State::IDLE);
         if (!isSync) {
-            idle.children().push_back(
-                    d->makeNodes({std::make_pair(State::TRANSFERRING, kPauseCommand),
-                                  std::make_pair(State::TRANSFER_PAUSED, kStartCommand),
-                                  std::make_pair(State::TRANSFERRING, kPauseCommand),
-                                  std::make_pair(State::TRANSFER_PAUSED, kDrainOutAllCommand),
+            StateDag::Node transferPaused2 =
+                    d->makeNodes({std::make_pair(State::TRANSFER_PAUSED, kDrainOutAllCommand),
                                   std::make_pair(State::DRAIN_PAUSED, kBurstCommand)},
-                                 State::TRANSFER_PAUSED));
+                                 State::TRANSFER_PAUSED);
+            // If the buffer emptied after `start`, the stream transitioned to ACTIVE.
+            // The subsequent `pause` will then put it into PAUSED.
+            StateDag::Node paused =
+                    d->makeNode(State::PAUSED, kFlushCommand, d->makeFinalNode(State::IDLE));
+            StateDag::Node transferring2 =
+                    d->makeNode(State::TRANSFERRING, kPauseCommand, transferPaused2, paused);
+            StateDag::Node transferring1 =
+                    d->makeNodes({std::make_pair(State::TRANSFERRING, kPauseCommand),
+                                  std::make_pair(State::TRANSFER_PAUSED, kStartCommand)},
+                                 transferring2);
+            idle.children().push_back(transferring1);
         }
         d->makeNode(State::STANDBY, kStartCommand, idle);
     }
@@ -5945,6 +7132,53 @@ static const NamedCommandSequence kDrainPauseFlushOutAsyncSeq =
                         kStreamTransientStateTransitionDelayMs, StreamTypeFilter::ASYNC,
                         makeDrainPauseFlushOutCommands(false), false /*validatePositionIncrease*/);
 
+// `currentState` -> (flushFromFrame)`currentState`
+std::shared_ptr<StateSequence> makeFlushFromFrameOutCommands(
+        const StreamDescriptor::Command& flushFromFrameCommand) {
+    // The default burst behavior will write maximum data. FlushFromFrame is only available on
+    // PCM offload where the buffer size is big. In that case, only issue two burst request should
+    // be enough for testing.
+    static constexpr int kBurstCountForFlushFromFrame = 2;
+    using State = StreamDescriptor::State;
+    auto d = std::make_unique<StateDag>();
+    StateDag::Node lastState = d->makeFinalNode(State::TRANSFERRING);
+    StateDag::Node flushFromFrameAfterResume =
+            d->makeNodes({std::make_pair(State::ACTIVE, kDrainOutAllCommand),
+                          std::make_pair(State::DRAINING, flushFromFrameCommand),
+                          std::make_pair(State::DRAINING, kPauseCommand),
+                          std::make_pair(State::DRAIN_PAUSED, flushFromFrameCommand),
+                          std::make_pair(State::DRAIN_PAUSED, kBurstCommand),
+                          std::make_pair(State::TRANSFER_PAUSED, flushFromFrameCommand),
+                          std::make_pair(State::TRANSFER_PAUSED, kStartCommand),
+                          std::make_pair(State::TRANSFERRING, flushFromFrameCommand)},
+                         lastState);
+    StateDag::Node activeAfterResume = makeAsyncBurstCommands(d.get(), kBurstCountForFlushFromFrame,
+                                                              flushFromFrameAfterResume);
+    StateDag::Node flushFromFrame =
+            d->makeNodes({std::make_pair(State::ACTIVE, flushFromFrameCommand),
+                          std::make_pair(State::ACTIVE, kPauseCommand),
+                          std::make_pair(State::PAUSED, flushFromFrameCommand),
+                          std::make_pair(State::PAUSED, kStartCommand)},
+                         activeAfterResume);
+    StateDag::Node active =
+            makeAsyncBurstCommands(d.get(), kBurstCountForFlushFromFrame, flushFromFrame);
+    StateDag::Node idle = d->makeNode(State::IDLE, kBurstCommand, active);
+    idle.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active));
+    d->makeNode(State::STANDBY, kStartCommand, idle);
+    return std::make_shared<StateSequenceFollower>(std::move(d));
+}
+
+static const NamedCommandSequence kFlushFromFrameBestEffortSeq =
+        std::make_tuple(std::string("ActiveFlushFromFrameBestEffort"), kAidlVersion4, "", 0,
+                        StreamTypeFilter::PCM_OFFLOAD,
+                        makeFlushFromFrameOutCommands(kFlushFromFrameBestEffortCommand),
+                        false /*validatePositionIncrease*/);
+
+static const NamedCommandSequence kFlushFromFrameExactSeq = std::make_tuple(
+        std::string("ActiveFlushFromFrameExact"), kAidlVersion4, "", 0,
+        StreamTypeFilter::PCM_OFFLOAD, makeFlushFromFrameOutCommands(kFlushFromFrameExactCommand),
+        false /*validatePositionIncrease*/);
+
 // Note, this isn't the "official" enum printer, it is only used to make the test name suffix.
 std::string PrintStreamFilterToString(StreamTypeFilter filter) {
     switch (filter) {
@@ -5956,6 +7190,8 @@ std::string PrintStreamFilterToString(StreamTypeFilter filter) {
             return "Async";
         case StreamTypeFilter::OFFLOAD:
             return "Offload";
+        case StreamTypeFilter::PCM_OFFLOAD:
+            return "PcmOffload";
     }
     return std::string("Unknown").append(std::to_string(static_cast<int32_t>(filter)));
 }
@@ -5981,22 +7217,25 @@ INSTANTIATE_TEST_SUITE_P(
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(AudioStreamIoIn);
 INSTANTIATE_TEST_SUITE_P(
         AudioStreamIoOutTest, AudioStreamIoOut,
-        testing::Combine(testing::ValuesIn(android::getAidlHalInstanceNames(IModule::descriptor)),
-                         testing::Values(kWriteSyncSeq, kWriteAsyncSeq, kWriteDrainAsyncSeq,
-                                         kDrainOutSyncSeq, kDrainOutAsyncSeq,
-                                         kDrainEarlyOutAsyncSeq, kDrainPauseOutSyncSeq,
-                                         kDrainPauseOutAsyncSeq, kDrainEarlyPauseOutAsyncSeq,
-                                         kStandbyOutSyncSeq, kStandbyOutAsyncSeq, kPauseOutSyncSeq,
-                                         kPauseOutAsyncSeq, kFlushOutSyncSeq, kFlushOutAsyncSeq,
-                                         kDrainPauseFlushOutSyncSeq, kDrainPauseFlushOutAsyncSeq,
-                                         kDrainEarlyOffloadSeq, kDrainEarlyAddSecondClipOffloadSeq,
-                                         kDrainEarlyCancelOffloadSeq,
-                                         kDrainEarlyPauseBeforeNotifOffloadSeq,
-                                         kDrainEarlyPauseBeforeNotifCancelOffloadSeq,
-                                         kDrainEarlyPauseBeforeNotifFlushOffloadSeq,
-                                         kDrainEarlyPauseAfterNotifFlushOffloadSeq,
-                                         kDrainEarlyPauseAfterReadyOffloadSeq),
-                         testing::Values(false, true)),
+        testing::Combine(
+                testing::ValuesIn(android::getAidlHalInstanceNames(IModule::descriptor)),
+                testing::Values(kWriteSyncSeq, kWriteAsyncSeq, kWriteDrainAsyncSeq,
+                                kDrainOutSyncSeq, kDrainOutAsyncSeq, kDrainEarlyOutAsyncSeq,
+                                kDrainPauseStartOutSyncSeq, kDrainPauseBurstOutSyncSeq,
+                                kDrainPauseStartOutAsyncSeq, kDrainPauseBurstOutAsyncSeq,
+                                kDrainEarlyPauseStartOutAsyncSeq, kDrainEarlyPauseBurstOutAsyncSeq,
+                                kDrainEarlyPauseBurstPcmOffloadOutAsyncSeq, kStandbyOutSyncSeq,
+                                kStandbyOutAsyncSeq, kPauseOutSyncSeq, kPauseOutAsyncSeq,
+                                kFlushOutSyncSeq, kFlushOutAsyncSeq, kDrainPauseFlushOutSyncSeq,
+                                kDrainPauseFlushOutAsyncSeq, kDrainEarlyOffloadSeq,
+                                kDrainEarlyAddSecondClipOffloadSeq, kDrainEarlyCancelOffloadSeq,
+                                kDrainEarlyPauseBeforeNotifOffloadSeq,
+                                kDrainEarlyPauseBeforeNotifCancelOffloadSeq,
+                                kDrainEarlyPauseBeforeNotifFlushOffloadSeq,
+                                kDrainEarlyPauseAfterNotifFlushOffloadSeq,
+                                kDrainEarlyPauseAfterReadyOffloadSeq, kFlushFromFrameBestEffortSeq,
+                                kFlushFromFrameExactSeq),
+                testing::Values(false, true)),
         GetStreamIoTestName);
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(AudioStreamIoOut);
 
@@ -6050,7 +7289,7 @@ class WithRemoteSubmix {
                    << " stream for: " << mAddress.value_or(AudioDeviceAddress{}).toString();
     }
 
-    static std::optional<AudioPort> getRemoteSubmixAudioPort(ModuleConfig* moduleConfig) {
+    static std::optional<AudioPort> getRemoteSubmixDevicePort(ModuleConfig* moduleConfig) {
         auto ports =
                 moduleConfig->getRemoteSubmixPorts(IOTraits<Stream>::is_input, true /*singlePort*/);
         if (ports.empty()) return {};
@@ -6058,9 +7297,16 @@ class WithRemoteSubmix {
     }
 
     void SetUp(IModule* module, ModuleConfig* moduleConfig) {
-        auto devicePort = getRemoteSubmixAudioPort(moduleConfig);
+        auto devicePort = getRemoteSubmixDevicePort(moduleConfig);
         ASSERT_TRUE(devicePort.has_value()) << "Device port for remote submix device not found";
         ASSERT_NO_FATAL_FAILURE(mStream.SetUp(module, moduleConfig, *devicePort, mAddress));
+        mAddress = mStream.getDevice().address;
+    }
+    void SetUp(IModule* module, ModuleConfig* moduleConfig, const AudioPortConfig& audioConfig) {
+        auto devicePort = getRemoteSubmixDevicePort(moduleConfig);
+        ASSERT_TRUE(devicePort.has_value()) << "Device port for remote submix device not found";
+        ASSERT_NO_FATAL_FAILURE(
+                mStream.SetUp(module, moduleConfig, *devicePort, mAddress, audioConfig));
         mAddress = mStream.getDevice().address;
     }
     void SetUp(IModule* module, ModuleConfig* moduleConfig,
@@ -6070,7 +7316,20 @@ class WithRemoteSubmix {
                                               existingDevicePortConfig));
         mAddress = mStream.getDevice().address;
     }
-    void StartWorkerToSendBurstCommands(size_t burstCount = 10, bool standbyInputWhenDone = false) {
+
+    ScopedAStatus SetUpMismatchedConfigNoChecks(IModule* module, ModuleConfig* moduleConfig,
+                                                const AudioPort& devicePort,
+                                                const AudioPortConfig& audioConfig) {
+        ScopedAStatus result = mStream.SetUpMismatchedConfigNoChecks(
+                module, moduleConfig, devicePort, mAddress, audioConfig);
+        if (result.isOk()) {
+            mAddress = mStream.getDevice().address;
+        }
+        return result;
+    }
+
+    void StartWorkerToSendBurstCommands(size_t burstCount = kDefaultBurstCount,
+                                        bool standbyInputWhenDone = false) {
         ASSERT_NO_FATAL_FAILURE(
                 mStream.StartWorkerToSendBurstCommands(burstCount, standbyInputWhenDone));
     }
@@ -6092,7 +7351,8 @@ class WithRemoteSubmix {
                                                                      callPrepareToCloseBeforeJoin));
     }
 
-    void SendBurstCommands(bool callPrepareToCloseBeforeJoin, size_t burstCount = 10,
+    void SendBurstCommands(bool callPrepareToCloseBeforeJoin,
+                           size_t burstCount = kDefaultBurstCount,
                            bool standbyInputWhenDone = false) {
         ASSERT_NO_FATAL_FAILURE(StartWorkerToSendBurstCommands(burstCount, standbyInputWhenDone));
         // When 'burstCount == 0', there is no "previous" frame count, thus the check for
@@ -6115,6 +7375,8 @@ class WithRemoteSubmix {
     int8_t getLastBurstIteration() const { return mStream.getLastData()[0]; }
     const AudioPortConfig& getPortConfig() const { return mStream.getPortConfig(); }
     std::string skipTestReason() const { return mStream.skipTestReason(); }
+
+    void TeardownPatch() { mStream.TeardownPatch(); }
 
   private:
     StreamFixtureWithWorker<Stream> mStream;
@@ -6156,6 +7418,27 @@ class AudioModuleRemoteSubmix : public AudioCoreModule {
         CreateStream<IStreamOut, IStreamIn>(streamOut, streamIn, address);
     }
 
+    void CreateOutputStreamMismatchingConfig(const AudioDeviceAddress& address,
+                                             const AudioPortConfig& config) {
+        auto devicePort =
+                WithRemoteSubmix<IStreamOut>::getRemoteSubmixDevicePort(moduleConfig.get());
+        ASSERT_TRUE(devicePort.has_value()) << "Device port for remote submix device not found";
+        ASSERT_IS_OK(CreateMismatchedStreamNoChecks<IStreamOut>(streamOut, devicePort.value(),
+                                                                address, config));
+        ASSERT_TRUE(streamOut->getAudioDeviceAddress().has_value());
+        ASSERT_EQ(address, streamOut->getAudioDeviceAddress().value());
+    }
+
+    ScopedAStatus CreateMismatchedInputStreamNoChecks(const AudioPort& devicePort) {
+        return CreateMismatchedStreamNoChecks<IStreamIn, IStreamOut>(streamIn, devicePort,
+                                                                     streamOut);
+    }
+
+    ScopedAStatus CreateMismatchedOutputStreamNoChecks(const AudioPort& devicePort) {
+        return CreateMismatchedStreamNoChecks<IStreamOut, IStreamIn>(streamOut, devicePort,
+                                                                     streamIn);
+    }
+
     void VerifyBurstIntervalsUniformity() {
         ::android::audio_utils::Statistics<double> inputIntervals(kBurstInputIntervalsAlpha),
             outputIntervals(kBurstOutputIntervalsAlpha);
@@ -6194,19 +7477,45 @@ class AudioModuleRemoteSubmix : public AudioCoreModule {
             ASSERT_TRUE(otherStream->getAudioDeviceAddress().has_value());
             requestedAddress = otherStream->getAudioDeviceAddress().value();
         }
-        if (requestedAddress.has_value()) {
-            thisStream = std::make_unique<WithRemoteSubmix<ThisStream>>(requestedAddress.value());
+        thisStream = requestedAddress.has_value()
+                             ? std::make_unique<WithRemoteSubmix<ThisStream>>(*requestedAddress)
+                             : std::make_unique<WithRemoteSubmix<ThisStream>>();
+        if (otherStream) {
+            // If the other stream exists, use its audio configuration for setup. It is assumed that
+            // input and output mix ports of the remote submix provide matching profiles.
+            ASSERT_NO_FATAL_FAILURE(thisStream->SetUp(module.get(), moduleConfig.get(),
+                                                      otherStream->getPortConfig()));
         } else {
-            thisStream = std::make_unique<WithRemoteSubmix<ThisStream>>();
+            // Otherwise, use the first available mix port config.
+            ASSERT_NO_FATAL_FAILURE(thisStream->SetUp(module.get(), moduleConfig.get()));
         }
-        ASSERT_NO_FATAL_FAILURE(thisStream->SetUp(module.get(), moduleConfig.get()));
         // Note: any issue with connection attempts is considered as a problem.
         ASSERT_EQ("", thisStream->skipTestReason());
         const auto actualAddress = thisStream->getAudioDeviceAddress();
         ASSERT_TRUE(actualAddress.has_value());
-        if (requestedAddress.has_value() && requestedAddress.value() != AudioDeviceAddress{}) {
-            ASSERT_EQ(requestedAddress.value(), actualAddress.value());
+        if (requestedAddress.has_value() && *requestedAddress != AudioDeviceAddress{}) {
+            ASSERT_EQ(*requestedAddress, *actualAddress);
         }
+    }
+
+    template <class ThisStream, class OtherStream>
+    ScopedAStatus CreateMismatchedStreamNoChecks(
+            std::unique_ptr<WithRemoteSubmix<ThisStream>>& thisStream, const AudioPort& devicePort,
+            std::unique_ptr<WithRemoteSubmix<OtherStream>>& otherStream) {
+        thisStream = std::make_unique<WithRemoteSubmix<ThisStream>>(
+                otherStream->getAudioDeviceAddress().value());
+        return thisStream->SetUpMismatchedConfigNoChecks(module.get(), moduleConfig.get(),
+                                                         devicePort, otherStream->getPortConfig());
+    }
+
+    template <class Stream>
+    ScopedAStatus CreateMismatchedStreamNoChecks(std::unique_ptr<WithRemoteSubmix<Stream>>& stream,
+                                                 const AudioPort& devicePort,
+                                                 const AudioDeviceAddress& address,
+                                                 const AudioPortConfig& config) {
+        stream = std::make_unique<WithRemoteSubmix<Stream>>(address);
+        return stream->SetUpMismatchedConfigNoChecks(module.get(), moduleConfig.get(), devicePort,
+                                                     config);
     }
 
   public:
@@ -6362,6 +7671,83 @@ TEST_P(AudioModuleRemoteSubmix, BurstIntervalsUniformityOutputStandbyCycle) {
             << ::android::internal::ToString(streamIn->getBurstIntervals());
     EXPECT_LT(inputIntervals.getStdDev(), kIntervalsStdDevTolerance)
             << ::android::internal::ToString(streamIn->getBurstIntervals());
+}
+
+// When the client attempts to open input and output with mismatching configs, either this should
+// not succeed, if it succeeds then I/O should not throw any errors (this allows for the case when
+// remote submix implements necessary conversion between input and output streams).
+TEST_P(AudioModuleRemoteSubmix, InputAndOutputMismatchingConfigs) {
+    ASSERT_NO_FATAL_FAILURE(CreateInputStream());
+    auto devicePort = WithRemoteSubmix<IStreamOut>::getRemoteSubmixDevicePort(moduleConfig.get());
+    ASSERT_TRUE(devicePort.has_value());
+    ScopedAStatus status = CreateMismatchedOutputStreamNoChecks(devicePort.value());
+    if (!status.isOk() || !streamOut->skipTestReason().empty()) {
+        SUCCEED() << "Unable to create an output stream with mismatching config ("
+                  << streamOut->skipTestReason() << ")";
+        return;
+    }
+    ASSERT_TRUE(streamOut->getAudioDeviceAddress().has_value());
+    ASSERT_EQ(streamIn->getAudioDeviceAddress().value(),
+              streamOut->getAudioDeviceAddress().value());
+    // Start writing into the output stream.
+    ASSERT_NO_FATAL_FAILURE(streamOut->StartWorkerToSendBurstCommands());
+    // Simultaneously, read from the input stream.
+    ASSERT_NO_FATAL_FAILURE(streamIn->SendBurstCommands(false /*callPrepareToCloseBeforeJoin*/));
+    ASSERT_NO_FATAL_FAILURE(
+            streamOut->JoinWorkerAfterBurstCommands(false /*callPrepareToCloseBeforeJoin*/));
+}
+
+// This is the same as above, just switched order of input and output streams creation.
+TEST_P(AudioModuleRemoteSubmix, OutputAndInputMismatchingConfigs) {
+    ASSERT_NO_FATAL_FAILURE(CreateOutputStream());
+    auto devicePort = WithRemoteSubmix<IStreamIn>::getRemoteSubmixDevicePort(moduleConfig.get());
+    ASSERT_TRUE(devicePort.has_value());
+    ScopedAStatus status = CreateMismatchedInputStreamNoChecks(devicePort.value());
+    if (!status.isOk() || !streamIn->skipTestReason().empty()) {
+        SUCCEED() << "Unable to create an input stream with mismatching config ("
+                  << streamIn->skipTestReason() << ")";
+        return;
+    }
+    ASSERT_TRUE(streamIn->getAudioDeviceAddress().has_value());
+    ASSERT_EQ(streamOut->getAudioDeviceAddress().value(),
+              streamIn->getAudioDeviceAddress().value());
+    // Start writing into the output stream.
+    ASSERT_NO_FATAL_FAILURE(streamOut->StartWorkerToSendBurstCommands());
+    // Simultaneously, read from the input stream.
+    ASSERT_NO_FATAL_FAILURE(streamIn->SendBurstCommands(false /*callPrepareToCloseBeforeJoin*/));
+    ASSERT_NO_FATAL_FAILURE(
+            streamOut->JoinWorkerAfterBurstCommands(false /*callPrepareToCloseBeforeJoin*/));
+}
+
+// It must be possible to open a stream, then close it, and open another stream
+// with different configuration on the same address.
+TEST_P(AudioModuleRemoteSubmix, ReopenSameAddressDifferentConfig) {
+    const auto address = AudioDeviceAddress::make<AudioDeviceAddress::id>("0");
+    ASSERT_NO_FATAL_FAILURE(CreateOutputStream(address));
+    auto portConfig = streamOut->getPortConfig();
+    ASSERT_NO_FATAL_FAILURE(
+            streamOut->SendBurstCommands(true /*callPrepareToCloseBeforeJoin*/, 0 /*burstCount*/));
+    streamOut.reset();
+
+    // This assumes that the remote submix offers at least two configurations.
+    ASSERT_NO_FATAL_FAILURE(CreateOutputStreamMismatchingConfig(address, portConfig));
+    ASSERT_NO_FATAL_FAILURE(
+            streamOut->SendBurstCommands(true /*callPrepareToCloseBeforeJoin*/, 0 /*burstCount*/));
+}
+
+TEST_P(AudioModuleRemoteSubmix, ReopenSameAddressDifferentConfigTeardownPatch) {
+    const auto address = AudioDeviceAddress::make<AudioDeviceAddress::id>("0");
+    ASSERT_NO_FATAL_FAILURE(CreateOutputStream(address));
+    auto portConfig = streamOut->getPortConfig();
+    ASSERT_NO_FATAL_FAILURE(
+            streamOut->SendBurstCommands(true /*callPrepareToCloseBeforeJoin*/, 0 /*burstCount*/));
+    ASSERT_NO_FATAL_FAILURE(streamOut->TeardownPatch());
+    streamOut.reset();
+
+    // This assumes that the remote submix offers at least two configurations.
+    ASSERT_NO_FATAL_FAILURE(CreateOutputStreamMismatchingConfig(address, portConfig));
+    ASSERT_NO_FATAL_FAILURE(
+            streamOut->SendBurstCommands(true /*callPrepareToCloseBeforeJoin*/, 0 /*burstCount*/));
 }
 
 INSTANTIATE_TEST_SUITE_P(AudioModuleRemoteSubmixTest, AudioModuleRemoteSubmix,

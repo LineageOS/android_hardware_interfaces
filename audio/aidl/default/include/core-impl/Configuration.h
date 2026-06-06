@@ -22,8 +22,11 @@
 
 namespace aidl::android::hardware::audio::core::internal {
 
+std::unique_ptr<Module::Configuration> getBluetoothConfiguration(bool enableExtraPorts = false);
 std::unique_ptr<Module::Configuration> getConfiguration(Module::Type moduleType);
 std::vector<aidl::android::media::audio::common::AudioProfile>
 getStandard16And24BitPcmAudioProfiles();
+
+const std::string kPortNameTelephonyTx = "telephony_tx";
 
 }  // namespace aidl::android::hardware::audio::core::internal

@@ -18,98 +18,134 @@
 
 #include "bluetooth_hal/bluetooth_hal.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "android-base/logging.h"
+#include "android/binder_ibinder_platform.h"
 #include "android/binder_interface_utils.h"
 #include "android/binder_manager.h"
 #include "android/binder_process.h"
 #include "android/binder_status.h"
+#include "bluetooth_hal/bqr/bqr_handler.h"
 #include "bluetooth_hal/chip/chip_provisioner_interface.h"
-#include "bluetooth_hal/extensions/cs/bluetooth_channel_sounding.h"
+#include "bluetooth_hal/config/hal_config_loader.h"
 #include "bluetooth_hal/extensions/cs/bluetooth_channel_sounding_distance_estimator_interface.h"
 #include "bluetooth_hal/extensions/finder/bluetooth_finder.h"
+#include "bluetooth_hal/hal_extension_points.h"
 #include "bluetooth_hal/hci_proxy_aidl.h"
 #include "bluetooth_hal/hci_proxy_ffi.h"
-#include "bluetooth_hal/transport/transport_interface.h"
+#include "bluetooth_hal/transport/transport_factory.h"
+
+#if defined(USE_RANGING_V1) || defined(USE_RANGING_V2)
+#include "bluetooth_hal/extensions/cs/bluetooth_channel_sounding_handler.h"
+#endif
 
 namespace bluetooth_hal {
+namespace {
 
 using ::aidl::android::hardware::bluetooth::hal::IBluetoothHci_addService;
 using ::bluetooth_hal::HciProxyAidl;
+using ::bluetooth_hal::bqr::BqrHandler;
 using ::bluetooth_hal::chip::ChipProvisionerInterface;
-using ::bluetooth_hal::extensions::cs::BluetoothChannelSounding;
-using ::bluetooth_hal::extensions::cs::
-    ChannelSoundingDistanceEstimatorInterface;
-using ::bluetooth_hal::extensions::finder::BluetoothFinder;
-using ::bluetooth_hal::transport::TransportInterface;
+using ::bluetooth_hal::config::HalConfigLoader;
+using ::bluetooth_hal::extensions::BluetoothHalExtensionInitializer;
 
+#if defined(USE_RANGING_V1) || defined(USE_RANGING_V2)
+using ::bluetooth_hal::extensions::cs::BluetoothChannelSoundingHandler;
+#endif
+
+using ::bluetooth_hal::extensions::cs::ChannelSoundingDistanceEstimatorInterface;
+
+using ::bluetooth_hal::transport::TransportFactory;
+using ::bluetooth_hal::transport::TransportType;
 using ::ndk::SharedRefBase;
 
+std::vector<BluetoothHalExtensionInitializer>& GetExtensionInitializers() {
+    static std::vector<BluetoothHalExtensionInitializer> initializers;
+    return initializers;
+}
+
+}  // namespace
+
+namespace extensions {
+
+void BluetoothHalRegisterExtension(BluetoothHalExtensionInitializer init_func) {
+    GetExtensionInitializers().push_back(std::move(init_func));
+}
+
+}  // namespace extensions
+
 BluetoothHal& BluetoothHal::GetHal() {
-  static BluetoothHal hal;
-  return hal;
+    static BluetoothHal hal;
+    return hal;
 }
 
-bool BluetoothHal::RegisterVendorTransport(
-    std::unique_ptr<::bluetooth_hal::transport::TransportInterface> transport) {
-  return TransportInterface::RegisterVendorTransport(std::move(transport));
+bool BluetoothHal::RegisterVendorTransport(TransportType type,
+                                           TransportFactory::FactoryFn factory) {
+    return TransportFactory::RegisterVendorTransport(type, std::move(factory));
 }
 
-void BluetoothHal::RegisterVendorChipProvisioner(
-    ChipProvisionerInterface::FactoryFn factory) {
-  ChipProvisionerInterface::RegisterVendorChipProvisioner(std::move(factory));
+void BluetoothHal::RegisterVendorChipProvisioner(ChipProvisionerInterface::FactoryFn factory) {
+    ChipProvisionerInterface::RegisterVendorChipProvisioner(std::move(factory));
 }
 
 void BluetoothHal::RegisterVendorChannelSoundingDistanceEstimator(
-    ChannelSoundingDistanceEstimatorInterface::FactoryFn factory) {
-  ChannelSoundingDistanceEstimatorInterface::
-      RegisterVendorChannelSoundingDistanceEstimator(std::move(factory));
+        ChannelSoundingDistanceEstimatorInterface::FactoryFn factory) {
+    ChannelSoundingDistanceEstimatorInterface::RegisterVendorChannelSoundingDistanceEstimator(
+            std::move(factory));
+}
+
+void BluetoothHal::SetCsVendorSpecificDataMask([[maybe_unused]] uint32_t mask) {
+#if defined(USE_RANGING_V1) || defined(USE_RANGING_V2)
+    BluetoothChannelSoundingHandler::SetCsVendorSpecificDataMask(mask);
+#else
+    LOG(INFO) << __func__ << ": No ranging service is registered!";
+#endif
 }
 
 void BluetoothHal::Start() {
-  StartExtensions();
+    StartHalClients();
 
-  std::string instance = std::string() + HciProxyAidl::descriptor + "/default";
-  std::shared_ptr<HciProxyAidl> hci_proxy = SharedRefBase::make<HciProxyAidl>();
-  int status =
-      AServiceManager_addService(hci_proxy->asBinder().get(), instance.c_str());
-  if (status == STATUS_OK) {
-    ABinderProcess_joinThreadPool();
-  } else {
-    LOG(ERROR) << "Could not register as a service!";
-  }
+    std::string instance = std::string() + HciProxyAidl::descriptor + "/default";
+    std::shared_ptr<HciProxyAidl> hci_proxy = SharedRefBase::make<HciProxyAidl>();
+    if (HalConfigLoader::GetLoader().IsUsingRealtimeThread()) {
+        LOG(INFO) << __func__ << ": Inherit realtime priority from client";
+        AIBinder_setInheritRt(hci_proxy->asBinder().get(), true);
+    }
+
+    int status = AServiceManager_addService(hci_proxy->asBinder().get(), instance.c_str());
+    if (status == STATUS_OK) {
+        ABinderProcess_joinThreadPool();
+    } else {
+        LOG(ERROR) << __func__ << ": Could not register as a service!";
+    }
 }
 
 void BluetoothHal::StartOffloadHal() {
-  StartExtensions();
-  static HciProxyFfi ffi;
-  IBluetoothHci_addService(&ffi);
-  ABinderProcess_joinThreadPool();
+    StartHalClients();
+
+    static HciProxyFfi ffi;
+    if (HalConfigLoader::GetLoader().IsUsingRealtimeThread()) {
+        LOG(INFO) << __func__ << ": Inherit realtime priority from client";
+        IBluetoothHci_addService_with_inheritRt(&ffi);
+    } else {
+        IBluetoothHci_addService(&ffi);
+    }
+    ABinderProcess_joinThreadPool();
+}
+
+void BluetoothHal::StartHalClients() {
+    StartExtensions();
+    BqrHandler::Start();
 }
 
 void BluetoothHal::StartExtensions() {
-  std::string instance;
-  int status;
-
-  instance = std::string() + BluetoothChannelSounding::descriptor + "/default";
-  std::shared_ptr<BluetoothChannelSounding> bluetooth_channel_sounding =
-      SharedRefBase::make<BluetoothChannelSounding>();
-  status = AServiceManager_addService(
-      bluetooth_channel_sounding->asBinder().get(), instance.c_str());
-  if (status != STATUS_OK) {
-    LOG(ERROR) << "Could not register BluetoothChannelSounding as a service!";
-  }
-
-  instance = std::string() + BluetoothFinder::descriptor + "/default";
-  std::shared_ptr<BluetoothFinder> bluetooth_finder =
-      SharedRefBase::make<BluetoothFinder>();
-  status = AServiceManager_addService(bluetooth_finder->asBinder().get(),
-                                      instance.c_str());
-  if (status != STATUS_OK) {
-    LOG(ERROR) << "Could not register BluetoothFinder as a service!";
-  }
+    for (const auto& initializer : GetExtensionInitializers()) {
+        initializer();
+    }
 }
 
 }  // namespace bluetooth_hal

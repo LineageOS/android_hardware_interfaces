@@ -19,14 +19,29 @@ aidl_interface {
         java: {
             platform_apis: true,
         },
+        ndk: {
+            apps_enabled: false,
+            min_sdk_version: "30",
+            apex_available: [
+                "//apex_available:platform",
+                "com.android.wifi",
+            ],
+        },
         rust: {
             enabled: true,
             apex_available: [
                 "//apex_available:platform",
                 "com.android.compos",
+                "com.android.virt",
             ],
         },
     },
     versions: ["1"],
     min_sdk_version: "35",
+}
+
+dirgroup {
+    name: "trusty_dirgroup_hardware_interfaces_security_secureclock_aidl",
+    dirs: ["."],
+    visibility: ["//trusty/vendor/google/aosp/scripts"],
 }

@@ -555,7 +555,7 @@ void TunerDescramblerAidlTest::scrambledBroadcastTest(set<struct FilterConfig> m
     vector<uint8_t> token;
     ASSERT_TRUE(mDescramblerTests.getKeyToken(descConfig.casSystemId, descConfig.provisionStr,
                                               descConfig.hidlPvtData, token));
-    mDescramblerTests.setKeyToken(token);
+    ASSERT_TRUE(mDescramblerTests.setKeyToken(token));
     vector<DemuxPid> pids;
     DemuxPid pid;
     for (config = mediaFilterConfs.begin(); config != mediaFilterConfs.end(); config++) {
@@ -1009,12 +1009,12 @@ void TunerFilterAidlTest::testDelayHint(const FilterConfig& filterConf) {
     // The configure stage can also produce events, so we should set the delay
     // hint beforehand.
     ASSERT_TRUE(mFilterTests.configFilter(filterConf.settings, filterId));
-    mFilterTests.startFilter(filterId);
+    ASSERT_TRUE(mFilterTests.startFilter(filterId));
 
     auto timeout = std::chrono::seconds(30);
     ASSERT_EQ(future.wait_for(timeout), std::future_status::ready);
 
-    mFilterTests.stopFilter(filterId);
+    ASSERT_TRUE(mFilterTests.stopFilter(filterId));
 
     if (!mediaFilter) {
         int callbackSize = 0;

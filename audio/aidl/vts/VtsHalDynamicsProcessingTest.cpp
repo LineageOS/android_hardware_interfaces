@@ -39,7 +39,8 @@ using aidl::android::hardware::audio::effect::IFactory;
 using aidl::android::hardware::audio::effect::Parameter;
 using android::hardware::audio::common::testing::detail::TestExecutionTracer;
 
-constexpr int32_t kMinDataTestHalVersion = 3;
+constexpr int32_t kHalVersion3 = 3;
+constexpr int32_t kHalVersion4 = 4;
 
 /**
  * Here we focus on specific parameter checking, general IEffect interfaces testing performed in
@@ -490,7 +491,7 @@ void DynamicsProcessingTestHelper::setUpDataTest(const std::vector<int>& testFre
                                                  float fullScaleSineDb) {
     ASSERT_NO_FATAL_FAILURE(SetUpDynamicsProcessingEffect());
     SKIP_TEST_IF_DATA_UNSUPPORTED(mDescriptor.common.flags);
-    SKIP_TEST_IF_VERSION_UNSUPPORTED(mEffect, kMinDataTestHalVersion);
+    SKIP_TEST_IF_VERSION_UNSUPPORTED(mEffect, kHalVersion3);
 
     mInput.resize(kFrameCount * mChannelCount);
     ASSERT_NO_FATAL_FAILURE(
@@ -1425,24 +1426,25 @@ TEST_P(DynamicsProcessingTestEqBandConfig, SetAndGetPreEqBandConfig) {
 }
 
 TEST_P(DynamicsProcessingTestEqBandConfig, SetAndGetPostEqBandConfig) {
-    SKIP_TEST_IF_VERSION_UNSUPPORTED(mEffect, kMinDataTestHalVersion);
+    SKIP_TEST_IF_VERSION_UNSUPPORTED(mEffect, kHalVersion3);
     PostEqConfigs postEqConfigs{mCfgs};
     applyConfig(postEqConfigs);
     ASSERT_NO_FATAL_FAILURE(SetAndGetDynamicsProcessingParameters());
 }
 
+// Note: Band cutoff frequencies must be < kSamplingFrequency / 2 to be meaningful.
 std::vector<std::vector<std::pair<int, float>>> kBands{
         {
                 {0, 600},
                 {1, 2000},
                 {2, 6000},
                 {3, 10000},
-                {4, 16000},
-                {5, 20000},
-                {6, 26000},
-                {7, 30000},
-                {8, 36000},
-                {9, 40000},
+                {4, 12000},
+                {5, 14000},
+                {6, 16000},
+                {7, 18000},
+                {8, 20000},
+                {9, 22000},
         },  // 10 bands
         {
                 {0, 800},
@@ -1476,7 +1478,7 @@ std::vector<std::vector<std::pair<int, float>>> kBands{
         },  // too low cutoff freq
         {
                 {0, 1200},
-                {1, 80000},
+                {1, 22000},
         },  // too high cutoff freq
 };
 
@@ -1600,6 +1602,7 @@ TEST_P(DynamicsProcessingEqBandConfigDataTest, PostEqEnableDisable) {
 }
 
 TEST_P(DynamicsProcessingEqBandConfigDataTest, PreEqStageEnableDisable) {
+    SKIP_TEST_IF_VERSION_UNSUPPORTED(mEffect, kHalVersion4);
     for (bool isStageEnabled : testing::Bool()) {
         ASSERT_NO_FATAL_FAILURE(analyseMultiBandOutput(10 /*gain dB*/, true /*pre-equalizer*/,
                                                        true /*enable equalizer*/, isStageEnabled));
@@ -1607,6 +1610,7 @@ TEST_P(DynamicsProcessingEqBandConfigDataTest, PreEqStageEnableDisable) {
 }
 
 TEST_P(DynamicsProcessingEqBandConfigDataTest, PostEqStageEnableDisable) {
+    SKIP_TEST_IF_VERSION_UNSUPPORTED(mEffect, kHalVersion4);
     for (bool isStageEnabled : testing::Bool()) {
         ASSERT_NO_FATAL_FAILURE(analyseMultiBandOutput(10 /*gain dB*/, false /*post-equalizer*/,
                                                        true /*enable equalizer*/, isStageEnabled));
@@ -1994,6 +1998,7 @@ TEST_P(DynamicsProcessingMbcBandConfigDataTest, MBCNotEngagedAttackTime) {
 }
 
 TEST_P(DynamicsProcessingMbcBandConfigDataTest, StageEnableDisableMBC) {
+    SKIP_TEST_IF_VERSION_UNSUPPORTED(mEffect, kHalVersion4);
     const float threshold = -20;
     const float ratio = 10;
     for (bool isMbcStageEnabled : testing::Bool()) {

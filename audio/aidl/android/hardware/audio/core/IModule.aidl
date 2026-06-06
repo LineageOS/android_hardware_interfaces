@@ -40,6 +40,7 @@ import android.media.audio.common.AudioOffloadInfo;
 import android.media.audio.common.AudioPort;
 import android.media.audio.common.AudioPortConfig;
 import android.media.audio.common.Float;
+import android.media.audio.common.FlushFromFrameSupport;
 import android.media.audio.common.MicrophoneInfo;
 
 /**
@@ -383,6 +384,8 @@ interface IModule {
      *                             - If the port config can not be found by the ID.
      *                             - If the port config is not of an input mix port.
      *                             - If a buffer of the requested size can not be provided.
+     *                             - If the sinkMetadata's 'RecordTrackMetadata.tags' value is
+     *                               invalid.
      * @throws EX_ILLEGAL_STATE In the following cases:
      *                          - If the port config already has a stream opened on it.
      *                          - If the limit on the open stream count for the port has
@@ -456,6 +459,8 @@ interface IModule {
      *                             - If a buffer of the requested size can not be provided.
      *                             - If the callback is not provided for a non-blocking
      *                               port configuration.
+     *                             - If the sourceMetadata's 'PlaybackTrackMetadata.tags' value is
+     *                               invalid.
      * @throws EX_ILLEGAL_STATE In the following cases:
      *                          - If the port config already has a stream opened on it.
      *                          - If the limit on the open stream count for the port has
@@ -493,9 +498,10 @@ interface IModule {
      * This method provides supported ranges (inclusive) for the speed factor
      * and the pitch factor.
      *
-     * If the HAL module supports setting the playback rate, it is recommended
-     * to support speed and pitch factor values at least in the range from 0.5f
-     * to 2.0f.
+     * If the HAL module supports setting the playback rate, it must support
+     * speed factor values at least in the range from 0.5f to 2.0f.
+     * It is also recommended to support pitch factor values in the same range,
+     * but it is not required.
      *
      * @throws EX_UNSUPPORTED_OPERATION If setting of playback rate parameters
      *                                  is not supported by the module.
@@ -954,4 +960,20 @@ interface IModule {
      *                             - If this is not a connected device port.
      */
     void prepareToDisconnectExternalDevice(int portId);
+
+    /**
+     * Return the level of support for 'flushFromFrame' stream command if a stream is opened
+     * using the specified port config.
+     *
+     * Note: It is not necessary to actually create an audio port config via 'setAudioPortConfig',
+     * and 'id' and 'portId' fields are not considered by this method.
+     *
+     * @param config The mix port config that may be used to open a stream.
+     * @throw EX_ILLEGAL_ARGUMENT If the config is not a valid mix port config or it does not
+     *                            contain the necessary information, which includes flags and
+     *                            format.
+     * @throw EX_UNSUPPORTED_OPERATION If none of the streams of the module support
+     *                                 'flushFromFrame' command.
+     */
+    FlushFromFrameSupport getFlushFromFrameSupport(in AudioPortConfig config);
 }

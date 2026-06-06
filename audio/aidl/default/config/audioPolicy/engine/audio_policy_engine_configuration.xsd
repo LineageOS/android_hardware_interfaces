@@ -329,6 +329,7 @@
             <xs:enumeration value="AUDIO_STREAM_TTS"/>
             <xs:enumeration value="AUDIO_STREAM_ACCESSIBILITY"/>
             <xs:enumeration value="AUDIO_STREAM_ASSISTANT"/>
+            <xs:enumeration value="AUDIO_STREAM_CALL_ASSISTANT"/>
         </xs:restriction>
     </xs:simpleType>
 
@@ -378,6 +379,8 @@
             <xs:enumeration value="AUDIO_USAGE_VEHICLE_STATUS" />
             <xs:enumeration value="AUDIO_USAGE_ANNOUNCEMENT" />
             <xs:enumeration value="AUDIO_USAGE_SPEAKER_CLEANUP" />
+            <xs:enumeration value="AUDIO_USAGE_NOTIFICATION_VIBRATION" />
+            <xs:enumeration value="AUDIO_USAGE_RINGTONE_VIBRATION" />
         </xs:restriction>
     </xs:simpleType>
 

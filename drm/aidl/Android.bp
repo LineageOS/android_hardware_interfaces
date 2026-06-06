@@ -9,7 +9,7 @@ package {
 
 cc_defaults {
     name: "android.hardware.drm-media_drm-ndk-shared",
-    shared_libs: ["android.hardware.drm-V1-ndk"],
+    shared_libs: ["android.hardware.drm-V2-ndk"],
 }
 
 aidl_interface {
@@ -45,6 +45,14 @@ aidl_interface {
                 "android.hardware.drm.common-V1",
             ],
         },
+        {
+            version: "2",
+            imports: [
+                "android.hardware.common-V2",
+                "android.hardware.drm.common-V1",
+            ],
+        },
+
     ],
 
 }

@@ -17,55 +17,51 @@
 #pragma once
 
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <list>
 #include <memory>
 #include <mutex>
-#include <vector>
 
 #include "bluetooth_hal/bluetooth_address.h"
 #include "bluetooth_hal/extensions/ccc/bluetooth_ccc_handler_callback.h"
 #include "bluetooth_hal/hal_packet.h"
+#include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/hci_router_client.h"
 
-namespace bluetooth_hal {
-namespace extensions {
-namespace ccc {
+namespace bluetooth_hal::extensions::ccc {
 
 class BluetoothCccHandler : public ::bluetooth_hal::hci::HciRouterClient {
- public:
-  BluetoothCccHandler();
+  public:
+    BluetoothCccHandler();
 
-  static BluetoothCccHandler& GetHandler();
+    static BluetoothCccHandler& GetHandler();
 
-  bool RegisterForLmpEvents(
-      const std::shared_ptr<BluetoothCccHandlerCallback>& callback);
+    bool RegisterForLmpEvents(const std::shared_ptr<BluetoothCccHandlerCallback>& callback);
 
-  bool UnregisterLmpEvents(
-      const ::bluetooth_hal::hci::BluetoothAddress& address);
+    bool UnregisterLmpEvents(const ::bluetooth_hal::hci::BluetoothAddress& address);
 
- protected:
-  void OnCommandCallback(
-      const ::bluetooth_hal::hci::HalPacket& packet) override;
-  void OnMonitorPacketCallback(
-      ::bluetooth_hal::hci::MonitorMode mode,
-      const ::bluetooth_hal::hci::HalPacket& packet) override;
-  void OnBluetoothChipReady() override {};
-  void OnBluetoothChipClosed() override {};
-  void OnBluetoothEnabled() override;
-  void OnBluetoothDisabled() override;
+    bool UnregisterLmpEventsWithType(const ::bluetooth_hal::hci::BluetoothAddress& address,
+                                     AddressType address_type);
 
- private:
-  uint64_t GetSystemTime(uint8_t current_toggle_count, uint16_t offse);
+  protected:
+    void OnCommandCallback(const ::bluetooth_hal::hci::HalPacket& packet) override;
+    void OnMonitorPacketCallback(::bluetooth_hal::hci::MonitorMode mode,
+                                 const ::bluetooth_hal::hci::HalPacket& packet) override;
+    void OnBluetoothChipReady() override;
+    void OnBluetoothChipClosed() override {};
+    void OnBluetoothEnabled() override {};
+    void OnBluetoothDisabled() override;
 
-  std::deque<std::shared_ptr<BluetoothCccHandlerCallback>>
-      pending_callbacks_deque_;
-  std::list<std::shared_ptr<BluetoothCccHandlerCallback>> monitor_callbacks_;
-  std::mutex mutex_;
-  std::condition_variable pending_callbacks_cv_;
-  uint8_t previous_toggle_count_;
+  private:
+    uint64_t GetSystemTime(uint8_t current_toggle_count, uint16_t offse);
+    void DrainTimesyncQueue();
+
+    std::deque<std::shared_ptr<BluetoothCccHandlerCallback>> pending_callbacks_deque_;
+    std::list<std::shared_ptr<BluetoothCccHandlerCallback>> monitor_callbacks_;
+    std::mutex mutex_;
+    std::condition_variable pending_callbacks_cv_;
+    uint8_t previous_toggle_count_;
 };
 
-}  // namespace ccc
-}  // namespace extensions
-}  // namespace bluetooth_hal
+}  // namespace bluetooth_hal::extensions::ccc

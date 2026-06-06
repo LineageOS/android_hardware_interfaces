@@ -18,7 +18,7 @@
 
 #include <cstdio>
 
-#include <android-base/logging.h>
+#include <Log.h>
 #include <android-base/parseint.h>
 #include <android-base/properties.h>
 #include <audio_utils/clock.h>
@@ -40,33 +40,32 @@ using android::base::GetBoolProperty;
 namespace aidl::android::hardware::audio::core {
 
 StreamPrimary::StreamPrimary(StreamContext* context, const Metadata& metadata)
-    : StreamAlsa(context, metadata, 3 /*readWriteRetries*/),
-      mIsAsynchronous(!!getContext().getAsyncCallback()),
-      mStubDriver(getContext()) {
+    : StreamAlsaNonBlock(context, metadata, 0 /*readWriteRetries*/), mStubDriver(getContext()) {
     context->startStreamDataProcessor();
 }
 
 ::android::status_t StreamPrimary::init(DriverCallbackInterface* callback) {
     RETURN_STATUS_IF_ERROR(mStubDriver.init(callback));
-    return StreamAlsa::init(callback);
+    return StreamAlsaNonBlock::init(callback);
 }
 
 ::android::status_t StreamPrimary::drain(StreamDescriptor::DrainMode mode) {
-    return isStubStreamOnWorker() ? mStubDriver.drain(mode) : StreamAlsa::drain(mode);
+    return isStubStreamOnWorker() ? mStubDriver.drain(mode) : StreamAlsaNonBlock::drain(mode);
 }
 
 ::android::status_t StreamPrimary::flush() {
-    RETURN_STATUS_IF_ERROR(isStubStreamOnWorker() ? mStubDriver.flush() : StreamAlsa::flush());
+    RETURN_STATUS_IF_ERROR(isStubStreamOnWorker() ? mStubDriver.flush()
+                                                  : StreamAlsaNonBlock::flush());
     // TODO(b/372951987): consider if this needs to be done from 'StreamInWorkerLogic::cycle'.
     return mIsInput ? standby() : ::android::OK;
 }
 
 ::android::status_t StreamPrimary::pause() {
-    return isStubStreamOnWorker() ? mStubDriver.pause() : StreamAlsa::pause();
+    return isStubStreamOnWorker() ? mStubDriver.pause() : StreamAlsaNonBlock::pause();
 }
 
 ::android::status_t StreamPrimary::standby() {
-    return isStubStreamOnWorker() ? mStubDriver.standby() : StreamAlsa::standby();
+    return isStubStreamOnWorker() ? mStubDriver.standby() : StreamAlsaNonBlock::standby();
 }
 
 ::android::status_t StreamPrimary::start() {
@@ -79,15 +78,12 @@ StreamPrimary::StreamPrimary(StreamContext* context, const Metadata& metadata)
         mCurrAlsaDeviceId = mAlsaDeviceId;
     }
     if (shutdownAlsaStream) {
-        StreamAlsa::shutdown();  // Close currently opened ALSA devices.
+        StreamAlsaNonBlock::shutdown();  // Close currently opened ALSA devices.
     }
     if (isStub) {
         return mStubDriver.start();
     }
-    RETURN_STATUS_IF_ERROR(StreamAlsa::start());
-    mStartTimeNs = ::android::uptimeNanos();
-    mFramesSinceStart = 0;
-    mSkipNextTransfer = false;
+    RETURN_STATUS_IF_ERROR(StreamAlsaNonBlock::start());
     return ::android::OK;
 }
 
@@ -96,37 +92,7 @@ StreamPrimary::StreamPrimary(StreamContext* context, const Metadata& metadata)
     if (isStubStreamOnWorker()) {
         return mStubDriver.transfer(buffer, frameCount, actualFrameCount, latencyMs);
     }
-    // This is a workaround for the emulator implementation which has a host-side buffer
-    // and is not being able to achieve real-time behavior similar to ADSPs (b/302587331).
-    if (!mSkipNextTransfer) {
-        RETURN_STATUS_IF_ERROR(
-                StreamAlsa::transfer(buffer, frameCount, actualFrameCount, latencyMs));
-    } else {
-        LOG(DEBUG) << __func__ << ": skipping transfer (" << frameCount << " frames)";
-        *actualFrameCount = frameCount;
-        if (mIsInput) memset(buffer, 0, frameCount * mFrameSizeBytes);
-        mSkipNextTransfer = false;
-    }
-    if (!mIsAsynchronous) {
-        const long bufferDurationUs =
-                (*actualFrameCount) * MICROS_PER_SECOND / mContext.getSampleRate();
-        const auto totalDurationUs =
-                (::android::uptimeNanos() - mStartTimeNs) / NANOS_PER_MICROSECOND;
-        mFramesSinceStart += *actualFrameCount;
-        const long totalOffsetUs =
-                mFramesSinceStart * MICROS_PER_SECOND / mContext.getSampleRate() - totalDurationUs;
-        LOG(VERBOSE) << __func__ << ": totalOffsetUs " << totalOffsetUs;
-        if (totalOffsetUs > 0) {
-            const long sleepTimeUs = std::min(totalOffsetUs, bufferDurationUs);
-            LOG(VERBOSE) << __func__ << ": sleeping for " << sleepTimeUs << " us";
-            usleep(sleepTimeUs);
-        } else {
-            mSkipNextTransfer = true;
-        }
-    } else {
-        LOG(VERBOSE) << __func__ << ": asynchronous transfer";
-    }
-    return ::android::OK;
+    return StreamAlsaNonBlock::transfer(buffer, frameCount, actualFrameCount, latencyMs);
 }
 
 ::android::status_t StreamPrimary::refinePosition(StreamDescriptor::Position*) {
@@ -136,7 +102,7 @@ StreamPrimary::StreamPrimary(StreamContext* context, const Metadata& metadata)
 }
 
 void StreamPrimary::shutdown() {
-    StreamAlsa::shutdown();
+    StreamAlsaNonBlock::shutdown();
     mStubDriver.shutdown();
 }
 
@@ -158,13 +124,14 @@ ndk::ScopedAStatus StreamPrimary::setConnectedDevices(const ConnectedDevices& de
             streamDataProcessor->setAudioDevice(devices[0]);
         }
     }
-    return StreamAlsa::setConnectedDevices(devices);
+    return StreamAlsaNonBlock::setConnectedDevices(devices);
 }
 
 std::vector<alsa::DeviceProfile> StreamPrimary::getDeviceProfiles() {
     return {alsa::DeviceProfile{.card = mCurrAlsaDeviceId.first,
                                 .device = mCurrAlsaDeviceId.second,
                                 .direction = mIsInput ? PCM_IN : PCM_OUT,
+                                .flags = PCM_NONBLOCK,
                                 .isExternal = false}};
 }
 

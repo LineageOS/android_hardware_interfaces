@@ -97,7 +97,7 @@ class AudioCoreConfig : public testing::TestWithParam<std::string> {
         switch (pst) {
             case AudioProductStrategyType::SYS_RESERVED_NONE:
             case AudioProductStrategyType::SYS_RESERVED_REROUTING:
-            case AudioProductStrategyType::SYS_RESERVED_CALL_ASSISTANT:
+            case AudioProductStrategyType::SYS_RESERVED_PATCH:
                 return true;
             default:
                 return false;
@@ -109,7 +109,6 @@ class AudioCoreConfig : public testing::TestWithParam<std::string> {
             case AudioStreamType::SYS_RESERVED_DEFAULT:
             case AudioStreamType::SYS_RESERVED_REROUTING:
             case AudioStreamType::SYS_RESERVED_PATCH:
-            case AudioStreamType::CALL_ASSISTANT:
                 return true;
             default:
                 return false;
@@ -636,11 +635,15 @@ class AudioCoreConfig : public testing::TestWithParam<std::string> {
                       static_cast<int>(AudioProductStrategyType::SYS_RESERVED_NONE))
                     << "defaultProductStrategyId defined, but no productStrategies were provided";
         }
-        if (mEngineConfig->capSpecificConfig) {
+#ifndef DISABLE_CAP_AIDL
+        // Skip the configuration check if CAP AIDL is disabled (may run in hybrid mode
+        // where capSpecificConfig has a value to select the CapEngine library)
+        if (mEngineConfig->capSpecificConfig.has_value()) {
             EXPECT_NO_FATAL_FAILURE(
                     ValidateCapSpecificConfig(mEngineConfig->capSpecificConfig.value()));
             EXPECT_FALSE(mEngineConfig->productStrategies.empty());
         }
+#endif
     }
 
     void ValidateAudioFormatDescription(const AudioFormatDescription& format) {

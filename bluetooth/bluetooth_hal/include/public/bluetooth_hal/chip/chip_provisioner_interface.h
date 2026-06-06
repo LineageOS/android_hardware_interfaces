@@ -17,66 +17,63 @@
 #pragma once
 
 #include <functional>
-#include <memory>
 
 #include "bluetooth_hal/hal_types.h"
+#include "bluetooth_hal/util/provider_factory.h"
 
-namespace bluetooth_hal {
-namespace chip {
+namespace bluetooth_hal::chip {
 
-class ChipProvisionerInterface {
- public:
-  using FactoryFn = std::function<std::unique_ptr<ChipProvisionerInterface>()>;
+class ChipProvisioner;
 
-  /**
-   * @brief Registers a vendor-specific factory for creating
-   * ChipProvisionerInterface instances.
-   *
-   * If a vendor factory is registered, ChipProvisionerInterface::Create() will
-   * use it. Otherwise, a default implementation will be created.
-   *
-   * @param factory The factory function to register.
-   */
-  static void RegisterVendorChipProvisioner(FactoryFn factory);
+class ChipProvisionerInterface
+    : public ::bluetooth_hal::util::ProviderFactory<ChipProvisionerInterface, ChipProvisioner> {
+  public:
+    /**
+     * @brief Registers a vendor-specific factory for creating
+     * ChipProvisionerInterface instances.
+     *
+     * @param factory The factory function to register.
+     */
+    static void RegisterVendorChipProvisioner(FactoryFn factory) {
+        RegisterProviderFactory(std::move(factory));
+    }
 
-  virtual ~ChipProvisionerInterface() = default;
+    /**
+     * @brief Unregisters the vendor-specific factory.
+     *
+     * This is primarily intended for use in test environments.
+     */
+    static void UnregisterVendorChipProvisioner() { UnregisterProviderFactory(); }
 
-  /**
-   * @brief Initializes the chip provisioner.
-   *
-   * @param on_hal_state_update A callback function invoked when the HAL state
-   * changes.
-   */
-  virtual void Initialize(const std::function<void(::bluetooth_hal::HalState)>
-                              on_hal_state_update) = 0;
+    virtual ~ChipProvisionerInterface() = default;
 
-  /**
-   * @brief Downloads firmware to the Bluetooth chip.
-   *
-   * @return True if firmware download is successful, false otherwise.
-   */
-  virtual bool DownloadFirmware() = 0;
+    /**
+     * @brief Initializes the chip provisioner.
+     *
+     * @param on_hal_state_update A callback function invoked when the HAL state
+     * changes.
+     */
+    virtual void Initialize(
+            const std::function<void(::bluetooth_hal::HalState)> on_hal_state_update) = 0;
 
-  /**
-   * @brief Resets the firmware on the Bluetooth chip.
-   *
-   * @return True if firmware reset is successful, false otherwise.
-   */
-  virtual bool ResetFirmware() = 0;
+    /**
+     * @brief Downloads firmware to the Bluetooth chip.
+     *
+     * @return True if firmware download is successful, false otherwise.
+     */
+    virtual bool DownloadFirmware() = 0;
 
-  /**
-   * @brief Creates an instance of ChipProvisionerInterface.
-   *
-   * This factory method will use a registered vendor factory if available,
-   * otherwise it will create a default implementation.
-   *
-   * @return A unique_ptr to a ChipProvisionerInterface instance.
-   */
-  static std::unique_ptr<ChipProvisionerInterface> Create();
+    /**
+     * @brief Resets the firmware on the Bluetooth chip.
+     *
+     * @return True if firmware reset is successful, false otherwise.
+     */
+    virtual bool ResetFirmware() = 0;
 
- private:
-  static FactoryFn vendor_factory_;
+    /**
+     * @brief Stops any ongoing chip provisioning activity.
+     */
+    virtual void Stop() = 0;
 };
 
-}  // namespace chip
-}  // namespace bluetooth_hal
+}  // namespace bluetooth_hal::chip

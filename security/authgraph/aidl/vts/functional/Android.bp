@@ -24,27 +24,23 @@ package {
     default_applicable_licenses: ["hardware_interfaces_license"],
 }
 
-cc_test {
+rust_test {
     name: "VtsAidlAuthGraphSessionTest",
-    defaults: [
-        "VtsHalTargetTestDefaults",
-        "authgraph_use_latest_hal_aidl_ndk_static",
-        "use_libaidlvintf_gtest_helper_static",
-    ],
-    cflags: [
-        "-Wall",
-        "-Wextra",
-    ],
-    srcs: [
-        "AuthGraphSessionTest.cpp",
-    ],
-    shared_libs: [
-        "libbinder_ndk",
-        "libcrypto",
-    ],
+    srcs: ["session_test.rs"],
+    require_root: true,
     test_suites: [
         "general-tests",
         "vts",
+        "dts",
+    ],
+    defaults: [
+        "authgraph_use_latest_hal_aidl_rust",
+        "rdroidtest.defaults",
+    ],
+    rustlibs: [
+        "libauthgraph_vts_test",
+        "libbinder_rs",
+        "liblinkme",
     ],
 }
 

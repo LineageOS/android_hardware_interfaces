@@ -1,0 +1,98 @@
+//
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+package {
+    default_team: "trendy_team_android_media_drm",
+    default_applicable_licenses: ["hardware_interfaces_license"],
+}
+
+cc_defaults {
+    name: "drm_wv_hal_common_defaults",
+    defaults: [
+        "android.hardware.drm-media_drm-ndk-shared",
+        "VtsHalTargetTestDefaults",
+    ],
+    header_libs: [
+        "drm_hal_vendor_module_headers",
+    ],
+    shared_libs: [
+        "libandroid",
+        "libbinder_ndk",
+        "libcrypto",
+        "libnativehelper",
+    ],
+    static_libs: [
+        "libaidlcommonsupport",
+        "android.hardware.drm.common-V1-ndk",
+        "android.hardware.common-V2-ndk",
+        "libdrmvtshelper",
+        "android.hardware.drm@1.0-helper",
+    ],
+    srcs: [
+        "drm_hal_benchmark_utils.cpp",
+    ],
+    compile_multilib: "both",
+    data: [
+        ":libvtswidevine-arm-prebuilts",
+        ":libvtswidevine-arm64-prebuilts",
+        ":libvtswidevine-x86-prebuilts",
+        ":libvtswidevine-x86_64-prebuilts",
+    ],
+}
+
+cc_defaults {
+    name: "drm_wv_hal_benchmark_defaults",
+    defaults: ["drm_wv_hal_common_defaults"],
+    srcs: [
+        "benchmark.cpp",
+    ],
+}
+
+cc_benchmark {
+    name: "drm_wv_hal_benchmark_l3",
+    defaults: ["drm_wv_hal_benchmark_defaults"],
+    cflags: ["-DCOMPILE_SECURITY_LEVEL_L3"],
+    test_config: "drm_wv_hal_benchmark_l3.xml",
+}
+
+cc_benchmark {
+    name: "drm_wv_hal_benchmark_l1",
+    defaults: ["drm_wv_hal_benchmark_defaults"],
+    cflags: ["-DCOMPILE_SECURITY_LEVEL_L1"],
+    test_config: "drm_wv_hal_benchmark_l1.xml",
+}
+
+cc_defaults {
+    name: "drm_wv_hal_cold_start_benchmark",
+    defaults: ["drm_wv_hal_common_defaults"],
+    srcs: [
+        "cold_benchmark.cpp",
+    ],
+}
+
+cc_benchmark {
+    name: "drm_wv_hal_cold_start_benchmark_l3",
+    defaults: ["drm_wv_hal_cold_start_benchmark"],
+    cflags: ["-DCOMPILE_SECURITY_LEVEL_L3"],
+    test_config: "drm_wv_hal_cold_start_benchmark_l3.xml",
+}
+
+cc_benchmark {
+    name: "drm_wv_hal_cold_start_benchmark_l1",
+    defaults: ["drm_wv_hal_cold_start_benchmark"],
+    cflags: ["-DCOMPILE_SECURITY_LEVEL_L1"],
+    test_config: "drm_wv_hal_cold_start_benchmark_l1.xml",
+}

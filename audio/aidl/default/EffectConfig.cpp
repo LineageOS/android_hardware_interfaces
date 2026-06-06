@@ -262,7 +262,7 @@ std::optional<Processing::Type> EffectConfig::stringToProcessingType(Processing:
             return std::nullopt;
         }
         auto ret = ::aidl::android::legacy2aidl_audio_device_AudioDevice(deviceType, address);
-        if (!ret.ok()) {
+        if (!ret.has_value()) {
             LOG(ERROR) << __func__ << "DeviceEffect: Failed to get AudioDevice from type "
                     << deviceType << ", address " << address;
             return std::nullopt;

@@ -18,8 +18,8 @@
 #include <algorithm>
 
 #define LOG_TAG "AHAL_StreamBluetooth"
+#include <Log.h>
 #include <Utils.h>
-#include <android-base/logging.h>
 #include <audio_utils/clock.h>
 
 #include "core-impl/StreamBluetooth.h"
@@ -41,9 +41,7 @@ using aidl::android::media::audio::common::AudioLatencyMode;
 using aidl::android::media::audio::common::AudioOffloadInfo;
 using aidl::android::media::audio::common::MicrophoneDynamicInfo;
 using aidl::android::media::audio::common::MicrophoneInfo;
-using android::bluetooth::audio::aidl::BluetoothAudioPortAidl;
-using android::bluetooth::audio::aidl::BluetoothAudioPortAidlIn;
-using android::bluetooth::audio::aidl::BluetoothAudioPortAidlOut;
+using android::bluetooth::audio::aidl::BluetoothAudioPort;
 using android::bluetooth::audio::aidl::BluetoothStreamState;
 
 namespace aidl::android::hardware::audio::core {
@@ -103,22 +101,25 @@ void PortCallbacksHandler::onRecommendedLatencyModeChanged(const std::vector<Lat
 
 StreamBluetooth::StreamBluetooth(StreamContext* context, const Metadata& metadata,
                                  ModuleBluetooth::BtProfileHandles&& btHandles,
-                                 const std::shared_ptr<BluetoothAudioPortAidl>& btDeviceProxy,
-                                 const PcmConfiguration& pcmConfig)
+                                 const std::shared_ptr<BluetoothAudioPort>& btDeviceProxy,
+                                 const PcmConfiguration& pcmConfig, bool isScoManagedByAudio)
     : StreamCommonImpl(context, metadata),
       mFrameSizeBytes(getContext().getFrameSize()),
       mIsInput(isInput(metadata)),
       mBluetoothA2dp(std::move(std::get<ModuleBluetooth::BtInterface::BTA2DP>(btHandles))),
       mBluetoothLe(std::move(std::get<ModuleBluetooth::BtInterface::BTLE>(btHandles))),
+      mBluetoothHfp(std::move(std::get<ModuleBluetooth::BtInterface::BTSCO>(btHandles))),
       mPreferredDataIntervalUs(pcmConfig.dataIntervalUs != 0
                                        ? pcmConfig.dataIntervalUs
                                        : (mIsInput ? kBluetoothDefaultInputBufferMs
                                                    : kBluetoothDefaultOutputBufferMs) *
                                                  1000),
+      mIsScoManagedByAudio(isScoManagedByAudio),
       mCallbacksHandler(new PortCallbacksHandler(getContext().getOutEventCallback())),
       mBtDeviceProxy(btDeviceProxy) {
     if (mBtDeviceProxy != nullptr) {
         mSessionTypeName = mBtDeviceProxy->getSessionNameForDebug();
+        mBtDeviceProxy->setStreamSampleRate(getContext().getSampleRate());
         if (mCallbacksHandler->hasCallback()) {
             mBtDeviceProxy->setCallbacks(mCallbacksHandler);
         }
@@ -156,16 +157,12 @@ StreamBluetooth::~StreamBluetooth() {
 ::android::status_t StreamBluetooth::transfer(void* buffer, size_t frameCount,
                                               size_t* actualFrameCount, int32_t* latencyMs) {
     std::lock_guard guard(mLock);
-    if (!mEnabled) {
-        *actualFrameCount = frameCount;
+    if (!mEnabled || mBtDeviceProxy == nullptr || !mBtDeviceProxy->start()) {
+        *actualFrameCount = mEnabled ? 0 : frameCount;
         *latencyMs = kBluetoothDefaultRemoteDelayMs;
-        usleep((float)(frameCount * 1000000) / (float)getContext().getSampleRate());
-        return ::android::OK;
-    }
-    *actualFrameCount = 0;
-    *latencyMs = StreamDescriptor::LATENCY_UNKNOWN;
-    if (mBtDeviceProxy == nullptr || !mBtDeviceProxy->start()) {
-        // The BT session is turned down.
+        const double durationUs =
+                (double)frameCount * 1000000.0 / (double)getContext().getSampleRate();
+        usleep(static_cast<useconds_t>(durationUs));
         return ::android::OK;
     }
     *latencyMs = 0;
@@ -173,27 +170,42 @@ StreamBluetooth::~StreamBluetooth() {
     const size_t bytesTransferred = mIsInput ? mBtDeviceProxy->readData(buffer, bytesToTransfer)
                                              : mBtDeviceProxy->writeData(buffer, bytesToTransfer);
     *actualFrameCount = bytesTransferred / mFrameSizeBytes;
-    PresentationPosition presentation_position;
-    if (!mBtDeviceProxy->getPresentationPosition(presentation_position)) {
-        presentation_position.remoteDeviceAudioDelayNanos =
-                kBluetoothDefaultRemoteDelayMs * NANOS_PER_MILLISECOND;
-        LOG(WARNING) << __func__ << ": getPresentationPosition failed, latency info is unavailable";
+
+    const int64_t decimPresentationPosition =
+            getContext().getFrameCount() / getContext().getSampleRate();
+    if (decimPresentationPosition != mDecimPresentationPosition) {
+        if (!mBtDeviceProxy->getPresentationPosition(mActualPresentationPosition)) {
+            mActualPresentationPosition.remoteDeviceAudioDelayNanos =
+                    kBluetoothDefaultRemoteDelayMs * NANOS_PER_MILLISECOND;
+            LOG(WARNING) << __func__
+                         << ": getPresentationPosition failed, latency info is unavailable";
+        }
+        mDecimPresentationPosition = decimPresentationPosition;
     }
     // TODO(b/317117580): incorporate logic from
     //                    packages/modules/Bluetooth/system/audio_bluetooth_hw/stream_apis.cc
     //                    out_calculate_feeding_delay_ms / in_calculate_starving_delay_ms
-    *latencyMs = std::max(*latencyMs, (int32_t)(presentation_position.remoteDeviceAudioDelayNanos /
-                                                NANOS_PER_MILLISECOND));
+    *latencyMs =
+            std::max(*latencyMs, (int32_t)(mActualPresentationPosition.remoteDeviceAudioDelayNanos /
+                                           NANOS_PER_MILLISECOND));
     return ::android::OK;
 }
 
 // static
 bool StreamBluetooth::checkConfigParams(const PcmConfiguration& pcmConfig,
                                         const AudioConfigBase& config) {
-    if ((int)config.sampleRate != pcmConfig.sampleRateHz) {
-        LOG(ERROR) << __func__ << ": sample rate mismatch, stream value=" << config.sampleRate
-                   << ", BT HAL value=" << pcmConfig.sampleRateHz;
-        return false;
+    if (config.sampleRate != pcmConfig.sampleRateHz) {
+        if (config.sampleRate != kSamplingFrequency8000 &&
+            config.sampleRate != kSamplingFrequency16000 &&
+            config.sampleRate != kSamplingFrequency32000 &&
+            config.sampleRate != kSamplingFrequency44100 &&
+            config.sampleRate != kSamplingFrequency48000) {
+            LOG(ERROR) << __func__ << ": sample rate mismatch, stream value=" << config.sampleRate
+                       << ", BT HAL value=" << pcmConfig.sampleRateHz;
+            return false;
+        }
+        LOG(INFO) << __func__ << ": sample rate mismatch allowed for resampling, stream value="
+                  << config.sampleRate << ", BT HAL value=" << pcmConfig.sampleRateHz;
     }
     const auto channelCount =
             aidl::android::hardware::audio::common::getChannelCount(config.channelMask);
@@ -211,8 +223,8 @@ bool StreamBluetooth::checkConfigParams(const PcmConfiguration& pcmConfig,
     const int8_t bitsPerSample =
             aidl::android::hardware::audio::common::getPcmSampleSizeInBytes(config.format.pcm) * 8;
     if (bitsPerSample != pcmConfig.bitsPerSample) {
-        LOG(ERROR) << __func__ << ": bits per sample mismatch, stream value=" << bitsPerSample
-                   << ", BT HAL value=" << pcmConfig.bitsPerSample;
+        LOG(ERROR) << __func__ << ": bits per sample mismatch, stream value=" << (int)bitsPerSample
+                   << ", BT HAL value=" << (int)pcmConfig.bitsPerSample;
         return false;
     }
     return true;
@@ -222,6 +234,14 @@ ndk::ScopedAStatus StreamBluetooth::prepareToClose() {
     std::lock_guard guard(mLock);
     if (mBtDeviceProxy != nullptr) {
         mBtDeviceProxy->stop();
+    }
+    return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus StreamBluetooth::setConnectedDevices(const std::vector<AudioDevice>& devices) {
+    RETURN_STATUS_IF_ERROR(StreamCommonImpl::setConnectedDevices(devices));
+    if (devices.empty()) {
+        return ndk::ScopedAStatus::fromStatus(standby());
     }
     return ndk::ScopedAStatus::ok();
 }
@@ -237,6 +257,7 @@ ndk::ScopedAStatus StreamBluetooth::prepareToClose() {
     if (!mEnabled) {
         return ::android::OK;
     }
+    mDecimPresentationPosition = -1;
     if (mBtDeviceProxy != nullptr) mBtDeviceProxy->start();
     return ::android::OK;
 }
@@ -268,8 +289,11 @@ ndk::ScopedAStatus StreamBluetooth::bluetoothParametersUpdated() {
     if (mIsInput) {
         return ndk::ScopedAStatus::ok();
     }
-    auto applyParam = [](const std::shared_ptr<BluetoothAudioPortAidl>& proxy,
-                         bool isEnabled) -> bool {
+    if (mIsScoManagedByAudio) {
+        LOG(DEBUG) << __func__ << ": bluetooth.sco.managed_by_audio=true, skip parameter updates";
+        return ndk::ScopedAStatus::ok();
+    }
+    auto applyParam = [](const std::shared_ptr<BluetoothAudioPort>& proxy, bool isEnabled) -> bool {
         if (!isEnabled) {
             if (proxy->suspend()) return proxy->setState(BluetoothStreamState::DISABLED);
             return false;
@@ -282,15 +306,22 @@ ndk::ScopedAStatus StreamBluetooth::bluetoothParametersUpdated() {
     bool hasLeParam, enableLe;
     auto btLe = mBluetoothLe.lock();
     hasLeParam = btLe != nullptr && btLe->isEnabled(&enableLe).isOk();
+    bool hasScoParam;
+    Bluetooth::ScoConfig scoConfig;
+    auto btHfp = mBluetoothHfp.lock();
+    hasScoParam = btHfp != nullptr && btHfp->setScoConfig({}, &scoConfig).isOk();
     std::lock_guard guard(mLock);
     if (mBtDeviceProxy != nullptr) {
         if ((hasA2dpParam && mBtDeviceProxy->isA2dp() && !applyParam(mBtDeviceProxy, enableA2dp)) ||
-            (hasLeParam && mBtDeviceProxy->isLeAudio() && !applyParam(mBtDeviceProxy, enableLe))) {
+            (hasLeParam && mBtDeviceProxy->isLeAudio() && !applyParam(mBtDeviceProxy, enableLe)) ||
+            (hasScoParam && mBtDeviceProxy->isHfp() &&
+             !applyParam(mBtDeviceProxy, scoConfig.isEnabled.value().value))) {
             LOG(DEBUG) << __func__ << ": applyParam failed";
             return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
         }
         mEnabled = (mBtDeviceProxy->isA2dp() && enableA2dp) ||
-                   (mBtDeviceProxy->isLeAudio() && enableLe);
+                   (mBtDeviceProxy->isLeAudio() && enableLe) ||
+                   (mBtDeviceProxy->isHfp() && scoConfig.isEnabled.value().value);
         LOG(INFO) << __func__ << ": mEnabled: " << mEnabled;
     }
     return ndk::ScopedAStatus::ok();
@@ -345,11 +376,11 @@ int32_t StreamInBluetooth::getNominalLatencyMs(size_t dataIntervalUs) {
 StreamInBluetooth::StreamInBluetooth(StreamContext&& context, const SinkMetadata& sinkMetadata,
                                      const std::vector<MicrophoneInfo>& microphones,
                                      ModuleBluetooth::BtProfileHandles&& btProfileHandles,
-                                     const std::shared_ptr<BluetoothAudioPortAidl>& btDeviceProxy,
-                                     const PcmConfiguration& pcmConfig)
+                                     const std::shared_ptr<BluetoothAudioPort>& btDeviceProxy,
+                                     const PcmConfiguration& pcmConfig, bool isScoManagedByAudio)
     : StreamIn(std::move(context), microphones),
       StreamBluetooth(&mContextInstance, sinkMetadata, std::move(btProfileHandles), btDeviceProxy,
-                      pcmConfig) {}
+                      pcmConfig, isScoManagedByAudio) {}
 
 ndk::ScopedAStatus StreamInBluetooth::getActiveMicrophones(
         std::vector<MicrophoneDynamicInfo>* _aidl_return __unused) {
@@ -372,11 +403,11 @@ StreamOutBluetooth::StreamOutBluetooth(StreamContext&& context,
                                        const SourceMetadata& sourceMetadata,
                                        const std::optional<AudioOffloadInfo>& offloadInfo,
                                        ModuleBluetooth::BtProfileHandles&& btProfileHandles,
-                                       const std::shared_ptr<BluetoothAudioPortAidl>& btDeviceProxy,
-                                       const PcmConfiguration& pcmConfig)
+                                       const std::shared_ptr<BluetoothAudioPort>& btDeviceProxy,
+                                       const PcmConfiguration& pcmConfig, bool isScoManagedByAudio)
     : StreamOut(std::move(context), offloadInfo),
       StreamBluetooth(&mContextInstance, sourceMetadata, std::move(btProfileHandles), btDeviceProxy,
-                      pcmConfig) {}
+                      pcmConfig, isScoManagedByAudio) {}
 
 ndk::ScopedAStatus StreamOutBluetooth::getRecommendedLatencyModes(
         std::vector<AudioLatencyMode>* _aidl_return) {

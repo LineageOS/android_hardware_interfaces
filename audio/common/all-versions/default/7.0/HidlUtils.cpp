@@ -87,6 +87,9 @@ status_t HidlUtils::audioChannelMaskFromHal(audio_channel_mask_t halChannelMask,
                 case AUDIO_CHANNEL_REPRESENTATION_INDEX:
                     // Index masks do not have direction.
                     return audioIndexChannelMaskFromHal(halChannelMask, channelMask);
+                case AUDIO_CHANNEL_REPRESENTATION_ACN:
+                    // not supported in HIDL, return an error.
+                    break;
                     // no default
             }
         }
@@ -338,7 +341,12 @@ status_t HidlUtils::audioSourceToHal(const AudioSource& source, audio_source_t* 
 // The "default" value of audio_stream_type_t is represented by an empty string.
 status_t HidlUtils::audioStreamTypeFromHal(audio_stream_type_t halStreamType,
                                            AudioStreamType* streamType) {
-    if (halStreamType != AUDIO_STREAM_DEFAULT) {
+#ifndef AUDIO_NO_SYSTEM_DECLARATIONS
+    const audio_stream_type_t defaultStreamType = AUDIO_STREAM_DEFAULT;
+#else
+    const audio_stream_type_t defaultStreamType = static_cast<audio_stream_type_t>(-1);
+#endif
+    if (halStreamType != defaultStreamType) {
         *streamType = audio_stream_type_to_string(halStreamType);
         if (!streamType->empty() && !xsd::isUnknownAudioStreamType(*streamType)) {
             return NO_ERROR;
@@ -353,6 +361,11 @@ status_t HidlUtils::audioStreamTypeFromHal(audio_stream_type_t halStreamType,
 
 status_t HidlUtils::audioStreamTypeToHal(const AudioStreamType& streamType,
                                          audio_stream_type_t* halStreamType) {
+#ifndef AUDIO_NO_SYSTEM_DECLARATIONS
+    const audio_stream_type_t defaultStreamType = AUDIO_STREAM_DEFAULT;
+#else
+    const audio_stream_type_t defaultStreamType = static_cast<audio_stream_type_t>(-1);
+#endif
     if (!streamType.empty()) {
         if (!xsd::isUnknownAudioStreamType(streamType) &&
             audio_stream_type_from_string(streamType.c_str(), halStreamType)) {
@@ -361,7 +374,7 @@ status_t HidlUtils::audioStreamTypeToHal(const AudioStreamType& streamType,
         ALOGE("Unknown audio stream type \"%s\"", streamType.c_str());
         return BAD_VALUE;
     } else {
-        *halStreamType = AUDIO_STREAM_DEFAULT;
+        *halStreamType = defaultStreamType;
         return NO_ERROR;
     }
 }
@@ -483,14 +496,22 @@ status_t HidlUtils::audioGainToHal(const AudioGain& gain, struct audio_gain* hal
 }
 
 status_t HidlUtils::audioUsageFromHal(audio_usage_t halUsage, AudioUsage* usage) {
+    bool isNotification = false;
+#ifndef AUDIO_NO_SYSTEM_DECLARATIONS
     if (halUsage == AUDIO_USAGE_NOTIFICATION_COMMUNICATION_REQUEST ||
         halUsage == AUDIO_USAGE_NOTIFICATION_COMMUNICATION_INSTANT ||
-#if MAJOR_VERSION == 7 && MINOR_VERSION == 1
         halUsage == AUDIO_USAGE_NOTIFICATION_COMMUNICATION_DELAYED) {
+        isNotification = true;
+    }
+#endif  // AUDIO_NO_SYSTEM_DECLARATIONS
+#if MAJOR_VERSION == 7 && MINOR_VERSION == 1
+    // No extra check
 #else
-        halUsage == AUDIO_USAGE_NOTIFICATION_COMMUNICATION_DELAYED ||
-        halUsage == AUDIO_USAGE_NOTIFICATION_EVENT) {
+    if (halUsage == AUDIO_USAGE_NOTIFICATION_EVENT) {
+        isNotification = true;
+    }
 #endif
+    if (isNotification) {
         halUsage = AUDIO_USAGE_NOTIFICATION;
     }
     *usage = audio_usage_to_string(halUsage);

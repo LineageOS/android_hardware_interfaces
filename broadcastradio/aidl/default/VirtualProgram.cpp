@@ -80,8 +80,20 @@ VirtualProgram::operator ProgramInfo() const {
             Metadata::make<Metadata::rdsPs>(programName),
             Metadata::make<Metadata::songTitle>(songTitle),
             Metadata::make<Metadata::songArtist>(songArtist),
-            Metadata::make<Metadata::stationIcon>(resources::kDemoPngId),
-            Metadata::make<Metadata::albumArt>(resources::kDemoPngId),
+            Metadata::make<Metadata::songAlbum>(songAlbum),
+            Metadata::make<Metadata::rdsPty>(rdsPty),
+            Metadata::make<Metadata::rbdsPty>(rbdsPty),
+            Metadata::make<Metadata::rdsRt>(rdsRt),
+            Metadata::make<Metadata::genre>(genre),
+            Metadata::make<Metadata::commentShortDescription>(commentShortDescription),
+            Metadata::make<Metadata::commentActualText>(commentActualText),
+            Metadata::make<Metadata::commercial>(commercial),
+            Metadata::make<Metadata::ufids>(ufids),
+            Metadata::make<Metadata::hdStationNameShort>(hdStationNameShort),
+            Metadata::make<Metadata::hdStationNameLong>(hdStationNameLong),
+            Metadata::make<Metadata::hdSubChannelsAvailable>(hdSubChannelsAvailable),
+            Metadata::make<Metadata::stationIcon>(stationIconId),
+            Metadata::make<Metadata::albumArt>(albumArtId),
     });
 
     info.vendorInfo = vector<VendorKeyValue>({

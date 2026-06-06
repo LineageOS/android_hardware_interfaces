@@ -53,10 +53,13 @@ using testing::Eq;
 using testing::ExplainMatchResult;
 using testing::Ge;
 using testing::Gt;
+using testing::IsNull;
 using testing::Le;
 using testing::Lt;
 using testing::Matcher;
 using testing::Not;
+using testing::Optional;
+using testing::SizeIs;
 using namespace std::string_literals;
 using namespace std::chrono_literals;
 
@@ -94,6 +97,19 @@ MATCHER(IsValidSerialNumber, "") {
     }
     for (const auto& c : *arg) {
         if (!isalnum(c)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+MATCHER(IsPrintableString, "") {
+    if (!arg) {
+        return true;
+    }
+    for (const auto& c : *arg) {
+        if (!isprint(c)) {
+            *result_listener << "contains non-printable character: " << testing::PrintToString(c);
             return false;
         }
     }
@@ -258,11 +274,24 @@ TEST_P(HealthAidl, getChargingPolicy) {
     ASSERT_THAT(value, IsValidEnum<BatteryChargingPolicy>());
 }
 
+class ScopedChargingPolicyRestorer {
+  public:
+    ScopedChargingPolicyRestorer(std::shared_ptr<IHealth> health) : health_(health) {}
+
+    ~ScopedChargingPolicyRestorer() {
+        if (health_) {
+            (void)health_->setChargingPolicy(BatteryChargingPolicy::DEFAULT);
+        }
+    }
+
+  private:
+    std::shared_ptr<IHealth> health_;
+};
+
 /*
- * Tests that setChargingPolicy() writes the value and compared the returned
- * value by getChargingPolicy() from interface IHealth.
+ * Tests that setChargingPolicy() with LONG_LIFE
  */
-TEST_P(HealthAidl, setChargingPolicy) {
+TEST_P(HealthAidl, setChargingPolicyLongLife) {
     int32_t version = 0;
     auto status = health->getInterfaceVersion(&version);
     ASSERT_TRUE(status.isOk()) << status;
@@ -270,10 +299,26 @@ TEST_P(HealthAidl, setChargingPolicy) {
         GTEST_SKIP() << "Support in health hal v2 for EU Ecodesign";
     }
 
-    BatteryChargingPolicy value;
+    ScopedChargingPolicyRestorer restorer(health);
 
-    /* set ChargingPolicy*/
     status = health->setChargingPolicy(BatteryChargingPolicy::LONG_LIFE);
+    ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
+}
+
+/*
+ * Tests that setChargingPolicy() with FORCE_FULL_CHARGE
+ */
+TEST_P(HealthAidl, setChargingPolicyForceFullCharge) {
+    int32_t version = 0;
+    auto status = health->getInterfaceVersion(&version);
+    ASSERT_TRUE(status.isOk()) << status;
+    if (version < 5) {
+        GTEST_SKIP() << "Support in health hal v5";
+    }
+
+    ScopedChargingPolicyRestorer restorer(health);
+
+    status = health->setChargingPolicy(BatteryChargingPolicy::FORCE_FULL_CHARGE);
     ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
 }
 
@@ -298,6 +343,24 @@ MATCHER_P(IsValidHealthData, version, "") {
     if (!ExplainMatchResult(IsValidEnum<BatteryPartStatus>(), arg.batteryPartStatus,
                             result_listener)) {
         *result_listener << " for batteryPartStatus.";
+        return false;
+    }
+    if (!ExplainMatchResult(
+                AnyOf(Eq(std::nullopt), AllOf(Optional(SizeIs(Ge(2))), IsPrintableString())),
+                arg.batteryManufacturer, result_listener)) {
+        *result_listener << " for batteryManufacturer.";
+        return false;
+    }
+
+    if (!ExplainMatchResult(
+                AnyOf(Eq(std::nullopt), AllOf(Optional(SizeIs(Ge(2))), IsPrintableString())),
+                arg.batteryModelName, result_listener)) {
+        *result_listener << " for batteryModelName.";
+        return false;
+    }
+    if (!ExplainMatchResult(AnyOf(Eq(0), Ge(2000000)), arg.batteryVoltageMinDesignUv,
+                            result_listener)) {
+        *result_listener << " for batteryVoltageMinDesignUv";
         return false;
     }
 

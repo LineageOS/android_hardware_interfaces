@@ -17,15 +17,24 @@
 package android.hardware.tv.mediaquality;
 
 import android.hardware.tv.mediaquality.AmbientBacklightSettings;
+import android.hardware.tv.mediaquality.DolbyAudioProcessing;
+import android.hardware.tv.mediaquality.DolbyAudioProcessingCapabilities;
+import android.hardware.tv.mediaquality.DtsVirtualX;
+import android.hardware.tv.mediaquality.DtsVirtualXCapabilities;
+import android.hardware.tv.mediaquality.EqualizerCapabilities;
+import android.hardware.tv.mediaquality.EqualizerDetail;
 import android.hardware.tv.mediaquality.IMediaQualityCallback;
 import android.hardware.tv.mediaquality.IPictureProfileAdjustmentListener;
 import android.hardware.tv.mediaquality.IPictureProfileChangedListener;
 import android.hardware.tv.mediaquality.ISoundProfileAdjustmentListener;
 import android.hardware.tv.mediaquality.ISoundProfileChangedListener;
+import android.hardware.tv.mediaquality.PanelTechnologyType;
 import android.hardware.tv.mediaquality.ParamCapability;
 import android.hardware.tv.mediaquality.ParameterName;
 import android.hardware.tv.mediaquality.PictureParameters;
+import android.hardware.tv.mediaquality.PictureProfile;
 import android.hardware.tv.mediaquality.SoundParameters;
+import android.hardware.tv.mediaquality.SoundProfile;
 import android.hardware.tv.mediaquality.VendorParamCapability;
 import android.hardware.tv.mediaquality.VendorParameterIdentifier;
 
@@ -219,4 +228,157 @@ interface IMediaQuality {
      * Gets vendor capability information of the given parameters.
      */
     void getVendorParamCaps(in VendorParameterIdentifier[] names, out VendorParamCapability[] caps);
+
+    /**
+     * Sets the mute color for the device.
+     *
+     * @param color The color is specified as a 32-bit ARGB integer.
+     *              For example, 0xFFFF0000 for opaque red.
+     */
+    void setMutedColor(int color);
+
+    /**
+     * Enables or disables the color mute feature.
+     *
+     * @param enable True to enable, false to disable.
+     *
+     * @return Status::ok on success
+     *         Throw UNSUPPORTED_OPERATION if this functionality is unsupport by the hardware.
+     */
+    void setColorMuteEnabled(boolean enable);
+
+    /**
+     * Gets the static equalizer capabilities of this device.
+     * The framework should call this once when it start.
+     */
+    EqualizerCapabilities getEqualizerCapabilities();
+
+    /**
+     * Gets the current equalizer settings.
+     */
+    EqualizerDetail getEqualizerSettings();
+
+    /**
+     * Sets the desired equalizer settings.
+     * The framework must ensure the bands provided in the `detail` object
+     * match the frequencies reported by `getEqualizerCapabilities`. If they do not match, an
+     * error will be returned.
+     *
+     * @return Status::ok on success
+     *         BAD_VALUE if the bands in `detail` do not match the capabilities.
+     */
+    void setEqualizerSettings(in EqualizerDetail detail);
+
+    /**
+     * Checks if a specific display panel technology is supported.
+     *
+     * @param panelTechnology The panel technology type to check.
+     * @return true if the technology is supported, false otherwise.
+     */
+    boolean isDisplayTechnologySupported(in PanelTechnologyType panelTechnology);
+
+    /**
+     * Sends the default picture profile and its ID to the HAL.
+     *
+     * @param pictureProfile The default picture profile settings.
+     * @param defaultPictureProfileId The ID for the default picture profile.
+     */
+    void sendDefaultPictureProfile(in PictureProfile pictureProfile);
+
+    /**
+     * Sends the default sound profile and its ID to the HAL.
+     *
+     * @param soundProfile The default sound profile settings.
+     * @param defaultSoundProfileId The ID for the default sound profile.
+     */
+    void sendDefaultSoundProfile(in SoundProfile soundProfile);
+
+    /**
+     * Gets the Dolby Audio Processing capabilities of this device.
+     * The framework should call this once when it start.
+     */
+    DolbyAudioProcessingCapabilities getDolbyAudioProcessingCapabilities();
+
+    /**
+     * Gets the current Dolby Audio Processing settings.
+     */
+    DolbyAudioProcessing getDolbyAudioProcessingSettings();
+
+    /**
+     * Sets the desired Dolby Audio Processing settings.
+     * The framework must ensure the settings provided in the `settings` object
+     * match the capabilities reported by `getDolbyAudioProcessingCapabilities`.
+     * @throws EX_UNSUPPORTED_OPERATION if the provided settings are not supported
+     *         by the device's capabilities.
+     */
+    void setDolbyAudioProcessingSettings(in DolbyAudioProcessing settings);
+
+    /**
+     * Gets the DTS Virtual:X capabilities of this device.
+     * The framework should call this once when it start.
+     */
+    DtsVirtualXCapabilities getDtsVirtualXCapabilities();
+
+    /**
+     * Gets the current DTS Virtual:X settings.
+     */
+    DtsVirtualX getDtsVirtualXSettings();
+
+    /**
+     * Sets the desired DTS Virtual:X settings.
+     * The framework must ensure the settings provided in the `settings` object
+     * match the capabilities reported by `getDtsVirtualXCapabilities`.
+     *
+     * @throws EX_UNSUPPORTED_OPERATION if the provided settings are not supported
+     *              by the device's capabilities.
+     */
+    void setDtsVirtualXSettings(in DtsVirtualX settings);
+
+    /**
+     * Controls the hardware-level mute state of the entire display panel.
+     *
+     * <p>When panel mute is enabled, the display output is completely driven to black
+     * at the hardware/SoC level.
+     *
+     * <p>The suppression includes the following layers:
+     * <ul>
+     *     <li>On-Screen Display (OSD)</li>
+     *     <li>System UI and navigation elements</li>
+     *     <li>Subtitles and application interfaces</li>
+     * </ul>
+     *
+     * <p><b>Typical Use Cases:</b>
+     * <ul>
+     *     <li><b>Audio-only playback modes:</b> Used for scenarios such as listening to music
+     *     with the screen off to save power.</li>
+     *     <li><b>Deep hardware-level transitions:</b> Used during complex display pipeline changes
+     *     where the entire UI needs to be suppressed to prevent visual artifacts.</li>
+     * </ul>
+     *
+     * <p><b>Important Operational Behavior:</b>
+     * <ul>
+     *     <li>This is strictly a visual suppression mechanism and does not affect,
+     *     interrupt, or suspend system audio routing or playback.</li>
+     *     <li>It is the responsibility of the caller to ensure that {@code setPanelMute(false)}
+     *     is called to restore standard display output once the transition is complete.</li>
+     * </ul>
+     *
+     * @param mute {@code true} to force the entire panel and OSD to black,
+     * {@code false} to restore standard display output.
+     * @return {@code true} if the panel mute state was successfully updated,
+     * {@code false} otherwise (e.g. during transitions).
+     */
+    boolean setPanelMute(boolean mute);
+
+    /**
+     * Retrieves the current mute state of the display panel.
+     *
+     * <p>This indicates whether the physical screen output (including both video
+     * and OSD layers) is currently being suppressed at the hardware/SoC level.
+     *
+     * @return {@code true} if the entire panel is currently blanked,
+     *         {@code false} if the display is actively rendering content.
+     * @see #setPanelMute(boolean)
+     */
+    boolean isPanelMuted();
 }

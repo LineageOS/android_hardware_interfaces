@@ -22,7 +22,17 @@
 #include <aidl/android/hardware/tv/mediaquality/BnMediaQualityCallback.h>
 #include <aidl/android/hardware/tv/mediaquality/BnPictureProfileAdjustmentListener.h>
 #include <aidl/android/hardware/tv/mediaquality/BnSoundProfileAdjustmentListener.h>
+#include <aidl/android/hardware/tv/mediaquality/CommonParamCapability.h>
+#include <aidl/android/hardware/tv/mediaquality/DolbyAudioProcessing.h>
+#include <aidl/android/hardware/tv/mediaquality/DolbyAudioProcessingCapabilities.h>
+#include <aidl/android/hardware/tv/mediaquality/DtsVirtualX.h>
+#include <aidl/android/hardware/tv/mediaquality/DtsVirtualXCapabilities.h>
+#include <aidl/android/hardware/tv/mediaquality/EqualizerBand.h>
+#include <aidl/android/hardware/tv/mediaquality/EqualizerCapabilities.h>
+#include <aidl/android/hardware/tv/mediaquality/EqualizerDetail.h>
 #include <aidl/android/hardware/tv/mediaquality/IMediaQuality.h>
+#include <aidl/android/hardware/tv/mediaquality/PanelTechnologyType.h>
+#include <aidl/android/hardware/tv/mediaquality/ParameterName.h>
 #include <aidl/android/hardware/tv/mediaquality/PictureParameter.h>
 #include <aidl/android/hardware/tv/mediaquality/PictureParameters.h>
 #include <aidl/android/hardware/tv/mediaquality/PictureProfile.h>
@@ -30,12 +40,14 @@
 #include <aidl/android/hardware/tv/mediaquality/SoundParameters.h>
 #include <aidl/android/hardware/tv/mediaquality/SoundProfile.h>
 #include <aidl/android/hardware/tv/mediaquality/StreamStatus.h>
+#include <aidl/android/hardware/tv/mediaquality/StreamStatusConfiguration.h>
 
 #include <android/binder_auto_utils.h>
 #include <android/binder_manager.h>
 #include <binder/IServiceManager.h>
 #include <binder/ProcessState.h>
 #include <log/log.h>
+#include <utils/Errors.h>
 #include <future>
 
 using aidl::android::hardware::graphics::common::PixelFormat;
@@ -45,8 +57,18 @@ using aidl::android::hardware::tv::mediaquality::AmbientBacklightSource;
 using aidl::android::hardware::tv::mediaquality::BnMediaQualityCallback;
 using aidl::android::hardware::tv::mediaquality::BnPictureProfileAdjustmentListener;
 using aidl::android::hardware::tv::mediaquality::BnSoundProfileAdjustmentListener;
+using aidl::android::hardware::tv::mediaquality::CommonParamCapability;
+using aidl::android::hardware::tv::mediaquality::DolbyAudioProcessing;
+using aidl::android::hardware::tv::mediaquality::DolbyAudioProcessingCapabilities;
+using aidl::android::hardware::tv::mediaquality::DtsVirtualX;
+using aidl::android::hardware::tv::mediaquality::DtsVirtualXCapabilities;
+using aidl::android::hardware::tv::mediaquality::EqualizerBand;
+using aidl::android::hardware::tv::mediaquality::EqualizerCapabilities;
+using aidl::android::hardware::tv::mediaquality::EqualizerDetail;
 using aidl::android::hardware::tv::mediaquality::IMediaQuality;
+using aidl::android::hardware::tv::mediaquality::PanelTechnologyType;
 using aidl::android::hardware::tv::mediaquality::ParamCapability;
+using aidl::android::hardware::tv::mediaquality::ParameterName;
 using aidl::android::hardware::tv::mediaquality::PictureParameter;
 using aidl::android::hardware::tv::mediaquality::PictureParameters;
 using aidl::android::hardware::tv::mediaquality::PictureProfile;
@@ -54,6 +76,7 @@ using aidl::android::hardware::tv::mediaquality::SoundParameter;
 using aidl::android::hardware::tv::mediaquality::SoundParameters;
 using aidl::android::hardware::tv::mediaquality::SoundProfile;
 using aidl::android::hardware::tv::mediaquality::StreamStatus;
+using aidl::android::hardware::tv::mediaquality::StreamStatusConfiguration;
 using aidl::android::hardware::tv::mediaquality::VendorParamCapability;
 using aidl::android::hardware::tv::mediaquality::VendorParameterIdentifier;
 using android::ProcessState;
@@ -459,6 +482,12 @@ void validateSoundParameter(const SoundParameter& param) {
             EXPECT_LE(value, 250);
             break;
         }
+        case SoundParameter::Tag::adVolume: {
+            ALOGD("[validateSoundParameter] validate adVolume value");
+            int value = param.get<SoundParameter::Tag::adVolume>();
+            validateParameterRange0To100(value);
+            break;
+        }
         default:
             ALOGD("Those parameters don't need to check.");
             break;
@@ -613,6 +642,28 @@ TEST_P(MediaQualityAidl, TestSendDefaultPictureParameters) {
     ASSERT_OK(mediaquality->sendDefaultPictureParameters(pictureParameters));
 }
 
+TEST_P(MediaQualityAidl, TestSetMutedColor) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 2) {
+        int32_t blue = 0xFF0000FF;
+        auto result = mediaquality->setMutedColor(blue);
+        ASSERT_TRUE(result.isOk());
+    }
+}
+
+TEST_P(MediaQualityAidl, TestSetColorMuteEnabled) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 2) {
+        auto result_enable = mediaquality->setColorMuteEnabled(true);
+        ASSERT_TRUE(result_enable.isOk());
+
+        auto result_disable = mediaquality->setColorMuteEnabled(false);
+        ASSERT_TRUE(result_disable.isOk());
+    }
+}
+
 TEST_P(MediaQualityAidl, TestSetSoundProfileAdjustmentListener) {
     std::shared_ptr<SoundProfileAdjustmentListener> listener =
             ndk::SharedRefBase::make<SoundProfileAdjustmentListener>(
@@ -689,6 +740,352 @@ TEST_P(MediaQualityAidl, TestGetAutoAqEnabled) {
 
 TEST_P(MediaQualityAidl, TestSetAutoAqEnabled) {
     ASSERT_OK(mediaquality->setAutoAqEnabled(true));
+}
+
+TEST_P(MediaQualityAidl, TestGetParamCaps) {
+    std::vector<ParameterName> paramNames;
+    paramNames.push_back(ParameterName::BRIGHTNESS);
+    std::vector<ParamCapability> caps;
+    ASSERT_OK(mediaquality->getParamCaps(paramNames, &caps));
+    ASSERT_EQ(caps.size(), 1);
+    int32_t version;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 2) {
+        EXPECT_EQ(caps[0].commonParamCapability->isMutable, true);
+    }
+}
+
+TEST_P(MediaQualityAidl, GetEqualizerCapabilities) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 2) {
+        EqualizerCapabilities capabilities;
+        ASSERT_OK(mediaquality->getEqualizerCapabilities(&capabilities));
+    } else {
+        ALOGD("GetEqualizerCapabilities skipped due to interface version %d", version);
+    }
+}
+
+TEST_P(MediaQualityAidl, GetEqualizerSettings) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 2) {
+        EqualizerDetail settings;
+        ASSERT_OK(mediaquality->getEqualizerSettings(&settings));
+    } else {
+        ALOGD("GetEqualizerSettings skipped due to interface version %d", version);
+    }
+}
+
+TEST_P(MediaQualityAidl, SetEqualizerSettings) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 2) {
+        EqualizerCapabilities capabilities;
+        ASSERT_OK(mediaquality->getEqualizerCapabilities(&capabilities));
+
+        if (capabilities.supportedFrequenciesHz.empty()) {
+            ALOGD("TestSetEqualizerSettings: No supported frequencies, skipping test.");
+            return;
+        }
+
+        EqualizerDetail testDetail;
+        testDetail.bands.resize(capabilities.supportedFrequenciesHz.size());
+        for (size_t i = 0; i < capabilities.supportedFrequenciesHz.size(); ++i) {
+            testDetail.bands[i].frequencyHz = capabilities.supportedFrequenciesHz[i];
+            testDetail.bands[i].gainDb = 0;
+            testDetail.bands[i].qFactor = 1.0f;
+        }
+
+        ASSERT_OK(mediaquality->setEqualizerSettings(testDetail));
+    } else {
+        ALOGD("SetEqualizerSettings skipped due to interface version %d", version);
+    }
+}
+
+TEST_P(MediaQualityAidl, TestSetEqualizerSettings_MismatchedBands) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 2) {
+        EqualizerCapabilities capabilities;
+        ASSERT_OK(mediaquality->getEqualizerCapabilities(&capabilities));
+
+        if (capabilities.supportedFrequenciesHz.empty()) {
+            ALOGD("TestSetEqualizerSettings_MismatchedBands: No supported frequencies, skipping "
+                  "test.");
+            return;
+        }
+
+        EqualizerDetail testDetail;
+        // Create bands that do NOT match the supported frequencies
+        testDetail.bands.resize(1);  // One band, but with an unsupported frequency
+        testDetail.bands[0].frequencyHz =
+                capabilities.supportedFrequenciesHz[0] + 1;  // Mismatched frequency
+        testDetail.bands[0].gainDb = 0;
+        testDetail.bands[0].qFactor = 1.0f;
+
+        auto result = mediaquality->setEqualizerSettings(testDetail);
+        ASSERT_FALSE(result.isOk());
+        EXPECT_EQ(result.getExceptionCode(), EX_ILLEGAL_ARGUMENT);
+    } else {
+        ALOGD("TestSetEqualizerSettings_MismatchedBands skipped due to interface version %d",
+              version);
+    }
+}
+
+TEST_P(MediaQualityAidl, TestIsDisplayTechnologySupported) {
+    int32_t version;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 2) {
+        const std::vector<PanelTechnologyType> all_features = {
+                PanelTechnologyType::OLED,
+        };
+
+        for (const auto& feature : all_features) {
+            bool supported;
+            auto result = mediaquality->isDisplayTechnologySupported(feature, &supported);
+            ASSERT_OK(result);
+        }
+    } else {
+        ALOGD("TestIsDisplayTechnologySupported skipped due to interface version %d", version);
+    }
+}
+
+TEST_P(MediaQualityAidl, TestSendDefaultPictureProfile) {
+    int32_t version;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version < 2) {
+        ALOGD("Test requires interface version 2 or higher.");
+        return;
+    }
+    PictureProfile pictureProfile;
+
+    PictureParameters pictureParameters;
+    std::vector<PictureParameter> picParams;
+
+    PictureParameter brightnessParam;
+    brightnessParam.set<PictureParameter::Tag::brightness>(0.5f);
+    picParams.push_back(brightnessParam);
+
+    PictureParameter contrastParam;
+    contrastParam.set<PictureParameter::Tag::contrast>(50);
+    picParams.push_back(contrastParam);
+
+    pictureParameters.pictureParameters = picParams;
+
+    pictureProfile.parameters = pictureParameters;
+    ASSERT_OK(mediaquality->sendDefaultPictureProfile(pictureProfile));
+}
+
+TEST_P(MediaQualityAidl, TestSendDefaultPictureProfileWithStreamStatusConfiguration) {
+    int32_t version;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version < 2) {
+        ALOGD("Test requires interface version 2 or higher.");
+        return;
+    }
+    PictureProfile pictureProfile;
+
+    // Base parameters
+    PictureParameters baseParams;
+    std::vector<PictureParameter> basePicParams;
+    PictureParameter brightnessParam;
+    brightnessParam.set<PictureParameter::Tag::brightness>(0.5f);
+    basePicParams.push_back(brightnessParam);
+    baseParams.pictureParameters = basePicParams;
+    pictureProfile.parameters = baseParams;
+
+    // StreamStatusConfiguration
+    StreamStatusConfiguration streamConfig;
+
+    // SDR Parameters
+    PictureParameters sdrParams;
+    std::vector<PictureParameter> sdrPicParams;
+    PictureParameter sdrContrast;
+    sdrContrast.set<PictureParameter::Tag::contrast>(60);
+    sdrPicParams.push_back(sdrContrast);
+    sdrParams.pictureParameters = sdrPicParams;
+    streamConfig.sdrPictureParameters = sdrParams;
+
+    // HDR10 Parameters
+    PictureParameters hdr10Params;
+    std::vector<PictureParameter> hdr10PicParams;
+    PictureParameter hdr10Contrast;
+    hdr10Contrast.set<PictureParameter::Tag::contrast>(80);
+    hdr10PicParams.push_back(hdr10Contrast);
+    hdr10Params.pictureParameters = hdr10PicParams;
+    streamConfig.hdr10PictureParameters = hdr10Params;
+
+    pictureProfile.streamStatusConfiguration = streamConfig;
+
+    ASSERT_OK(mediaquality->sendDefaultPictureProfile(pictureProfile));
+}
+
+TEST_P(MediaQualityAidl, TestSendDefaultSoundProfile) {
+    int32_t version;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version < 2) {
+        ALOGD("Test requires interface version 2 or higher.");
+        return;
+    }
+    SoundProfile soundProfile;
+    SoundParameters soundParameters;
+    std::vector<SoundParameter> soundParams;
+
+    SoundParameter balanceParam;
+    balanceParam.set<SoundParameter::Tag::balance>(50);
+    soundParams.push_back(balanceParam);
+
+    SoundParameter bassParam;
+    bassParam.set<SoundParameter::Tag::bass>(50);
+    soundParams.push_back(bassParam);
+
+    soundParameters.soundParameters = soundParams;
+
+    soundProfile.parameters = soundParameters;
+    ASSERT_OK(mediaquality->sendDefaultSoundProfile(soundProfile));
+}
+
+TEST_P(MediaQualityAidl, TestGetDolbyAudioProcessingCapabilities) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 3) {
+        DolbyAudioProcessingCapabilities capabilities;
+        ASSERT_OK(mediaquality->getDolbyAudioProcessingCapabilities(&capabilities));
+    } else {
+        ALOGD("TestGetDolbyAudioProcessingCapabilities "
+              "skipped due to interface version %d",
+              version);
+    }
+}
+
+TEST_P(MediaQualityAidl, TestGetDolbyAudioProcessingSettings) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 3) {
+        DolbyAudioProcessing settings;
+        ASSERT_OK(mediaquality->getDolbyAudioProcessingSettings(&settings));
+    } else {
+        ALOGD("TestGetDolbyAudioProcessingSettings skipped due to interface version %d", version);
+    }
+}
+
+TEST_P(MediaQualityAidl, TestSetDolbyAudioProcessingSettings) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 3) {
+        DolbyAudioProcessingCapabilities capabilities;
+        ASSERT_OK(mediaquality->getDolbyAudioProcessingCapabilities(&capabilities));
+
+        DolbyAudioProcessing testSettings;
+
+        if (!capabilities.supportedSoundModes.empty()) {
+            testSettings.soundMode = capabilities.supportedSoundModes[0];
+        } else {
+            ALOGD("TestSetDolbyAudioProcessingSettings: "
+                  "No supported sound modes reported, using default or skipping soundMode test.");
+        }
+
+        testSettings.volumeLeveler = capabilities.isVolumeLevelerSupported;
+        testSettings.surroundVirtualizer = capabilities.isSurroundVirtualizerSupported;
+        testSettings.dolbyAtmos = capabilities.isDolbyAtmosSupported;
+
+        ASSERT_OK(mediaquality->setDolbyAudioProcessingSettings(testSettings));
+    } else {
+        ALOGD("TestSetDolbyAudioProcessingSettings skipped due to interface version %d", version);
+    }
+}
+
+TEST_P(MediaQualityAidl, TestGetDtsVirtualXCapabilities) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 3) {
+        DtsVirtualXCapabilities capabilities;
+        ASSERT_OK(mediaquality->getDtsVirtualXCapabilities(&capabilities));
+    } else {
+        ALOGD("TestGetDtsVirtualXCapabilities skipped due to interface version %d", version);
+    }
+}
+
+TEST_P(MediaQualityAidl, TestGetDtsVirtualXSettings) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 3) {
+        DtsVirtualX settings;
+        ASSERT_OK(mediaquality->getDtsVirtualXSettings(&settings));
+    } else {
+        ALOGD("TestGetDtsVirtualXSettings skipped due to interface version %d", version);
+    }
+}
+
+TEST_P(MediaQualityAidl, TestSetDtsVirtualXSettings) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+    if (version >= 3) {
+        DtsVirtualXCapabilities capabilities;
+        ASSERT_OK(mediaquality->getDtsVirtualXCapabilities(&capabilities));
+
+        DtsVirtualX testSettings;
+
+        testSettings.tbHdx = capabilities.isTbHdxSupported;
+        testSettings.limiter = capabilities.isLimiterSupported;
+        testSettings.truSurroundX = capabilities.isTruSurroundXSupported;
+        testSettings.truVolumeHd = capabilities.isTruVolumeHdSupported;
+        testSettings.dialogClarity = capabilities.isDialogClaritySupported;
+        testSettings.definition = capabilities.isDefinitionSupported;
+        testSettings.height = capabilities.isHeightSupported;
+
+        ASSERT_OK(mediaquality->setDtsVirtualXSettings(testSettings));
+    } else {
+        ALOGD("TestSetDtsVirtualXSettings skipped due to interface version %d", version);
+    }
+}
+
+TEST_P(MediaQualityAidl, TestSetPanelMute) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+
+    if (version >= 3) {
+        bool result = false;
+
+        auto status_enable = mediaquality->setPanelMute(true, &result);
+        ASSERT_TRUE(status_enable.isOk());
+        EXPECT_TRUE(result);
+
+        auto status_disable = mediaquality->setPanelMute(false, &result);
+        ASSERT_TRUE(status_disable.isOk());
+        EXPECT_TRUE(result);
+    } else {
+        ALOGD("TestSetPanelMute skipped due to interface version %d", version);
+    }
+}
+
+TEST_P(MediaQualityAidl, TestIsPanelMuted) {
+    int32_t version = 0;
+    ASSERT_OK(mediaquality->getInterfaceVersion(&version));
+
+    if (version >= 3) {
+        bool expectedMute = true;
+        bool result = false;
+
+        auto result_set = mediaquality->setPanelMute(expectedMute, &result);
+        ASSERT_TRUE(result_set.isOk());
+        EXPECT_TRUE(result);
+
+        bool currentMute = false;
+        auto result_get = mediaquality->isPanelMuted(&currentMute);
+        ASSERT_TRUE(result_get.isOk());
+        EXPECT_EQ(expectedMute, currentMute);
+
+        expectedMute = false;
+        ASSERT_OK(mediaquality->setPanelMute(expectedMute, &result));
+        EXPECT_TRUE(result);
+
+        ASSERT_OK(mediaquality->isPanelMuted(&currentMute));
+        EXPECT_EQ(expectedMute, currentMute);
+    } else {
+        ALOGD("TestIsPanelMuted skipped due to interface version %d", version);
+    }
 }
 
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(MediaQualityAidl);

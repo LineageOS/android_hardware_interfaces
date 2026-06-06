@@ -17,10 +17,11 @@
 #pragma once
 
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
-#include <vector>
 
+#include <DspClipState.h>
 #include "core-impl/DriverStubImpl.h"
 #include "core-impl/Stream.h"
 
@@ -29,16 +30,24 @@ namespace aidl::android::hardware::audio::core {
 namespace offload {
 
 struct DspSimulatorState {
+    int64_t simulatePlayback(int64_t timeBeginNs, int64_t timeEndNs) REQUIRES(lock);
+
     static constexpr int64_t kSkipBufferNotifyFrames = -1;
 
-    const std::string formatEncoding;
+    const ::aidl::android::media::audio::common::AudioFormatDescription format;
     const int sampleRate;
     const int64_t earlyNotifyFrames;
     DriverCallbackInterface* callback = nullptr;  // set before starting DSP worker
     std::mutex lock;
-    std::vector<int64_t> clipFramesLeft GUARDED_BY(lock);
+    ::android::hardware::audio::common::DspClipState clips GUARDED_BY(lock);
+    int bitRatePerSecond GUARDED_BY(lock) = 0;
     int64_t bufferFramesLeft GUARDED_BY(lock) = 0;
     int64_t bufferNotifyFrames GUARDED_BY(lock) = kSkipBufferNotifyFrames;
+    StreamDescriptor::DrainMode draining GUARDED_BY(lock) =
+            StreamDescriptor::DrainMode::DRAIN_UNSPECIFIED;
+    int64_t totalFramesPlayed GUARDED_BY(lock) = 0;
+    int64_t lastReportedFrames GUARDED_BY(lock) = 0;
+    bool isClipStateNotifySent GUARDED_BY(lock) = false;
 };
 
 class DspSimulatorLogic : public ::android::hardware::audio::common::StreamLogic {
@@ -60,9 +69,20 @@ class DspSimulatorWorker
 
 }  // namespace offload
 
+struct MpegFrameState {
+    size_t bytesPending = 0;
+    // True if the frame contains actual audio samples, false if it's metadata.
+    bool isAudioFrame = false;
+    int frameSize = 0;
+    size_t totalFrameLengthBytes = 0;
+};
+
 class DriverOffloadStubImpl : public DriverStubImpl {
   public:
-    explicit DriverOffloadStubImpl(const StreamContext& context);
+    explicit DriverOffloadStubImpl(
+            const StreamContext& context,
+            const std::optional<::aidl::android::media::audio::common::AudioOffloadInfo>&
+                    offloadInfo);
     ::android::status_t init(DriverCallbackInterface* callback) override;
     ::android::status_t drain(StreamDescriptor::DrainMode drainMode) override;
     ::android::status_t flush() override;
@@ -70,22 +90,39 @@ class DriverOffloadStubImpl : public DriverStubImpl {
     ::android::status_t start() override;
     ::android::status_t transfer(void* buffer, size_t frameCount, size_t* actualFrameCount,
                                  int32_t* latencyMs) override;
+    ::android::status_t flushFromFrame(
+            ::aidl::android::media::audio::common::FlushFromFrameAccuracy accuracy,
+            int32_t position, int32_t* flushFromPosition) override;
     void shutdown() override;
+
+    ::android::status_t refinePosition(StreamDescriptor::Position* position) override;
 
   private:
     ::android::status_t startWorkerIfNeeded();
+    ::android::status_t handleApeTransfer(void* buffer, size_t frameCount, size_t* actualFrameCount)
+            REQUIRES(mState.lock);
+    ::android::status_t handleMpegTransfer(void* buffer, size_t frameCount,
+                                           size_t* actualFrameCount) REQUIRES(mState.lock);
+    ::android::status_t handlePcmTransfer(void* buffer, size_t frameCount, size_t* actualFrameCount)
+            REQUIRES(mState.lock);
+    ::android::status_t (DriverOffloadStubImpl::*mTransferHandler)(void*, size_t, size_t*);
 
     const int64_t mBufferNotifyFrames;
+    const int32_t mSafeMarginForFlushFromFrames;
     offload::DspSimulatorState mState;
-    offload::DspSimulatorWorker mDspWorker;
+    std::optional<offload::DspSimulatorWorker> mDspWorker;
     bool mDspWorkerStarted = false;
+    MpegFrameState mMpegFrameState;
+    bool mNextTransferStartsNewClip = true;
+    int64_t mPreviousTransferNs = -1;
 };
 
 class StreamOffloadStub : public StreamCommonImpl, public DriverOffloadStubImpl {
   public:
     static const std::set<std::string>& getSupportedEncodings();
 
-    StreamOffloadStub(StreamContext* context, const Metadata& metadata);
+    StreamOffloadStub(StreamContext* context, const Metadata& metadata,
+                      const ::aidl::android::media::audio::common::AudioOffloadInfo& offloadInfo);
     ~StreamOffloadStub();
 };
 

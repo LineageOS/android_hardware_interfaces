@@ -23,8 +23,10 @@
 #include <aidl/android/hardware/camera/common/Status.h>
 #include <convert.h>
 #include <linux/videodev2.h>
+#include <map>
 #include <regex>
 #include <set>
+#include <tuple>
 
 namespace android {
 namespace hardware {
@@ -35,12 +37,16 @@ namespace implementation {
 using ::aidl::android::hardware::camera::common::Status;
 
 namespace {
-// Only support MJPEG for now as it seems to be the one supports higher fps
-// Other formats to consider in the future:
-// * V4L2_PIX_FMT_YVU420 (== YV12)
-// * V4L2_PIX_FMT_YVYU (YVYU: can be converted to YV12 or other YUV420_888 formats)
-const std::array<uint32_t, /*size*/ 2> kSupportedFourCCs{
-        {V4L2_PIX_FMT_MJPEG, V4L2_PIX_FMT_Z16}};  // double braces required in C++11
+// Currently supported V4L2 formats:
+// * V4L2_PIX_FMT_MJPEG: Standard highly-compressed webcam format.
+// * V4L2_PIX_FMT_Z16: Standard 16-bit depth format.
+// * V4L2_PIX_FMT_YUV420: Standard single-planar YU12.
+// * V4L2_PIX_FMT_YUV420M: Multi-planar YU12 (e.g. used by virtio-media).
+// * V4L2_PIX_FMT_NV12: Single-planar NV12.
+// * V4L2_PIX_FMT_NV12M: Multi-planar NV12.
+const std::array<uint32_t, /*size*/ 6> kSupportedFourCCs{
+        {V4L2_PIX_FMT_MJPEG, V4L2_PIX_FMT_Z16, V4L2_PIX_FMT_YUV420, V4L2_PIX_FMT_YUV420M,
+         V4L2_PIX_FMT_NV12, V4L2_PIX_FMT_NV12M}};  // double braces required in C++11
 
 constexpr int MAX_RETRY = 5;                  // Allow retry v4l2 open failures a few times.
 constexpr int OPEN_RETRY_SLEEP_US = 100'000;  // 100ms * MAX_RETRY = 0.5 seconds
@@ -148,7 +154,7 @@ ndk::ScopedAStatus ExternalCameraDevice::open(
     }
 
     session = createSession(in_callback, mCfg, mSupportedFormats, mCroppingType,
-                            mCameraCharacteristics, mCameraId, std::move(fd));
+                            mCameraCharacteristics, mCameraId, std::move(fd), mCaptureType);
     if (session == nullptr) {
         ALOGE("%s: camera device session allocation failed", __FUNCTION__);
         return fromStatus(Status::INTERNAL_ERROR);
@@ -185,9 +191,9 @@ std::shared_ptr<ExternalCameraDeviceSession> ExternalCameraDevice::createSession
         const std::shared_ptr<ICameraDeviceCallback>& cb, const ExternalCameraConfig& cfg,
         const std::vector<SupportedV4L2Format>& sortedFormats, const CroppingType& croppingType,
         const common::V1_0::helper::CameraMetadata& chars, const std::string& cameraId,
-        unique_fd v4l2Fd) {
+        unique_fd v4l2Fd, v4l2_buf_type captureType) {
     return ndk::SharedRefBase::make<ExternalCameraDeviceSession>(
-            cb, cfg, sortedFormats, croppingType, chars, cameraId, std::move(v4l2Fd));
+            cb, cfg, sortedFormats, croppingType, chars, cameraId, std::move(v4l2Fd), captureType);
 }
 
 bool ExternalCameraDevice::isInitFailed() {
@@ -276,6 +282,8 @@ status_t ExternalCameraDevice::initCameraCharacteristics() {
         return DEAD_OBJECT;
     }
 
+    mCaptureType = getCaptureType(fd.get());
+
     status_t ret;
     ret = initDefaultCharsKeys(&mCameraCharacteristics);
     if (ret != OK) {
@@ -332,6 +340,10 @@ status_t ExternalCameraDevice::initAvailableCapabilities(
                 hasDepth = true;
                 break;
             case V4L2_PIX_FMT_MJPEG:
+            case V4L2_PIX_FMT_YUV420:
+            case V4L2_PIX_FMT_YUV420M:
+            case V4L2_PIX_FMT_NV12:
+            case V4L2_PIX_FMT_NV12M:
                 hasColor = true;
                 break;
             default:
@@ -631,22 +643,32 @@ status_t ExternalCameraDevice::initOutputCharsKeys(
         return UNKNOWN_ERROR;
     }
 
-    bool hasDepth = false;
-    bool hasColor = false;
+    std::vector<uint32_t> colorFourccs;
+    std::vector<uint32_t> depthFourccs;
 
     // For V4L2_PIX_FMT_Z16
     std::array<int, /*size*/ 1> halDepthFormats{{HAL_PIXEL_FORMAT_Y16}};
-    // For V4L2_PIX_FMT_MJPEG
+    // For Color Formats
     std::array<int, /*size*/ 3> halFormats{{HAL_PIXEL_FORMAT_BLOB, HAL_PIXEL_FORMAT_YCbCr_420_888,
                                             HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED}};
 
     for (const auto& supportedFormat : mSupportedFormats) {
         switch (supportedFormat.fourcc) {
             case V4L2_PIX_FMT_Z16:
-                hasDepth = true;
+                if (std::find(depthFourccs.begin(), depthFourccs.end(), supportedFormat.fourcc) ==
+                    depthFourccs.end()) {
+                    depthFourccs.push_back(supportedFormat.fourcc);
+                }
                 break;
             case V4L2_PIX_FMT_MJPEG:
-                hasColor = true;
+            case V4L2_PIX_FMT_YUV420:
+            case V4L2_PIX_FMT_YUV420M:
+            case V4L2_PIX_FMT_NV12:
+            case V4L2_PIX_FMT_NV12M:
+                if (std::find(colorFourccs.begin(), colorFourccs.end(), supportedFormat.fourcc) ==
+                    colorFourccs.end()) {
+                    colorFourccs.push_back(supportedFormat.fourcc);
+                }
                 break;
             default:
                 ALOGW("%s: format %c%c%c%c is not supported!", __FUNCTION__,
@@ -655,9 +677,9 @@ status_t ExternalCameraDevice::initOutputCharsKeys(
         }
     }
 
-    if (hasDepth) {
+    if (!depthFourccs.empty()) {
         status_t ret = initOutputCharsKeysByFormat(
-                metadata, V4L2_PIX_FMT_Z16, halDepthFormats,
+                metadata, depthFourccs, halDepthFormats,
                 ANDROID_DEPTH_AVAILABLE_DEPTH_STREAM_CONFIGURATIONS_OUTPUT,
                 ANDROID_DEPTH_AVAILABLE_DEPTH_STREAM_CONFIGURATIONS,
                 ANDROID_DEPTH_AVAILABLE_DEPTH_MIN_FRAME_DURATIONS,
@@ -668,9 +690,9 @@ status_t ExternalCameraDevice::initOutputCharsKeys(
             return ret;
         }
     }
-    if (hasColor) {
+    if (!colorFourccs.empty()) {
         status_t ret =
-                initOutputCharsKeysByFormat(metadata, V4L2_PIX_FMT_MJPEG, halFormats,
+                initOutputCharsKeysByFormat(metadata, colorFourccs, halFormats,
                                             ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS_OUTPUT,
                                             ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS,
                                             ANDROID_SCALER_AVAILABLE_MIN_FRAME_DURATIONS,
@@ -710,27 +732,25 @@ status_t ExternalCameraDevice::initOutputCharsKeys(
 template <size_t SIZE>
 status_t ExternalCameraDevice::initOutputCharsKeysByFormat(
         ::android::hardware::camera::common::V1_0::helper::CameraMetadata* metadata,
-        uint32_t fourcc, const std::array<int, SIZE>& halFormats, int streamConfigTag,
-        int streamConfigurationKey, int minFrameDurationKey, int stallDurationKey) {
+        const std::vector<uint32_t>& fourccs, const std::array<int, SIZE>& halFormats,
+        int streamConfigTag, int streamConfigurationKey, int minFrameDurationKey,
+        int stallDurationKey) {
     if (mSupportedFormats.empty()) {
         ALOGE("%s: Init supported format list failed", __FUNCTION__);
         return UNKNOWN_ERROR;
     }
 
-    std::vector<int32_t> streamConfigurations;
-    std::vector<int64_t> minFrameDurations;
-    std::vector<int64_t> stallDurations;
+    // The camera might support the same resolution in multiple formats (e.g. MJPEG and YUV).
+    // The Android Camera API expects a single minimum frame duration for a given size.
+    // We take the union of sizes over all supported fourccs to find the absolute minimum
+    // frame duration the hardware can achieve for each size.
+    // Key: {width, height}, Value: minFrameDuration
+    std::map<std::tuple<int32_t, int32_t>, int64_t> sizeToMinFrameDuration;
 
     for (const auto& supportedFormat : mSupportedFormats) {
-        if (supportedFormat.fourcc != fourcc) {
+        if (std::find(fourccs.begin(), fourccs.end(), supportedFormat.fourcc) == fourccs.end()) {
             // Skip 4CCs not meant for the halFormats
             continue;
-        }
-        for (const auto& format : halFormats) {
-            streamConfigurations.push_back(format);
-            streamConfigurations.push_back(supportedFormat.width);
-            streamConfigurations.push_back(supportedFormat.height);
-            streamConfigurations.push_back(streamConfigTag);
         }
 
         int64_t minFrameDuration = std::numeric_limits<int64_t>::max();
@@ -743,22 +763,41 @@ status_t ExternalCameraDevice::initOutputCharsKeysByFormat(
             }
         }
 
-        for (const auto& format : halFormats) {
-            minFrameDurations.push_back(format);
-            minFrameDurations.push_back(supportedFormat.width);
-            minFrameDurations.push_back(supportedFormat.height);
-            minFrameDurations.push_back(minFrameDuration);
+        auto size = std::make_tuple(supportedFormat.width, supportedFormat.height);
+        if (!sizeToMinFrameDuration.contains(size) ||
+            minFrameDuration < sizeToMinFrameDuration[size]) {
+            sizeToMinFrameDuration[size] = minFrameDuration;
         }
+    }
 
-        // The stall duration is 0 for non-jpeg formats. For JPEG format, stall
-        // duration can be 0 if JPEG is small. Here we choose 1 sec for JPEG.
-        // TODO: b/72261675. Maybe set this dynamically
-        for (const auto& format : halFormats) {
+    std::vector<int32_t> streamConfigurations;
+    std::vector<int64_t> minFrameDurations;
+    std::vector<int64_t> stallDurations;
+
+    for (const auto& format : halFormats) {
+        for (const auto& [size, minDuration] : sizeToMinFrameDuration) {
+            auto [width, height] = size;
+
+            // Stream Configuration
+            streamConfigurations.push_back(format);
+            streamConfigurations.push_back(width);
+            streamConfigurations.push_back(height);
+            streamConfigurations.push_back(streamConfigTag);
+
+            // Min Frame Duration
+            minFrameDurations.push_back(format);
+            minFrameDurations.push_back(width);
+            minFrameDurations.push_back(height);
+            minFrameDurations.push_back(minDuration);
+
+            // The stall duration is 0 for non-jpeg formats. For JPEG format, stall
+            // duration can be 0 if JPEG is small. Here we choose 1 sec for JPEG.
+            // TODO: b/72261675. Maybe set this dynamically
             const int64_t NS_TO_SECOND = 1E9;
             int64_t stall_duration = (format == HAL_PIXEL_FORMAT_BLOB) ? NS_TO_SECOND : 0;
             stallDurations.push_back(format);
-            stallDurations.push_back(supportedFormat.width);
-            stallDurations.push_back(supportedFormat.height);
+            stallDurations.push_back(width);
+            stallDurations.push_back(height);
             stallDurations.push_back(stall_duration);
         }
     }
@@ -881,9 +920,7 @@ std::vector<SupportedV4L2Format> ExternalCameraDevice::getCandidateSupportedForm
         const std::vector<ExternalCameraConfig::FpsLimitation>& depthFpsLimits,
         const Size& minStreamSize, bool depthEnabled) {
     std::vector<SupportedV4L2Format> outFmts;
-    struct v4l2_fmtdesc fmtdesc {
-        .index = 0, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE
-    };
+    struct v4l2_fmtdesc fmtdesc{.index = 0, .type = getCaptureType(fd)};
     int ret = 0;
     while (ret == 0) {
         ret = TEMP_FAILURE_RETRY(ioctl(fd, VIDIOC_ENUM_FMT, &fmtdesc));
@@ -939,15 +976,9 @@ std::vector<SupportedV4L2Format> ExternalCameraDevice::getCandidateSupportedForm
         }
         fmtdesc.index++;
     }
-    trimSupportedFormats(cropType, &outFmts);
-    return outFmts;
-}
 
-void ExternalCameraDevice::trimSupportedFormats(CroppingType cropType,
-                                                std::vector<SupportedV4L2Format>* pFmts) {
-    std::vector<SupportedV4L2Format>& sortedFmts = *pFmts;
     if (cropType == VERTICAL) {
-        std::sort(sortedFmts.begin(), sortedFmts.end(),
+        std::sort(outFmts.begin(), outFmts.end(),
                   [](const SupportedV4L2Format& a, const SupportedV4L2Format& b) -> bool {
                       if (a.width == b.width) {
                           return a.height < b.height;
@@ -955,7 +986,7 @@ void ExternalCameraDevice::trimSupportedFormats(CroppingType cropType,
                       return a.width < b.width;
                   });
     } else {
-        std::sort(sortedFmts.begin(), sortedFmts.end(),
+        std::sort(outFmts.begin(), outFmts.end(),
                   [](const SupportedV4L2Format& a, const SupportedV4L2Format& b) -> bool {
                       if (a.height == b.height) {
                           return a.width < b.width;
@@ -964,17 +995,17 @@ void ExternalCameraDevice::trimSupportedFormats(CroppingType cropType,
                   });
     }
 
-    if (sortedFmts.empty()) {
+    if (outFmts.empty()) {
         ALOGE("%s: input format list is empty!", __FUNCTION__);
-        return;
+        return outFmts;
     }
 
-    const auto& maxSize = sortedFmts[sortedFmts.size() - 1];
+    const auto& maxSize = outFmts.back();
     float maxSizeAr = ASPECT_RATIO(maxSize);
 
     // Remove formats that has aspect ratio not croppable from largest size
     std::vector<SupportedV4L2Format> out;
-    for (const auto& fmt : sortedFmts) {
+    for (const auto& fmt : outFmts) {
         float ar = ASPECT_RATIO(fmt);
         if (isAspectRatioClose(ar, maxSizeAr)) {
             out.push_back(fmt);
@@ -988,7 +1019,9 @@ void ExternalCameraDevice::trimSupportedFormats(CroppingType cropType,
                   maxSize.width, maxSize.height);
         }
     }
-    sortedFmts = out;
+    outFmts = out;
+
+    return outFmts;
 }
 
 binder_status_t ExternalCameraDevice::dump(int fd, const char** args, uint32_t numArgs) {

@@ -21,10 +21,7 @@
 extern crate alloc;
 
 use kmr_common::crypto;
-use kmr_crypto_boring::{
-    aes::BoringAes, aes_cmac::BoringAesCmac, des::BoringDes, ec::BoringEc, eq::BoringEq,
-    hmac::BoringHmac, rng::BoringRng, rsa::BoringRsa, sha256::BoringSha256,
-};
+use kmr_crypto_boring::rng::BoringRng;
 use kmr_ta::device::{
     BootloaderDone, CsrSigningAlgorithm, Implementation, TrustedPresenceUnsupported,
 };
@@ -43,25 +40,21 @@ pub mod soft;
 pub fn boringssl_crypto_impls() -> crypto::Implementation {
     let rng = BoringRng;
     let clock = clock::StdClock::new();
-    let rsa = BoringRsa::default();
-    let ec = BoringEc::default();
-    crypto::Implementation {
-        rng: Box::new(rng),
-        clock: Some(Box::new(clock)),
-        compare: Box::new(BoringEq),
-        aes: Box::new(BoringAes),
-        des: Box::new(BoringDes),
-        hmac: Box::new(BoringHmac),
-        rsa: Box::new(rsa),
-        ec: Box::new(ec),
-        ckdf: Box::new(BoringAesCmac),
-        hkdf: Box::new(BoringHmac),
-        sha256: Box::new(BoringSha256),
-    }
+    kmr_crypto_boring::implementation(Box::new(rng), Box::new(clock))
 }
 
-/// Build a [`kmr_ta::KeyMintTa`] instance for nonsecure use.
+/// Build a [`kmr_ta::KeyMintTa`] instance for non-secure use.
 pub fn build_ta() -> kmr_ta::KeyMintTa {
+    let rpc_sign_algo = CsrSigningAlgorithm::EdDSA;
+    build_ta_with(Box::new(soft::RpcArtifacts::new(
+        soft::Derive::default(),
+        rpc_sign_algo,
+    )))
+}
+
+/// Build a [`kmr_ta::KeyMintTa`] instance for non-secure use, including some specified trait
+/// implementations.
+pub fn build_ta_with(rpc: Box<dyn kmr_ta::device::RetrieveRpcArtifacts>) -> kmr_ta::KeyMintTa {
     info!("Building NON-SECURE KeyMint Rust TA");
     let hw_info = HardwareInfo {
         version_number: 1,
@@ -70,7 +63,6 @@ pub fn build_ta() -> kmr_ta::KeyMintTa {
         author_name: "Google",
         unique_id: "NON-SECURE KeyMint TA",
     };
-    let rpc_sign_algo = CsrSigningAlgorithm::EdDSA;
     let rpc_info_v3 = RpcInfoV3 {
         author_name: "Google",
         unique_id: "NON-SECURE KeyMint TA",
@@ -78,15 +70,11 @@ pub fn build_ta() -> kmr_ta::KeyMintTa {
         supported_num_of_keys_in_csr: MINIMUM_SUPPORTED_KEYS_IN_CSR,
     };
 
-    let sign_info = attest::CertSignInfo::new();
     let keys: Box<dyn kmr_ta::device::RetrieveKeyMaterial> = Box::new(soft::Keys);
-    let rpc: Box<dyn kmr_ta::device::RetrieveRpcArtifacts> = Box::new(soft::RpcArtifacts::new(
-        soft::Derive::default(),
-        rpc_sign_algo,
-    ));
     let dev = Implementation {
         keys,
-        sign_info: Some(Box::new(sign_info)),
+        // Act as an RKP-only device that has no batch attestation keys.
+        sign_info: None,
         // HAL populates attestation IDs from properties.
         attest_ids: None,
         sdd_mgr: None,
@@ -100,10 +88,5 @@ pub fn build_ta() -> kmr_ta::KeyMintTa {
         legacy_key: None,
         rpc,
     };
-    KeyMintTa::new(
-        hw_info,
-        RpcInfo::V3(rpc_info_v3),
-        boringssl_crypto_impls(),
-        dev,
-    )
+    KeyMintTa::new(hw_info, RpcInfo::V3(rpc_info_v3), boringssl_crypto_impls(), dev)
 }

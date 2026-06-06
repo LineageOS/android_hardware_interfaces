@@ -22,11 +22,14 @@
 #include <aidl/android/hardware/wifi/BnWifi.h>
 #include <aidl/android/hardware/wifi/BnWifiNanIfaceEventCallback.h>
 #include <aidl/android/hardware/wifi/NanBandIndex.h>
+#include <aidl/android/hardware/wifi/NanPeriodicRangingInterval.h>
 #include <android-base/logging.h>
 #include <android/binder_manager.h>
 #include <android/binder_status.h>
 #include <binder/IServiceManager.h>
 #include <binder/ProcessState.h>
+#include <cutils/properties.h>
+#include <gtest/gtest.h>
 
 #include "wifi_aidl_test_utils.h"
 
@@ -51,6 +54,7 @@ using aidl::android::hardware::wifi::NanMatchAlg;
 using aidl::android::hardware::wifi::NanMatchInd;
 using aidl::android::hardware::wifi::NanPairingConfirmInd;
 using aidl::android::hardware::wifi::NanPairingRequestInd;
+using aidl::android::hardware::wifi::NanPeriodicRangingInterval;
 using aidl::android::hardware::wifi::NanPublishRequest;
 using aidl::android::hardware::wifi::NanPublishType;
 using aidl::android::hardware::wifi::NanRespondToDataPathIndicationRequest;
@@ -66,13 +70,49 @@ using aidl::android::hardware::wifi::RttResult;
 
 namespace {
 const auto& kTestVendorDataOptional = generateOuiKeyedDataListOptional(5);
+static bool sWifiFrameworkDisabledByTest = false;
+
+bool isEssentialTierDevice() {
+    char is_essential_tier[PROP_VALUE_MAX];
+    property_get("ro.soc.et", is_essential_tier, "false");
+    return strcmp(is_essential_tier, "true") == 0;
+}
 }
 
 class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
   public:
     void SetUp() override {
-        if (!::testing::deviceSupportsFeature("android.hardware.wifi.aware"))
-            GTEST_SKIP() << "Skipping this test since NAN is not supported.";
+        is_ax_supported_ = ::testing::checkSubstringInCommandOutput(
+                "/system/bin/cmd wifi get-device-wiphy-capabilities wlan0",
+                "80211axSupported=true");
+        bool is_nan_supported = ::testing::deviceSupportsFeature("android.hardware.wifi.aware");
+        is_vsr_required_ = get_vsr_api_level() >= 202604;
+
+        bool is_emulator = isEmulator();
+        bool is_tv_device = isTvDevice();
+        bool is_pc_device = isPcDevice();
+        bool is_wearable_device = isWearableDevice();
+        bool is_enterprise_device =
+                testing::deviceSupportsFeature("com.google.android.feature.ENTERPRISE_DEVICE");
+        bool is_essential_tier_device = isEssentialTierDevice();
+
+        // Determine if the device falls under a category where NAN support is not strictly required
+        // or if the VSR level doesn't mandate it.
+        bool can_skip_if_nan_unsupported = is_emulator || is_tv_device || is_wearable_device ||
+                                           is_enterprise_device || is_essential_tier_device ||
+                                           is_pc_device || !is_vsr_required_;
+
+        if (can_skip_if_nan_unsupported && !is_nan_supported) {
+            GTEST_SKIP() << "Skipping test because device does not support Aware on this device "
+                            "type or VSR level.";
+        }
+
+        // NAN is not mandatory for devices that do not support IEEE 802.11ax.
+        if (!is_ax_supported_ && !is_nan_supported) {
+            GTEST_SKIP() << "Skipping this test since NAN is not mandatory for non-AX device";
+        }
+
+        ASSERT_TRUE(is_nan_supported);
         stopWifiService(getInstanceName());
 
         wifi_nan_iface_ = getWifiNanIface(getInstanceName());
@@ -84,6 +124,87 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
     }
 
     void TearDown() override { stopWifiService(getInstanceName()); }
+
+    // Runs at the beginning of the test suite.
+    static void SetUpTestSuite() {
+        if (isWifiFrameworkEnabled()) {
+            LOG(INFO) << "Disabling the Wifi framework for testing";
+            setWifiFrameworkEnabled(false);
+            sleep(2);
+            sWifiFrameworkDisabledByTest = true;
+        }
+    }
+
+    // Runs at the end of the test suite.
+    static void TearDownTestSuite() {
+        if (sWifiFrameworkDisabledByTest) {
+            LOG(INFO) << "Re-enabling the Wifi framework after testing";
+            setWifiFrameworkEnabled(true);
+        }
+    }
+
+    bool isTvDevice() {
+        return testing::deviceSupportsFeature("android.software.leanback") ||
+               testing::deviceSupportsFeature("android.hardware.type.television");
+    }
+
+    bool isWearableDevice() {
+        return testing::deviceSupportsFeature("android.hardware.type.watch");
+    }
+
+    bool isPcDevice() { return testing::deviceSupportsFeature("android.hardware.type.pc"); }
+
+    bool isEmulator() {
+        if (property_get_bool("ro.boot.qemu", false)) {
+            return true;
+        }
+        char device[PROP_VALUE_MAX];
+        char model[PROP_VALUE_MAX];
+        char name[PROP_VALUE_MAX];
+        char hardware[PROP_VALUE_MAX];
+
+        property_get("ro.product.device", device, "");
+        property_get("ro.product.model", model, "");
+        property_get("ro.product.name", name, "");
+        property_get("ro.hardware", hardware, "");
+
+        std::string deviceStr(device);
+        std::string modelStr(model);
+        std::string nameStr(name);
+        std::string hardwareStr(hardware);
+
+        return deviceStr.rfind("vsoc_", 0) == 0 || modelStr.rfind("Cuttlefish ", 0) == 0 ||
+               nameStr.rfind("cf_", 0) == 0 || nameStr.rfind("aosp_cf_", 0) == 0 ||
+               hardwareStr.find("goldfish") != std::string::npos ||
+               hardwareStr.find("ranchu") != std::string::npos ||
+               hardwareStr.find("cutf_cvm") != std::string::npos ||
+               hardwareStr.find("starfish") != std::string::npos;
+    }
+
+    int get_vsr_api_level() {
+        int vendor_api_level = property_get_int32("ro.vendor.api_level", -1);
+        if (vendor_api_level != -1) {
+            return vendor_api_level;
+        }
+
+        // Android S and older devices do not define ro.vendor.api_level
+        vendor_api_level = property_get_int32("ro.board.api_level", -1);
+        if (vendor_api_level == -1) {
+            vendor_api_level = property_get_int32("ro.board.first_api_level", -1);
+        }
+
+        int product_api_level = property_get_int32("ro.product.first_api_level", -1);
+        if (product_api_level == -1) {
+            product_api_level = property_get_int32("ro.build.version.sdk", -1);
+            EXPECT_NE(product_api_level, -1) << "Could not find ro.build.version.sdk";
+        }
+
+        // VSR API level is the minimum of vendor_api_level and product_api_level.
+        if (vendor_api_level == -1 || vendor_api_level > product_api_level) {
+            return product_api_level;
+        }
+        return vendor_api_level;
+    }
 
     enum CallbackType {
         INVALID = 0,
@@ -439,6 +560,9 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
     NanBootstrappingConfirmInd nan_bootstrapping_confirm_ind_;
     NanSuspensionModeChangeInd nan_suspension_mode_change_ind_;
 
+    bool is_vsr_required_;
+    bool is_ax_supported_;
+
     static NanEnableRequest createNanConfigRequest() {
         NanBandSpecificConfig config24 = {};
         config24.rssiClose = 60;
@@ -633,6 +757,41 @@ TEST_P(WifiNanIfaceAidlTest, NotifyCapabilitiesResponse) {
     EXPECT_GT(capabilities_.maxQueuedTransmitFollowupMsgs, 0);
     EXPECT_GT(capabilities_.maxSubscribeInterfaceAddresses, 0);
     EXPECT_NE(static_cast<int32_t>(capabilities_.supportedCipherSuites), 0);
+    if (interface_version_ >= 5 && is_vsr_required_ && is_ax_supported_) {
+        EXPECT_TRUE(capabilities_.supportsPairing);
+    }
+}
+
+/*
+ * ValidatePeriodicRangingIntervals
+ *
+ * Ensure that if the device supports periodic ranging, it correctly reports the supported
+ * ranging intervals.
+ */
+TEST_P(WifiNanIfaceAidlTest, ValidatePeriodicRangingIntervals) {
+    if (interface_version_ < 5) {
+        GTEST_SKIP() << "Skipping test, interface version is less than 5";
+    }
+    uint16_t inputCmdId = 10;
+    callback_event_bitmap_ = 0;
+    EXPECT_TRUE(wifi_nan_iface_->getCapabilitiesRequest(inputCmdId).isOk());
+
+    // Wait for a callback.
+    ASSERT_EQ(std::cv_status::no_timeout, wait(NOTIFY_CAPABILITIES_RESPONSE));
+    ASSERT_TRUE(receivedCallback(NOTIFY_CAPABILITIES_RESPONSE));
+    ASSERT_EQ(id_, inputCmdId);
+    ASSERT_EQ(status_.status, NanStatusCode::SUCCESS);
+
+    if (capabilities_.supportsPeriodicRanging) {
+        int32_t valid_intervals_mask = 0;
+        for (const auto& interval : ndk::internal::enum_values<
+                     aidl::android::hardware::wifi::NanPeriodicRangingInterval>) {
+            valid_intervals_mask |= static_cast<int32_t>(interval);
+        }
+
+        EXPECT_NE(capabilities_.supportedPeriodicRangingIntervals, 0);
+        EXPECT_EQ(capabilities_.supportedPeriodicRangingIntervals & ~valid_intervals_mask, 0);
+    }
 }
 
 /*
@@ -861,11 +1020,27 @@ TEST_P(WifiNanIfaceAidlTest, StartSuspendResumeOnPublishRequest) {
     ASSERT_TRUE(receivedCallback(NOTIFY_START_PUBLISH_RESPONSE));
     ASSERT_EQ(id_, inputCmdId + 2);
     ASSERT_EQ(status_.status, NanStatusCode::SUCCESS);
-    // Without NDP, suspend and resume should fail.
+    // Without NDP, suspend and resume should fail. Either sync return or async
+    // callback with failure status.
+    callback_event_bitmap_ = 0;
     status = wifi_nan_iface_->suspendRequest(inputCmdId + 3, session_id_);
-    ASSERT_FALSE(status.isOk());
+    if (status.isOk()) {
+      // If status is Ok, wait for the failure callback.
+      ASSERT_EQ(std::cv_status::no_timeout, wait(NOTIFY_SUSPEND_RESPONSE));
+      ASSERT_TRUE(receivedCallback(NOTIFY_SUSPEND_RESPONSE));
+      ASSERT_EQ(id_, inputCmdId + 3);
+      ASSERT_NE(status_.status, NanStatusCode::SUCCESS);
+    }
+
+    callback_event_bitmap_ = 0;
     status = wifi_nan_iface_->resumeRequest(inputCmdId + 4, session_id_);
-    ASSERT_FALSE(status.isOk());
+    if (status.isOk()) {
+      // If status is Ok, wait for the failure callback.
+      ASSERT_EQ(std::cv_status::no_timeout, wait(NOTIFY_RESUME_RESPONSE));
+      ASSERT_TRUE(receivedCallback(NOTIFY_RESUME_RESPONSE));
+      ASSERT_EQ(id_, inputCmdId + 4);
+      ASSERT_NE(status_.status, NanStatusCode::SUCCESS);
+    }
 }
 
 /*
@@ -915,11 +1090,27 @@ TEST_P(WifiNanIfaceAidlTest, StartSuspendResumeOnSubscribeRequest) {
     ASSERT_TRUE(receivedCallback(NOTIFY_START_SUBSCRIBE_RESPONSE));
     ASSERT_EQ(id_, inputCmdId + 2);
     ASSERT_EQ(status_.status, NanStatusCode::SUCCESS);
-    // Without NDP, suspend and resume should fail.
+    // Without NDP, suspend and resume should fail. Either sync return or async
+    // callback with failure status.
+    callback_event_bitmap_ = 0;
     status = wifi_nan_iface_->suspendRequest(inputCmdId + 3, session_id_);
-    ASSERT_FALSE(status.isOk());
+    if (status.isOk()) {
+      // If status is Ok, wait for the failure callback.
+      ASSERT_EQ(std::cv_status::no_timeout, wait(NOTIFY_SUSPEND_RESPONSE));
+      ASSERT_TRUE(receivedCallback(NOTIFY_SUSPEND_RESPONSE));
+      ASSERT_EQ(id_, inputCmdId + 3);
+      ASSERT_NE(status_.status, NanStatusCode::SUCCESS);
+    }
+
+    callback_event_bitmap_ = 0;
     status = wifi_nan_iface_->resumeRequest(inputCmdId + 4, session_id_);
-    ASSERT_FALSE(status.isOk());
+    if (status.isOk()) {
+      // If status is Ok, wait for the failure callback.
+      ASSERT_EQ(std::cv_status::no_timeout, wait(NOTIFY_RESUME_RESPONSE));
+      ASSERT_TRUE(receivedCallback(NOTIFY_RESUME_RESPONSE));
+      ASSERT_EQ(id_, inputCmdId + 4);
+      ASSERT_NE(status_.status, NanStatusCode::SUCCESS);
+    }
 }
 
 /*

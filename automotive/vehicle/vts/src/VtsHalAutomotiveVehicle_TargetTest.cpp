@@ -1038,6 +1038,49 @@ TEST_P(VtsHalAutomotiveVehicleTargetTest, testGetSupportedValuesLists) {
     }
 }
 
+TEST_P(VtsHalAutomotiveVehicleTargetTest, verifySupportCustomizeVendorPermission) {
+    int32_t propId = toInt(VehicleProperty::SUPPORT_CUSTOMIZE_VENDOR_PERMISSION);
+    if (!checkIsSupported(propId)) {
+        GTEST_SKIP() << "SUPPORT_CUSTOMIZE_VENDOR_PERMISSION is not supported, skip test";
+    }
+
+    auto result = mVhalClient->getPropConfigs({propId});
+    ASSERT_TRUE(result.ok()) << "Failed to get config for SUPPORT_CUSTOMIZE_VENDOR_PERMISSION";
+    ASSERT_EQ(result.value().size(), 1u)
+            << "Expect 1 config for SUPPORT_CUSTOMIZE_VENDOR_PERMISSION";
+
+    const auto& config = result.value()[0];
+    const std::vector<int32_t>& configArray = config->getConfigArray();
+
+    EXPECT_NE(configArray.size(), 0u) << "Config array must not be empty";
+    EXPECT_EQ(configArray.size() % 3, 0u) << "Config array length must be a multiple of 3";
+
+    auto isValidVendorPermission = [](int32_t permission) -> bool {
+        using ::aidl::android::hardware::automotive::vehicle::VehicleVendorPermission;
+        for (const auto& v : ::ndk::enum_range<VehicleVendorPermission>()) {
+            if (toInt(v) == permission) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    for (size_t i = 0; i < configArray.size(); i += 3) {
+        int32_t vendorPropId = configArray[i];
+        int32_t readPermission = configArray[i + 1];
+        int32_t writePermission = configArray[i + 2];
+
+        EXPECT_FALSE(isSystemProp(vendorPropId))
+                << "Property ID in config array must not be a system property: " << vendorPropId;
+        EXPECT_TRUE(isValidVendorPermission(readPermission))
+                << "Invalid read permission: " << readPermission
+                << ", for vendor prop id: " << vendorPropId;
+        EXPECT_TRUE(isValidVendorPermission(writePermission))
+                << "Invalid write permission: " << writePermission
+                << ", for vendor prop id: " << vendorPropId;
+    }
+}
+
 void verifyPropertyConfigMinMaxValue(const IHalPropConfig* config,
                                      VehiclePropertyType propertyType) {
     for (const auto& areaConfig : config->getAreaConfigs()) {

@@ -14,27 +14,27 @@
  * limitations under the License.
  */
 
+#pragma once
+
 #include <string>
 #include <vector>
 
 #include "bluetooth_hal/config/config_loader.h"
 #include "bluetooth_hal/hal_packet.h"
 
-namespace bluetooth_hal {
-namespace config {
+namespace bluetooth_hal::config {
 
 class CsConfigLoader : public ConfigLoader {
- public:
-  virtual ~CsConfigLoader() = default;
+  public:
+    virtual ~CsConfigLoader() = default;
 
-  virtual bool LoadConfig() override = 0;
-  virtual std::string DumpConfigToString() const override = 0;
+    virtual bool LoadConfig() override = 0;
+    virtual std::string DumpConfigToString() const override = 0;
 
-  virtual const std::vector<::bluetooth_hal::hci::HalPacket>&
-  GetCsCalibrationCommands() const = 0;
+    virtual const std::vector<::bluetooth_hal::hci::HalPacket>& GetCsCalibrationCommands()
+            const = 0;
 
-  static CsConfigLoader& GetLoader();
+    static CsConfigLoader& GetLoader();
 };
 
-}  // namespace config
-}  // namespace bluetooth_hal
+}  // namespace bluetooth_hal::config

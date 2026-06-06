@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -29,75 +30,82 @@
 #include "aidl/android/hardware/bluetooth/ranging/IBluetoothChannelSoundingSessionCallback.h"
 #include "aidl/android/hardware/bluetooth/ranging/SessionType.h"
 #include "aidl/android/hardware/bluetooth/ranging/VendorSpecificData.h"
+#include "bluetooth_hal/extensions/cs/bluetooth_channel_sounding_util.h"
 #include "bluetooth_hal/hal_packet.h"
 #include "bluetooth_hal/hci_monitor.h"
 #include "bluetooth_hal/hci_router_client.h"
 
-namespace bluetooth_hal {
-namespace extensions {
-namespace cs {
+namespace bluetooth_hal::extensions::cs {
 
-class BluetoothChannelSoundingHandler
-    : public ::bluetooth_hal::hci::HciRouterClient {
- public:
-  struct SessionTracker {
-    ::aidl::android::hardware::bluetooth::ranging::
-        BluetoothChannelSoundingParameters parameters;
-    uint16_t cur_procedure_counter{0xffff};
-    bool is_fake_notification_enabled{false};
-  };
+class BluetoothChannelSoundingHandler : public ::bluetooth_hal::hci::HciRouterClient {
+  public:
+    struct SessionTracker {
+        ::aidl::android::hardware::bluetooth::ranging::BluetoothChannelSoundingParameters
+                parameters;
+        uint16_t cur_procedure_counter{0xffff};
+        bool is_fake_notification_enabled{false};
+    };
 
-  BluetoothChannelSoundingHandler();
-  ~BluetoothChannelSoundingHandler();
+    BluetoothChannelSoundingHandler();
+    ~BluetoothChannelSoundingHandler();
 
-  bool GetVendorSpecificData(
-      std::optional<std::vector<std::optional<
-          ::aidl::android::hardware::bluetooth::ranging::VendorSpecificData>>>*
-          return_value);
-  bool GetSupportedSessionTypes(
-      std::optional<std::vector<
-          ::aidl::android::hardware::bluetooth::ranging::SessionType>>*
-          return_value);
-  bool GetMaxSupportedCsSecurityLevel(
-      ::aidl::android::hardware::bluetooth::ranging::CsSecurityLevel*
-          return_value);
-  bool OpenSession(
-      const ::aidl::android::hardware::bluetooth::ranging::
-          BluetoothChannelSoundingParameters& in_params,
-      const std::shared_ptr<::aidl::android::hardware::bluetooth::ranging::
-                                IBluetoothChannelSoundingSessionCallback>&
-          in_callback,
-      std::shared_ptr<::aidl::android::hardware::bluetooth::ranging::
-                          IBluetoothChannelSoundingSession>* return_value);
+    bool GetVendorSpecificData(
+            std::optional<std::vector<std::optional<
+                    ::aidl::android::hardware::bluetooth::ranging::VendorSpecificData>>>*
+                    return_value);
+    bool GetSupportedSessionTypes(
+            std::optional<std::vector<::aidl::android::hardware::bluetooth::ranging::SessionType>>*
+                    return_value);
+    bool GetMaxSupportedCsSecurityLevel(
+            ::aidl::android::hardware::bluetooth::ranging::CsSecurityLevel* return_value);
+    bool GetSupportedCsSecurityLevels(
+            std::vector<::aidl::android::hardware::bluetooth::ranging::CsSecurityLevel>*
+                    return_value);
+    bool OpenSession(
+            const ::aidl::android::hardware::bluetooth::ranging::BluetoothChannelSoundingParameters&
+                    in_params,
+            const std::shared_ptr<::aidl::android::hardware::bluetooth::ranging::
+                                          IBluetoothChannelSoundingSessionCallback>& in_callback,
+            std::shared_ptr<::aidl::android::hardware::bluetooth::ranging::
+                                    IBluetoothChannelSoundingSession>* return_value);
 
- protected:
-  void OnBluetoothChipReady() override {};
-  void OnBluetoothChipClosed() override {};
-  void OnBluetoothEnabled() override {};
-  void OnBluetoothDisabled() override {};
-  void OnCommandCallback(
-      const ::bluetooth_hal::hci::HalPacket& packet) override;
-  void OnMonitorPacketCallback(
-      ::bluetooth_hal::hci::MonitorMode mode,
-      const ::bluetooth_hal::hci::HalPacket& packet) override;
+    static void SetCsVendorSpecificDataMask(uint32_t mask);
 
-  std::optional<std::reference_wrapper<SessionTracker>> GetTracker(
-      uint16_t connection_handle);
+  protected:
+    void OnBluetoothChipReady() override {};
+    void OnBluetoothChipClosed() override {};
+    void OnBluetoothEnabled() override;
+    void OnBluetoothDisabled() override;
+    void OnCommandCallback(const ::bluetooth_hal::hci::HalPacket& packet) override;
+    void OnMonitorPacketCallback(::bluetooth_hal::hci::MonitorMode mode,
+                                 const ::bluetooth_hal::hci::HalPacket& packet) override;
 
- private:
-  void HandleCsSubevent(const ::bluetooth_hal::hci::HalPacket& packet);
-  void HandleCsProcedureEnableCompleteEvent(
-      const ::bluetooth_hal::hci::HalPacket& packet);
+    std::optional<std::reference_wrapper<SessionTracker>> GetTracker(uint16_t connection_handle);
 
-  ::bluetooth_hal::hci::HciBleMetaEventMonitor cs_data_subevent_monitor_;
-  ::bluetooth_hal::hci::HciBleMetaEventMonitor
-      cs_procedure_enable_subevent_monitor_;
+  private:
+    void HandleVendorSpecificReply(
+            uint32_t connection_handle,
+            const std::optional<std::vector<std::optional<
+                    ::aidl::android::hardware::bluetooth::ranging::VendorSpecificData>>>
+                    vendor_specific_data,
+            const std::shared_ptr<::aidl::android::hardware::bluetooth::ranging::
+                                          IBluetoothChannelSoundingSessionCallback>
+                    callback);
 
-  std::vector<uint8_t> local_capabilities_;
+    void HandleCsSubevent(const ::bluetooth_hal::hci::HalPacket& packet);
+    void HandleCsProcedureEnableCompleteEvent(const ::bluetooth_hal::hci::HalPacket& packet);
+    bool IsFeatureSupported(CsFeature feature);
 
-  std::unordered_map<uint16_t, SessionTracker> session_trackers_;
+    ::bluetooth_hal::hci::HciBleMetaEventMonitor cs_data_subevent_monitor_;
+    ::bluetooth_hal::hci::HciBleMetaEventMonitor cs_procedure_enable_subevent_monitor_;
+
+    std::vector<uint8_t> local_capabilities_;
+
+    inline static uint32_t cs_vendor_specific_data_mask_{0xFFFFFFFF};
+
+    std::unordered_map<uint16_t, SessionTracker> session_trackers_;
+
+    std::mutex local_cap_mtx_;
 };
 
-}  // namespace cs
-}  // namespace extensions
-}  // namespace bluetooth_hal
+}  // namespace bluetooth_hal::extensions::cs

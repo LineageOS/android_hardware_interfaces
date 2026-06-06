@@ -141,10 +141,9 @@ class PowerAidl : public testing::TestWithParam<std::string> {
         power = IPower::fromBinder(ndk::SpAIBinder(binder));
         auto status = power->getInterfaceVersion(&mServiceVersion);
         ASSERT_TRUE(status.isOk());
-        if (mServiceVersion >= 2) {
-            status = power->createHintSession(getpid(), getuid(), kSelfTids, 16666666L, &mSession);
-            mSessionSupport = status.isOk();
-        }
+        ASSERT_GE(mServiceVersion, 2) << "Power HAL version must be at least 2";
+        status = power->createHintSession(getpid(), getuid(), kSelfTids, 16666666L, &mSession);
+        mSessionSupport = status.isOk();
         if (mServiceVersion >= 6) {
             mSupportInfo = std::make_optional<SupportInfo>();
             ASSERT_TRUE(power->getSupportInfo(&(*mSupportInfo)).isOk());
@@ -162,9 +161,6 @@ class HintSessionAidl : public PowerAidl {
   public:
     virtual void SetUp() override {
         PowerAidl::SetUp();
-        if (mServiceVersion < 2) {
-            GTEST_SKIP() << "DEVICE not launching with Power V2 and beyond.";
-        }
         if (!mSessionSupport) {
             GTEST_SKIP() << "DEVICE not support Hint Session.";
         }
@@ -278,9 +274,6 @@ TEST_P(PowerAidl, getHintSessionPreferredRate) {
     if (!mSessionSupport) {
         GTEST_SKIP() << "DEVICE not support Hint Session.";
     }
-    if (mServiceVersion < 2) {
-        GTEST_SKIP() << "DEVICE not launching with Power V2 and beyond.";
-    }
 
     int64_t rate = -1;
     ASSERT_TRUE(power->getHintSessionPreferredRate(&rate).isOk());
@@ -352,8 +345,12 @@ TEST_P(PowerAidl, getGpuHeadroom) {
 }
 
 // FIXED_PERFORMANCE mode is required for all devices which ship on Android 11
-// or later
+// or later, other than Wear devices (see b/489422865).
 TEST_P(PowerAidl, hasFixedPerformance) {
+    if (::android::base::GetProperty("ro.build.characteristics", "").find("watch") !=
+        std::string::npos) {
+        GTEST_SKIP() << "Skipping hasFixedPerformance on Wear devices.";
+    }
     bool supported;
     ASSERT_TRUE(power->isModeSupported(Mode::FIXED_PERFORMANCE, &supported).isOk());
     ASSERT_TRUE(supported);

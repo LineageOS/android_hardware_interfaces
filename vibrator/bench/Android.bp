@@ -29,7 +29,7 @@ cc_benchmark {
         "benchmark.cpp",
     ],
     shared_libs: [
-        "android.hardware.vibrator-V3-ndk",
+        "android.hardware.vibrator-V5-ndk",
         "libbinder_ndk",
         "libutils",
     ],

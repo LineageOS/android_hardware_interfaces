@@ -14,30 +14,33 @@
  * limitations under the License.
  */
 
-#include <memory>
+#pragma once
+
+#include <cstdint>
 
 #include "bluetooth_hal/chip/chip_provisioner_interface.h"
 #include "bluetooth_hal/extensions/cs/bluetooth_channel_sounding_distance_estimator_interface.h"
-#include "bluetooth_hal/transport/transport_interface.h"
+#include "bluetooth_hal/transport/transport_factory.h"
 
 namespace bluetooth_hal {
 
 class BluetoothHal {
- public:
-  static BluetoothHal& GetHal();
-  bool RegisterVendorTransport(
-      std::unique_ptr<::bluetooth_hal::transport::TransportInterface>
-          transport);
-  void RegisterVendorChipProvisioner(
-      ::bluetooth_hal::chip::ChipProvisionerInterface::FactoryFn factory);
-  void RegisterVendorChannelSoundingDistanceEstimator(
-      ::bluetooth_hal::extensions::cs::
-          ChannelSoundingDistanceEstimatorInterface::FactoryFn factory);
-  void Start();
-  void StartOffloadHal();
+  public:
+    static BluetoothHal& GetHal();
+    bool RegisterVendorTransport(::bluetooth_hal::transport::TransportType type,
+                                 ::bluetooth_hal::transport::TransportFactory::FactoryFn factory);
+    void RegisterVendorChipProvisioner(
+            ::bluetooth_hal::chip::ChipProvisionerInterface::FactoryFn factory);
+    void RegisterVendorChannelSoundingDistanceEstimator(
+            ::bluetooth_hal::extensions::cs::ChannelSoundingDistanceEstimatorInterface::FactoryFn
+                    factory);
+    void SetCsVendorSpecificDataMask(uint32_t mask);
+    void Start();
+    void StartOffloadHal();
 
- private:
-  void StartExtensions();
+  private:
+    void StartHalClients();
+    void StartExtensions();
 };
 
 }  // namespace bluetooth_hal

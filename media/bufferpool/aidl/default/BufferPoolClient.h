@@ -59,6 +59,10 @@ private:
 
     bool isLocal();
 
+    void setKey(uint32_t key);
+
+    uint32_t getKey();
+
     bool isActive(int64_t *lastTransactionMs, bool clearCache);
 
     ConnectionId getConnectionId();
@@ -84,8 +88,19 @@ private:
                           TransactionId *transactionId,
                           int64_t *timestampMs);
 
+    BufferPoolStatus updateCache(
+            const std::shared_ptr<BufferPoolData> &buffer,
+            const std::shared_ptr<BufferPoolCacheKey> &key,
+            const std::shared_ptr<BufferPoolCachedItem> &item);
+
+    BufferPoolStatus getCache(
+            const std::shared_ptr<BufferPoolData> &buffer,
+            const std::shared_ptr<BufferPoolCacheKey> &key,
+            std::shared_ptr<BufferPoolCachedItem> *item);
+
     class Impl;
     std::shared_ptr<Impl> mImpl;
+    uint32_t mKey;
 
     friend struct ClientManager;
     friend struct Observer;

@@ -48,6 +48,7 @@ import android.hardware.graphics.composer3.RenderIntent;
 import android.hardware.graphics.composer3.VirtualDisplay;
 import android.hardware.graphics.composer3.VsyncPeriodChangeConstraints;
 import android.hardware.graphics.composer3.VsyncPeriodChangeTimeline;
+import android.hardware.graphics.composer3.VsyncSample;
 
 @VintfStability
 interface IComposerClient {
@@ -966,4 +967,29 @@ interface IComposerClient {
      * @param buffers is the buffer where the luts can be computed from
      */
     Luts[] getLuts(long display, in Buffer[] buffers);
+
+    /**
+     * Retrieves the latest vsync sample (timestamp and period) to establish a
+     * baseline for predicting future vsync events.
+     *
+     * The implementation must return a sample aligned with the target display
+     * cadence, establishing the phase for the vsync timeline. The next hardware
+     * vsync from `onVsync` should align with the timeline derived from this
+     * sample. A valid sample must be returned regardless of the
+     * `setVsyncEnabled` state.
+     *
+     * WARNING: The returned vsync period may be unreliable during
+     * display mode transitions (e.g., refresh rate changes). It might not yet
+     * reflect the target mode's period until the switch is complete.
+     *
+     * Do NOT use this method's vsync period to confirm mode switch completion.
+     * Use vsync callbacks for reliable mode transition detection.
+     *
+     * @param display The display ID.
+     *
+     * @return is the most recently known vsync sample.
+     *
+     * @exception EX_UNSUPPORTED if the API is not implemented.
+     */
+    VsyncSample getDisplayKnownVsyncSample(long display);
 }

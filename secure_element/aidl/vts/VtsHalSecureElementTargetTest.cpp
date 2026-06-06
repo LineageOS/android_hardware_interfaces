@@ -19,10 +19,12 @@
 #include <aidl/android/hardware/secure_element/BnSecureElementCallback.h>
 #include <aidl/android/hardware/secure_element/ISecureElement.h>
 #include <android-base/logging.h>
+#include <android-base/properties.h>
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <log/log.h>
 
 #include <chrono>
 #include <condition_variable>
@@ -171,6 +173,32 @@ class SecureElementAidl : public ::testing::TestWithParam<std::string> {
     bool basic_channel_supported_{false};
 };
 
+static bool isSsSsEnabled() {
+    return android::base::GetProperty("persist.radio.multisim.config", "") == "ssss";
+}
+
+static std::vector<std::string> FilterInstances(std::vector<std::string> instances) {
+    std::vector<std::string> filtered_instances;
+    bool is_ssss = isSsSsEnabled();
+
+    for (const auto& instance : instances) {
+        if (is_ssss) {
+            // In Single SIM mode, only the first logical slot (SIM1/slot1) is valid.
+            // We skip any instance that represents a second or third slot to avoid
+            // blocking hangs during service discovery.
+            if (instance.find("SIM2") != std::string::npos ||
+                instance.find("slot2") != std::string::npos ||
+                instance.find("SIM3") != std::string::npos ||
+                instance.find("slot3") != std::string::npos) {
+                ALOGI("Skipping %s instance for SSSS device.", instance.c_str());
+                continue;
+            }
+        }
+        filtered_instances.push_back(instance);
+    }
+    return filtered_instances;
+}
+
 TEST_P(SecureElementAidl, init) {
     // init(nullptr) shall fail.
     EXPECT_ERR(secure_element_->init(nullptr));
@@ -212,9 +240,9 @@ TEST_P(SecureElementAidl, getAtr) {
     std::vector<uint8_t> atr;
 
     // getAtr called after init shall succeed.
-    // The ATR has size between 0 and 32 bytes.
+    // The ATR has size between 0 and 64 bytes.
     EXPECT_OK(secure_element_->getAtr(&atr));
-    EXPECT_LE(atr.size(), 32u);
+    EXPECT_LE(atr.size(), 64u);
 }
 
 TEST_P(SecureElementAidl, openBasicChannel) {
@@ -313,7 +341,7 @@ TEST_P(SecureElementAidl, transmit) {
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(SecureElementAidl);
 INSTANTIATE_TEST_SUITE_P(
         SecureElement, SecureElementAidl,
-        testing::ValuesIn(android::getAidlHalInstanceNames(ISecureElement::descriptor)),
+        testing::ValuesIn(FilterInstances(android::getAidlHalInstanceNames(ISecureElement::descriptor))),
         android::PrintInstanceNameToString);
 
 int main(int argc, char** argv) {

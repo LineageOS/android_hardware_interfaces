@@ -22,97 +22,115 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <thread>
+
 #include <cstddef>
 #include <cstdint>
 
-namespace bluetooth_hal {
-namespace util {
+#ifdef __ANDROID__
+extern "C" void android_set_abort_message(const char* msg);
+#endif
+
+namespace bluetooth_hal::util {
 
 class SystemCallWrapperImpl : public SystemCallWrapper {
- public:
-  int Select(int nfds, fd_set* readfds, fd_set* writefds, fd_set* errorfds,
-             struct timeval* timeout) override {
-    return select(nfds, readfds, writefds, errorfds, timeout);
-  }
+  public:
+    pid_t Getpid() override { return getpid(); }
 
-  ssize_t Send(int fd, const void* buffer, size_t length, int flags) override {
-    return send(fd, buffer, length, flags);
-  }
+    uid_t Getuid() override { return getuid(); }
 
-  ssize_t Recv(int fd, void* buffer, size_t length, int flags) override {
-    return recv(fd, buffer, length, flags);
-  }
+    pid_t Gettid() override { return syscall(SYS_gettid); }
 
-  ssize_t Write(int fd, const void* buffer, size_t count) override {
-    return write(fd, buffer, count);
-  }
+    int RtTgsigqueueinfo(pid_t tgid, pid_t tid, int sig, siginfo_t* info) override {
+        return syscall(SYS_rt_tgsigqueueinfo, tgid, tid, sig, info);
+    }
 
-  ssize_t Writev(int fd, const struct iovec* iov, int iovcnt) override {
-    return writev(fd, iov, iovcnt);
-  }
+    void SetAbortMessage(const char* message) override {
+#ifdef __ANDROID__
+        android_set_abort_message(message);
+#else
+        (void)message;
+#endif
+    }
 
-  ssize_t Read(int fd, void* buffer, size_t count) override {
-    return read(fd, buffer, count);
-  }
+    int Select(int nfds, fd_set* readfds, fd_set* writefds, fd_set* errorfds,
+               struct timeval* timeout) override {
+        return select(nfds, readfds, writefds, errorfds, timeout);
+    }
 
-  int Accept(int fd, struct sockaddr* address,
-             socklen_t* address_len) override {
-    return accept(fd, address, address_len);
-  }
+    ssize_t Send(int fd, const void* buffer, size_t length, int flags) override {
+        return send(fd, buffer, length, flags);
+    }
 
-  int Open(const char* pathname, int flags) override {
-    return open(pathname, flags);
-  }
+    ssize_t Recv(int fd, void* buffer, size_t length, int flags) override {
+        return recv(fd, buffer, length, flags);
+    }
 
-  void Close(int fd) override { close(fd); }
+    ssize_t Write(int fd, const void* buffer, size_t count) override {
+        return write(fd, buffer, count);
+    }
 
-  void Unlink(const char* path) override { unlink(path); }
+    ssize_t Writev(int fd, const struct iovec* iov, int iovcnt) override {
+        return writev(fd, iov, iovcnt);
+    }
 
-  int InotifyInit() override { return inotify_init(); }
+    ssize_t Read(int fd, void* buffer, size_t count) override { return read(fd, buffer, count); }
 
-  int InotifyAddWatch(int fd, const char* pathname, uint32_t mask) override {
-    return inotify_add_watch(fd, pathname, mask);
-  }
+    int Accept(int fd, struct sockaddr* address, socklen_t* address_len) override {
+        return accept(fd, address, address_len);
+    }
 
-  int Socket(int domain, int type, int protocol) override {
-    return socket(domain, type, protocol);
-  }
+    int Open(const char* pathname, int flags) override { return open(pathname, flags); }
 
-  int Bind(int fd, const struct sockaddr* address,
-           socklen_t address_len) override {
-    return bind(fd, address, address_len);
-  }
+    void Close(int fd) override { close(fd); }
 
-  int Listen(int fd, int backlog) override { return listen(fd, backlog); }
+    void Unlink(const char* path) override { unlink(path); }
 
-  int Stat(const char* path, struct stat* sb) override {
-    return stat(path, sb);
-  }
+    int InotifyInit() override { return inotify_init(); }
 
-  bool IsSocketFile(int st_mode) override { return S_ISSOCK(st_mode); }
+    int InotifyAddWatch(int fd, const char* pathname, uint32_t mask) override {
+        return inotify_add_watch(fd, pathname, mask);
+    }
 
-  int CreatePipe(int pipefd[2], int flags) override {
-    return pipe2(pipefd, flags);
-  }
+    int Socket(int domain, int type, int protocol) override {
+        return socket(domain, type, protocol);
+    }
 
-  int FdIsSet(int fd, fd_set* set) override { return FD_ISSET(fd, set); }
+    int Bind(int fd, const struct sockaddr* address, socklen_t address_len) override {
+        return bind(fd, address, address_len);
+    }
 
-  void FdSet(int fd, fd_set* set) override { FD_SET(fd, set); }
+    int Listen(int fd, int backlog) override { return listen(fd, backlog); }
 
-  void FdZero(fd_set* set) override { FD_ZERO(set); }
+    int Stat(const char* path, struct stat* sb) override { return stat(path, sb); }
 
-  int Kill(pid_t pid, int signal) override { return kill(pid, signal); }
+    bool IsSocketFile(int st_mode) override { return S_ISSOCK(st_mode); }
+
+    int CreatePipe(int pipefd[2], int flags) override { return pipe2(pipefd, flags); }
+
+    int FdIsSet(int fd, fd_set* set) override { return FD_ISSET(fd, set); }
+
+    void FdSet(int fd, fd_set* set) override { FD_SET(fd, set); }
+
+    void FdZero(fd_set* set) override { FD_ZERO(set); }
+
+    int Kill(pid_t pid, int signal) override { return kill(pid, signal); }
+
+    int PthreadSetschedparam(pthread_t thread, int policy,
+                             const struct sched_param* _Nonnull param) override {
+        return pthread_setschedparam(thread, policy, param);
+    }
 };
 
 SystemCallWrapper& SystemCallWrapper::GetWrapper() {
-  static SystemCallWrapperImpl wrapper;
-  return wrapper;
+    static SystemCallWrapperImpl wrapper;
+    return wrapper;
 }
 
-}  // namespace util
-}  // namespace bluetooth_hal
+}  // namespace bluetooth_hal::util

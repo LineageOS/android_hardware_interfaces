@@ -26,6 +26,7 @@
 #include <private/android_filesystem_config.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <iostream>
 #include <iterator>
@@ -261,6 +262,20 @@ static bool parseAreaListString(int fd, const string& areaListString,
     return true;
 }
 
+bool supportsIdentifierType(const Properties& properties, IdentifierType type) {
+    return std::find(properties.supportedIdentifierTypes.begin(),
+                     properties.supportedIdentifierTypes.end(),
+                     type) != properties.supportedIdentifierTypes.end();
+}
+
+bool supportsAmFm(const Properties& properties) {
+    return supportsIdentifierType(properties, IdentifierType::AMFM_FREQUENCY_KHZ);
+}
+
+bool supportsDab(const Properties& properties) {
+    return supportsIdentifierType(properties, IdentifierType::DAB_SID_EXT);
+}
+
 }  // namespace
 
 BroadcastRadio::BroadcastRadio(const VirtualRadio& virtualRadio)
@@ -268,15 +283,19 @@ BroadcastRadio::BroadcastRadio(const VirtualRadio& virtualRadio)
       mAmFmConfig(kDefaultAmFmConfig),
       mProperties(initProperties(virtualRadio)) {
     const auto& ranges = kDefaultAmFmConfig.ranges;
-    if (ranges.size() > 0) {
-        ProgramSelector sel = utils::makeSelectorAmfm(ranges[0].lowerBound);
-        VirtualProgram virtualProgram = {};
-        if (mVirtualRadio.getProgram(sel, &virtualProgram)) {
-            mCurrentProgramSelector = virtualProgram.selector;
-        } else {
-            mCurrentProgramSelector = sel;
+    if (supportsAmFm(mProperties)) {
+        if (ranges.size() > 0) {
+            ProgramSelector sel = utils::makeSelectorAmfm(ranges[0].lowerBound);
+            VirtualProgram virtualProgram = {};
+            if (mVirtualRadio.getProgram(sel, &virtualProgram)) {
+                mCurrentProgramSelector = virtualProgram.selector;
+            } else {
+                mCurrentProgramSelector = sel;
+            }
+            adjustAmFmRangeLocked();
         }
-        adjustAmFmRangeLocked();
+    } else {
+        mAmFmConfig.ranges.clear();
     }
 }
 
@@ -286,6 +305,11 @@ BroadcastRadio::~BroadcastRadio() {
 }
 
 ScopedAStatus BroadcastRadio::getAmFmRegionConfig(bool full, AmFmRegionConfig* returnConfigs) {
+    if (!supportsAmFm(mProperties)) {
+        LOG(INFO) << __func__ << ": AM/FM not supported";
+        return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+                resultToInt(Result::NOT_SUPPORTED), "AM/FM not supported");
+    }
     if (full) {
         *returnConfigs = {};
         returnConfigs->ranges = vector<AmFmBandRange>({
@@ -303,6 +327,11 @@ ScopedAStatus BroadcastRadio::getAmFmRegionConfig(bool full, AmFmRegionConfig* r
 }
 
 ScopedAStatus BroadcastRadio::getDabRegionConfig(vector<DabTableEntry>* returnConfigs) {
+    if (!supportsDab(mProperties)) {
+        LOG(INFO) << __func__ << ": DAB not supported";
+        return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+                resultToInt(Result::NOT_SUPPORTED), "DAB not supported");
+    }
     *returnConfigs = {
             {"5A", 174928},  {"7D", 194064},  {"8A", 195936},  {"8B", 197648},  {"9A", 202928},
             {"9B", 204640},  {"9C", 206352},  {"10B", 211648}, {"10C", 213360}, {"10D", 215072},
@@ -317,6 +346,13 @@ ScopedAStatus BroadcastRadio::getImage(int32_t id, vector<uint8_t>* returnImage)
 
     if (id == resources::kDemoPngId) {
         *returnImage = vector<uint8_t>(resources::kDemoPng, std::end(resources::kDemoPng));
+        return ScopedAStatus::ok();
+    }
+
+    std::lock_guard<std::mutex> lk(mMutex);
+    auto it = mImages.find(id);
+    if (it != mImages.end()) {
+        *returnImage = it->second;
         return ScopedAStatus::ok();
     }
 
@@ -880,6 +916,8 @@ binder_status_t BroadcastRadio::dump(int fd, const char** args, uint32_t numArgs
         return cmdStopProgramListUpdates(fd, numArgs);
     } else if (EqualsIgnoreCase(option, "--simulateAlert")) {
         return cmdSimulateAlert(fd, args, numArgs);
+    } else if (EqualsIgnoreCase(option, "--updateImage")) {
+        return cmdUpdateImage(fd, args, numArgs);
     }
     dprintf(fd, "Invalid option: %s\n", option.c_str());
     return STATUS_BAD_VALUE;
@@ -903,6 +941,10 @@ binder_status_t BroadcastRadio::dumpsys(int fd) {
         dprintf(fd, "ITunerCallback registered\n");
     }
     dprintf(fd, "CurrentProgram: %s \n", mCurrentProgramSelector.toString().c_str());
+    dprintf(fd, "Cached images: %zu\n", mImages.size());
+    for (const auto& [id, img] : mImages) {
+        dprintf(fd, "  Image ID %d: %zu bytes\n", id, img.size());
+    }
     return STATUS_OK;
 }
 
@@ -968,6 +1010,8 @@ binder_status_t BroadcastRadio::cmdHelp(int fd) const {
             " possible \"alert message for testing\" en-US geocode:SAME,006109_geocode:SAME,006209"
             "_polygon:-38.47,-120.14,38.34,-119.95,38.52,-119.74,38.62,-119.89,-38.47,-120.14"
             "+geocode:SAME,006009\n");
+    dprintf(fd,
+            "--updateImage <ID> <HEX_DATA>: updates or adds a custom image with specified ID\n");
 
     return STATUS_OK;
 }
@@ -1166,7 +1210,7 @@ binder_status_t BroadcastRadio::cmdStartProgramListUpdates(int fd, const char** 
         dprintf(fd,
                 "Invalid excludeModifications(\"true\" or \"false\") "
                 "provided with startProgramListUpdates : %s\n",
-                excludeModificationsStr.c_str());
+                includeCategoriesStr.c_str());
         return STATUS_BAD_VALUE;
     }
     ProgramFilter filter = {filterTypeList, filterList, includeCategories, excludeModifications};
@@ -1265,6 +1309,46 @@ binder_status_t BroadcastRadio::cmdSimulateAlert(int fd, const char** args, uint
     LOG(INFO) << "Simulate alert: " << parsedAlert.toString().c_str();
     alertOpt.emplace(parsedAlert);
     updateCurrentProgramInfoWithAlert(alertOpt);
+    return STATUS_OK;
+}
+
+binder_status_t BroadcastRadio::cmdUpdateImage(int fd, const char** args, uint32_t numArgs) {
+    if (!checkDumpCallerHasWritePermissions(fd)) {
+        return STATUS_PERMISSION_DENIED;
+    }
+    if (numArgs != 3) {
+        dprintf(fd, "Invalid number of arguments: please provide --updateImage <ID> <HEX_DATA>\n");
+        return STATUS_BAD_VALUE;
+    }
+
+    int32_t id;
+    if (!utils::parseArgInt(string(args[1]), &id)) {
+        dprintf(fd, "Non-integer id provided with updateImage: %s\n", args[1]);
+        return STATUS_BAD_VALUE;
+    }
+
+    string hexData = string(args[2]);
+    if (hexData.length() % 2 != 0) {
+        dprintf(fd, "Invalid hex data provided with updateImage (length must be even)\n");
+        return STATUS_BAD_VALUE;
+    }
+    for (char c : hexData) {
+        if (!isxdigit(c)) {
+            dprintf(fd, "Invalid hex data provided with updateImage (must be valid hex digits)\n");
+            return STATUS_BAD_VALUE;
+        }
+    }
+
+    vector<uint8_t> imgData;
+    for (size_t i = 0; i < hexData.length(); i += 2) {
+        string byteString = hexData.substr(i, 2);
+        char byte = (char)strtol(byteString.c_str(), nullptr, 16);
+        imgData.push_back(byte);
+    }
+
+    std::lock_guard<std::mutex> lk(mMutex);
+    mImages[id] = imgData;
+    dprintf(fd, "Updated image with id %d (size: %zu bytes)\n", id, imgData.size());
     return STATUS_OK;
 }
 
