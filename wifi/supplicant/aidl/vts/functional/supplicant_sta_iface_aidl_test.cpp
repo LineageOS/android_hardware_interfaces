@@ -69,6 +69,8 @@ const std::string kTestUri =
     "DPP:C:81/1,117/"
     "40;M:48d6d5bd1de1;I:G1197843;K:MDkwEwYHKoZIzj0CAQYIKoZIzj"
     "0DAQcDIgAD0edY4X3N//HhMFYsZfMbQJTiNFtNIWF/cIwMB/gzqOM=;;";
+// Global variable to track whether the Wifi framework should be re-enabled after testing.
+static bool sWifiFrameworkDisabledByTest = false;
 }  // namespace
 
 class SupplicantStaIfaceCallback : public BnSupplicantStaIfaceCallback {
@@ -294,7 +296,7 @@ class SupplicantStaIfaceAidlTest : public testing::TestWithParam<std::string> {
         if (!::testing::deviceSupportsFeature("android.hardware.wifi")) {
             GTEST_SKIP() << "Skipping this test since wifi is not supported.";
         }
-        initializeService();
+        startSupplicantService();
         supplicant_ = getSupplicant(GetParam().c_str());
         ASSERT_NE(supplicant_, nullptr);
         ASSERT_TRUE(supplicant_
@@ -308,9 +310,26 @@ class SupplicantStaIfaceAidlTest : public testing::TestWithParam<std::string> {
         ASSERT_NE(sta_iface_, nullptr);
     }
 
-    void TearDown() override {
+    void TearDown() override { stopSupplicantService(); }
+
+    // Runs at the beginning of the test suite.
+    static void SetUpTestSuite() {
+        if (isWifiFrameworkEnabled()) {
+            LOG(INFO) << "Disabling the Wifi framework for testing";
+            setWifiFrameworkEnabled(false);
+            sleep(2);
+            sWifiFrameworkDisabledByTest = true;
+        }
         stopSupplicantService();
-        startWifiFramework();
+    }
+
+    // Runs at the end of the test suite.
+    static void TearDownTestSuite() {
+        if (sWifiFrameworkDisabledByTest) {
+            LOG(INFO) << "Re-enabling the Wifi framework after testing";
+            setWifiFrameworkEnabled(true);
+            startSupplicantService();
+        }
     }
 
     enum DppCallbackType {
