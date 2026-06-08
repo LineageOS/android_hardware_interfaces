@@ -236,6 +236,7 @@ bool BluetoothAudioPortAidl::initSession(const AudioDeviceDescription& descripti
         LOG(VERBOSE) << __func__ << ": device=AUDIO_DEVICE_IN_BLE_HEADSET (VOICE) ("
                      << description.toString() << ")";
         sessionType = SessionType::LE_AUDIO_SOFTWARE_DECODING_DATAPATH;
+        fallbackSessionType = SessionType::LE_AUDIO_HARDWARE_OFFLOAD_DECODING_DATAPATH;
     } else if (description.connection == AudioDeviceDescription::CONNECTION_BT_LE &&
                description.type == AudioDeviceType::OUT_BROADCAST) {
         LOG(VERBOSE) << __func__ << ": device=AUDIO_DEVICE_OUT_BLE_BROADCAST (MEDIA) ("
@@ -477,7 +478,9 @@ bool BluetoothAudioPortAidl::loadAudioConfig(PcmConfiguration& audio_cfg) {
             mSession->getSessionType() == SessionType::LE_AUDIO_SOFTWARE_ENCODING_DATAPATH ||
             mSession->getSessionType() == SessionType::A2DP_SOFTWARE_ENCODING_DATAPATH ||
             mSession->getSessionType() ==
-                    SessionType::LE_AUDIO_BROADCAST_SOFTWARE_ENCODING_DATAPATH) {
+                    SessionType::LE_AUDIO_BROADCAST_SOFTWARE_ENCODING_DATAPATH ||
+            mSession->getSessionType() ==
+                    SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
             in_rate = upperRate;
             out_rate = halRate;
         } else {
