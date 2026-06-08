@@ -79,6 +79,31 @@ vector<IdentifierType> VirtualRadio::getSupportedIdentifierTypes() const {
     return supportedIdentifierTypes;
 }
 
+void VirtualRadio::updateProgram(const VirtualProgram& program) {
+    for (auto& p : mPrograms) {
+        if (p.selector == program.selector) {
+            p = program;
+            return;
+        }
+    }
+}
+
+void VirtualRadio::addProgram(const VirtualProgram& program) {
+    mPrograms.push_back(program);
+    sort(mPrograms.begin(), mPrograms.end());
+}
+
+bool VirtualRadio::removeProgram(const ProgramSelector& selector) {
+    auto it =
+            std::remove_if(mPrograms.begin(), mPrograms.end(),
+                           [&selector](const VirtualProgram& p) { return p.selector == selector; });
+    if (it != mPrograms.end()) {
+        mPrograms.erase(it, mPrograms.end());
+        return true;
+    }
+    return false;
+}
+
 // get singleton of AMFM Virtual Radio
 const VirtualRadio& VirtualRadio::getAmFmRadio() {
     // clang-format off

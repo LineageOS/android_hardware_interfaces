@@ -435,7 +435,6 @@ void BroadcastRadio::handleProgramInfoUpdateRadioCallback(
     programInfo.infoFlags |= ProgramInfo::FLAG_HD_SIS_ACQUISITION;
     auto sisAcquiredTask = [this, callback, programInfo, cancelTask]() {
         callback->onCurrentProgramInfoChanged(programInfo);
-        mCurrentProgramInfo = programInfo;
         auto audioAcquiredTask = [this, callback, programInfo]() {
             ProgramInfo hdProgramInfoWithAudio = programInfo;
             hdProgramInfoWithAudio.infoFlags |= ProgramInfo::FLAG_HD_AUDIO_ACQUISITION;
@@ -445,6 +444,7 @@ void BroadcastRadio::handleProgramInfoUpdateRadioCallback(
             mCurrentProgramInfo = hdProgramInfoWithAudio;
         };
         lock_guard<mutex> lk(mMutex);
+        mCurrentProgramInfo = programInfo;
         mTuningThread->schedule(audioAcquiredTask, cancelTask, kTuneDelayTimeMs);
     };
 
@@ -736,14 +736,16 @@ ScopedAStatus BroadcastRadio::cancel() {
 }
 
 void BroadcastRadio::startProgramListUpdatesLocked(const ProgramFilter& filter) {
+    cancelProgramListUpdateLocked();
+
+    mProgramListUpdatesStarted = true;
+    mProgramListFilter = filter;
     auto filterCb = [&filter, this](const VirtualProgram& program) {
         return utils::satisfies(filter, program.selector) &&
                isProgramInBand(program.selector, mCurrentAmFmBandRange,
                                isConfigFlagSetLocked(ConfigFlag::FORCE_ANALOG_FM),
                                isConfigFlagSetLocked(ConfigFlag::FORCE_ANALOG_AM));
     };
-
-    cancelProgramListUpdateLocked();
 
     const auto& list = mVirtualRadio.getProgramList();
     vector<VirtualProgram> filteredList;
@@ -783,6 +785,8 @@ ScopedAStatus BroadcastRadio::startProgramListUpdates(const ProgramFilter& filte
 
 void BroadcastRadio::cancelProgramListUpdateLocked() {
     LOG(DEBUG) << __func__ << ": cancelling current program list update operations...";
+    mProgramListUpdatesStarted = false;
+    mProgramListFilter = {};
     mProgramListThread->cancelAll();
 }
 
@@ -918,6 +922,12 @@ binder_status_t BroadcastRadio::dump(int fd, const char** args, uint32_t numArgs
         return cmdSimulateAlert(fd, args, numArgs);
     } else if (EqualsIgnoreCase(option, "--updateImage")) {
         return cmdUpdateImage(fd, args, numArgs);
+    } else if (EqualsIgnoreCase(option, "--updateMetadata")) {
+        return cmdUpdateMetadata(fd, args, numArgs);
+    } else if (EqualsIgnoreCase(option, "--addStation")) {
+        return cmdAddStation(fd, args, numArgs);
+    } else if (EqualsIgnoreCase(option, "--removeStation")) {
+        return cmdRemoveStation(fd, args, numArgs);
     }
     dprintf(fd, "Invalid option: %s\n", option.c_str());
     return STATUS_BAD_VALUE;
@@ -1012,6 +1022,14 @@ binder_status_t BroadcastRadio::cmdHelp(int fd) const {
             "+geocode:SAME,006009\n");
     dprintf(fd,
             "--updateImage <ID> <HEX_DATA>: updates or adds a custom image with specified ID\n");
+    dprintf(fd,
+            "--updateMetadata <ID> <KEY> <VALUE>: update metadata for station "
+            "specified: frequency (int) or SID (int), key (string), value (string)\n");
+    dprintf(fd,
+            "--addStation <ID> <NAME> <ARTIST> <TITLE>: add a station "
+            "specified: frequency (int) or SID (int), name (string), artist (string), title "
+            "(string)\n");
+    dprintf(fd, "--removeStation <ID>: remove a station specified: frequency (int) or SID (int)\n");
 
     return STATUS_OK;
 }
@@ -1350,6 +1368,240 @@ binder_status_t BroadcastRadio::cmdUpdateImage(int fd, const char** args, uint32
     mImages[id] = imgData;
     dprintf(fd, "Updated image with id %d (size: %zu bytes)\n", id, imgData.size());
     return STATUS_OK;
+}
+
+binder_status_t BroadcastRadio::cmdUpdateMetadata(int fd, const char** args, uint32_t numArgs) {
+    if (!checkDumpCallerHasWritePermissions(fd)) {
+        return STATUS_PERMISSION_DENIED;
+    }
+
+    std::shared_ptr<ITunerCallback> callback;
+    bool currentProgramChanged = false;
+    ProgramInfo currentProgramInfoToSend;
+    bool programListUpdated = false;
+    ProgramListChunk programListChunkToSend;
+
+    {
+        lock_guard<mutex> lk(mMutex);
+
+        ProgramSelector sel = {};
+        int keyIdx = 0;
+        if (supportsAmFm(mProperties)) {
+            if (numArgs < 4) {
+                dprintf(fd, "Usage: --updateMetadata <FREQUENCY> <KEY> <VALUE>\n");
+                return STATUS_BAD_VALUE;
+            }
+            int freq;
+            if (!utils::parseArgInt(string(args[1]), &freq)) {
+                return STATUS_BAD_VALUE;
+            }
+            sel = utils::makeSelectorAmfm(freq);
+            keyIdx = 2;
+        } else if (supportsDab(mProperties)) {
+            if (numArgs < 4) {
+                dprintf(fd, "Usage: --updateMetadata <SID> <KEY> <VALUE>\n");
+                return STATUS_BAD_VALUE;
+            }
+            int sid;
+            if (!utils::parseArgInt(string(args[1]), &sid)) {
+                return STATUS_BAD_VALUE;
+            }
+            sel = utils::makeSelectorDab(sid);
+            keyIdx = 2;
+        } else {
+            dprintf(fd, "Unsupported radio type for this instance\n");
+            return STATUS_BAD_VALUE;
+        }
+
+        if (numArgs < (uint32_t)keyIdx + 2) {
+            dprintf(fd, "Invalid number of arguments: key and value are required\n");
+            return STATUS_BAD_VALUE;
+        }
+
+        string key = string(args[keyIdx]);
+        string value = string(args[keyIdx + 1]);
+
+        VirtualProgram program;
+        if (!mVirtualRadio.getProgram(sel, &program)) {
+            dprintf(fd, "Program not found\n");
+            return STATUS_BAD_VALUE;
+        }
+
+        if (EqualsIgnoreCase(key, "songTitle")) {
+            program.songTitle = value;
+        } else if (EqualsIgnoreCase(key, "songArtist")) {
+            program.songArtist = value;
+        } else if (EqualsIgnoreCase(key, "programName")) {
+            program.programName = value;
+        } else if (EqualsIgnoreCase(key, "stationIcon")) {
+            int iconId;
+            if (utils::parseArgInt(value, &iconId)) {
+                program.stationIconId = iconId;
+            } else {
+                dprintf(fd, "Invalid icon ID: %s\n", value.c_str());
+                return STATUS_BAD_VALUE;
+            }
+        } else if (EqualsIgnoreCase(key, "albumArt")) {
+            int artId;
+            if (utils::parseArgInt(value, &artId)) {
+                program.albumArtId = artId;
+            } else {
+                dprintf(fd, "Invalid album art ID: %s\n", value.c_str());
+                return STATUS_BAD_VALUE;
+            }
+        } else {
+            dprintf(fd, "Unsupported metadata key: %s\n", key.c_str());
+            return STATUS_BAD_VALUE;
+        }
+
+        mVirtualRadio.updateProgram(program);
+
+        if (utils::tunesTo(mCurrentProgramSelector, program.selector)) {
+            mCurrentProgramInfo = (ProgramInfo)program;
+            currentProgramChanged = true;
+            currentProgramInfoToSend = mCurrentProgramInfo;
+        }
+
+        if (mProgramListUpdatesStarted &&
+            utils::satisfies(mProgramListFilter, program.selector) &&
+            isProgramInBand(program.selector, mCurrentAmFmBandRange,
+                            isConfigFlagSetLocked(ConfigFlag::FORCE_ANALOG_FM),
+                            isConfigFlagSetLocked(ConfigFlag::FORCE_ANALOG_AM))) {
+            programListUpdated = true;
+            programListChunkToSend.complete = true;
+            programListChunkToSend.modified = {(ProgramInfo)program};
+        }
+
+        callback = mCallback;
+    }
+
+    if (callback != nullptr) {
+        if (currentProgramChanged) {
+            callback->onCurrentProgramInfoChanged(currentProgramInfoToSend);
+        }
+        if (programListUpdated) {
+            callback->onProgramListUpdated(programListChunkToSend);
+        }
+    }
+
+    return STATUS_OK;
+}
+
+binder_status_t BroadcastRadio::cmdAddStation(int fd, const char** args, uint32_t numArgs) {
+    if (!checkDumpCallerHasWritePermissions(fd)) {
+        return STATUS_PERMISSION_DENIED;
+    }
+
+    std::shared_ptr<ITunerCallback> callback;
+    bool programListUpdated = false;
+    ProgramListChunk programListChunkToSend;
+
+    {
+        lock_guard<mutex> lk(mMutex);
+
+        VirtualProgram program = {};
+        if (supportsAmFm(mProperties)) {
+            if (numArgs < 5) {
+                dprintf(fd, "Usage: --addStation <FREQUENCY> <NAME> <ARTIST> <TITLE>\n");
+                return STATUS_BAD_VALUE;
+            }
+            int freq;
+            if (!utils::parseArgInt(string(args[1]), &freq)) {
+                return STATUS_BAD_VALUE;
+            }
+            program.selector = utils::makeSelectorAmfm(freq);
+            program.programName = args[2];
+            program.songArtist = args[3];
+            program.songTitle = args[4];
+        } else if (supportsDab(mProperties)) {
+            if (numArgs < 5) {
+                dprintf(fd, "Usage: --addStation <SID> <NAME> <ARTIST> <TITLE>\n");
+                return STATUS_BAD_VALUE;
+            }
+            int sid;
+            if (!utils::parseArgInt(string(args[1]), &sid)) {
+                return STATUS_BAD_VALUE;
+            }
+            program.selector = utils::makeSelectorDab(sid);
+            program.programName = args[2];
+            program.songArtist = args[3];
+            program.songTitle = args[4];
+        } else {
+            dprintf(fd, "Unsupported radio type for this instance\n");
+            return STATUS_BAD_VALUE;
+        }
+
+        mVirtualRadio.addProgram(program);
+
+        if (mProgramListUpdatesStarted &&
+            utils::satisfies(mProgramListFilter, program.selector) &&
+            isProgramInBand(program.selector, mCurrentAmFmBandRange,
+                            isConfigFlagSetLocked(ConfigFlag::FORCE_ANALOG_FM),
+                            isConfigFlagSetLocked(ConfigFlag::FORCE_ANALOG_AM))) {
+            programListUpdated = true;
+            programListChunkToSend.complete = true;
+            programListChunkToSend.modified = {(ProgramInfo)program};
+        }
+
+        callback = mCallback;
+    }
+
+    if (callback != nullptr && programListUpdated) {
+        callback->onProgramListUpdated(programListChunkToSend);
+    }
+
+    return STATUS_OK;
+}
+
+binder_status_t BroadcastRadio::cmdRemoveStation(int fd, const char** args, uint32_t numArgs) {
+    if (!checkDumpCallerHasWritePermissions(fd)) {
+        return STATUS_PERMISSION_DENIED;
+    }
+
+    std::shared_ptr<ITunerCallback> callback;
+    bool programListUpdated = false;
+    ProgramListChunk programListChunkToSend;
+    binder_status_t result = STATUS_BAD_VALUE;
+
+    {
+        lock_guard<mutex> lk(mMutex);
+
+        ProgramSelector sel = {};
+        if (supportsAmFm(mProperties)) {
+            if (numArgs < 2) return STATUS_BAD_VALUE;
+            int freq;
+            if (!utils::parseArgInt(string(args[1]), &freq)) return STATUS_BAD_VALUE;
+            sel = utils::makeSelectorAmfm(freq);
+        } else if (supportsDab(mProperties)) {
+            if (numArgs < 2) return STATUS_BAD_VALUE;
+            int sid;
+            if (!utils::parseArgInt(string(args[1]), &sid)) return STATUS_BAD_VALUE;
+            sel = utils::makeSelectorDab(sid);
+        } else {
+            dprintf(fd, "Unsupported radio type for this instance\n");
+            return STATUS_BAD_VALUE;
+        }
+
+        if (mVirtualRadio.removeProgram(sel)) {
+            if (mProgramListUpdatesStarted &&
+                utils::satisfies(mProgramListFilter, sel) &&
+                isProgramInBand(sel, mCurrentAmFmBandRange,
+                                isConfigFlagSetLocked(ConfigFlag::FORCE_ANALOG_FM),
+                                isConfigFlagSetLocked(ConfigFlag::FORCE_ANALOG_AM))) {
+                programListUpdated = true;
+                programListChunkToSend.complete = true;
+                programListChunkToSend.removed = {sel.primaryId};
+            }
+            result = STATUS_OK;
+            callback = mCallback;
+        }
+    }
+
+    if (callback != nullptr && programListUpdated) {
+        callback->onProgramListUpdated(programListChunkToSend);
+    }
+
+    return result;
 }
 
 }  // namespace aidl::android::hardware::broadcastradio
