@@ -71,4 +71,5 @@ interface IMediaQuality {
   void setDtsVirtualXSettings(in android.hardware.tv.mediaquality.DtsVirtualX settings);
   boolean setPanelMute(boolean mute);
   boolean isPanelMuted();
+  boolean isDisplayPipelineFeatureSupported(in android.hardware.tv.mediaquality.DisplayPipelineFeature feature);
 }

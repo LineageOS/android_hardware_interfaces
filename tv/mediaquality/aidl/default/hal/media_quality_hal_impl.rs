@@ -28,6 +28,7 @@ use android_hardware_tv_mediaquality::aidl::android::hardware::tv::mediaquality:
     PictureParameter::PictureParameter,
     PictureParameters::PictureParameters,
     PanelTechnologyType::PanelTechnologyType,
+    DisplayPipelineFeature::DisplayPipelineFeature,
     PictureProfile::PictureProfile,
     ISoundProfileAdjustmentListener::ISoundProfileAdjustmentListener,
     ISoundProfileChangedListener::{BnSoundProfileChangedListener, ISoundProfileChangedListener},
@@ -97,6 +98,11 @@ pub struct MediaQualityService {
     equalizer_capabilities: Arc<Mutex<EqualizerCapabilities>>,
     equalizer_settings: Arc<Mutex<EqualizerDetail>>,
     oled_panel_supported: Arc<Mutex<bool>>,
+    pixel_shift_supported: Arc<Mutex<bool>>,
+    dual_line_gate_supported: Arc<Mutex<bool>>,
+    viewing_angle_compensation_supported: Arc<Mutex<bool>>,
+    direct_drive_mode_supported: Arc<Mutex<bool>>,
+    super_frame_supported: Arc<Mutex<bool>>,
     dolby_capabilities: Arc<Mutex<DolbyAudioProcessingCapabilities>>,
     dolby_settings: Arc<Mutex<DolbyAudioProcessing>>,
     dts_capabilities: Arc<Mutex<DtsVirtualXCapabilities>>,
@@ -149,6 +155,11 @@ impl MediaQualityService {
                 bands: vec![],
             })),
             oled_panel_supported: Arc::new(Mutex::new(true)),
+            pixel_shift_supported: Arc::new(Mutex::new(true)),
+            dual_line_gate_supported: Arc::new(Mutex::new(true)),
+            viewing_angle_compensation_supported: Arc::new(Mutex::new(true)),
+            direct_drive_mode_supported: Arc::new(Mutex::new(true)),
+            super_frame_supported: Arc::new(Mutex::new(true)),
             dolby_capabilities: Arc::new(Mutex::new(DolbyAudioProcessingCapabilities {
                 supportedSoundModes: vec![Default::default()],
                 isVolumeLevelerSupported: true,
@@ -495,6 +506,36 @@ impl IMediaQuality for MediaQualityService {
             PanelTechnologyType::OLED => {
                 let supported = self.oled_panel_supported.lock().unwrap();
                 Ok(*supported)
+            }
+            _ => {
+                Ok(false)
+            }
+        }
+    }
+
+    fn isDisplayPipelineFeatureSupported(
+        &self,
+        feature: DisplayPipelineFeature,
+    ) -> binder::Result<bool> {
+        log::info!(
+            "isDisplayPipelineFeatureSupported called with feature: {:?}",
+            feature
+        );
+        match feature {
+            DisplayPipelineFeature::PIXEL_SHIFT => {
+                Ok(*self.pixel_shift_supported.lock().unwrap())
+            }
+            DisplayPipelineFeature::DUAL_LINE_GATE => {
+                Ok(*self.dual_line_gate_supported.lock().unwrap())
+            }
+            DisplayPipelineFeature::VIEWING_ANGLE_COMPENSATION => {
+                Ok(*self.viewing_angle_compensation_supported.lock().unwrap())
+            }
+            DisplayPipelineFeature::DIRECT_DRIVE_MODE => {
+                Ok(*self.direct_drive_mode_supported.lock().unwrap())
+            }
+            DisplayPipelineFeature::SUPER_FRAME => {
+                Ok(*self.super_frame_supported.lock().unwrap())
             }
             _ => {
                 Ok(false)
