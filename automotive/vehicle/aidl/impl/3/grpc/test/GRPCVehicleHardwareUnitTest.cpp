@@ -497,4 +497,56 @@ TEST_F(GRPCVehicleHardwareUnitTest, TestGetValuesOutdatedMaxRetryReached) {
     EXPECT_TRUE(gotResults.empty());
 }
 
+TEST_F(GRPCVehicleHardwareUnitTest, TestGetValuesDuplicateResponseFails) {
+    int64_t testRequestId = 1234;
+    int32_t testPropId = 4321;
+    int32_t testValue1 = 123456;
+    int32_t testValue2 = 654321;
+
+    EXPECT_CALL(*mGrpcStub, GetValues(_, _, _))
+            .WillOnce([testRequestId, testPropId, testValue1, testValue2](
+                              ::grpc::ClientContext* context,
+                              const proto::VehiclePropValueRequests& request,
+                              proto::GetValueResults* response) {
+                response->Clear();
+                // First result (valid)
+                auto* resultPtr1 = response->add_results();
+                resultPtr1->set_request_id(testRequestId);
+                resultPtr1->set_status(proto::StatusCode::OK);
+                auto* valuePtr1 = resultPtr1->mutable_value();
+                valuePtr1->set_prop(testPropId);
+                valuePtr1->add_int32_values(testValue1);
+
+                // Second result (duplicate request ID)
+                auto* resultPtr2 = response->add_results();
+                resultPtr2->set_request_id(testRequestId);
+                resultPtr2->set_status(proto::StatusCode::OK);
+                auto* valuePtr2 = resultPtr2->mutable_value();
+                valuePtr2->set_prop(testPropId);
+                valuePtr2->add_int32_values(testValue2);
+
+                return ::grpc::Status::OK;
+            });
+
+    std::vector<aidlvhal::GetValueRequest> requests;
+    requests.push_back(aidlvhal::GetValueRequest{.requestId = testRequestId,
+                                                 .prop = {
+                                                         .prop = testPropId,
+                                                 }});
+
+    std::vector<aidlvhal::GetValueResult> gotResults;
+
+    auto status = mHardware->getValues(
+            std::make_shared<GRPCVehicleHardware::GetValuesCallback>(
+                    [&gotResults](std::vector<aidlvhal::GetValueResult> results) {
+                        for (const auto& result : results) {
+                            gotResults.push_back(result);
+                        }
+                    }),
+            requests);
+
+    EXPECT_EQ(status, aidlvhal::StatusCode::INTERNAL_ERROR);
+    EXPECT_TRUE(gotResults.empty());
+}
+
 }  // namespace android::hardware::automotive::vehicle::virtualization
