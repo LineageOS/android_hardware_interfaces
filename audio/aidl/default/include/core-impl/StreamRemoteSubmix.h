@@ -66,6 +66,7 @@ class StreamRemoteSubmix : public StreamCommonImpl {
 
     mutable std::mutex mLock;
     std::shared_ptr<r_submix::SubmixRoute> mCurrentRoute GUARDED_BY(mLock);
+    bool mStreamReleased GUARDED_BY(mLock);
 
     // Used by the worker thread only.
     int64_t mStartTimeNs = 0;

@@ -44,7 +44,8 @@ StreamRemoteSubmix::StreamRemoteSubmix(StreamContext* context, const Metadata& m
                     .channelLayout = context->getChannelLayout(),
                     .frameSize = context->getFrameSize(),
                     .frameCount = context->getBufferSizeInFrames()},
-      mReadAttemptSleepUs(getDurationInUsForFrameCount(r_submix::kReadAttemptSleepFrames)) {}
+      mReadAttemptSleepUs(getDurationInUsForFrameCount(r_submix::kReadAttemptSleepFrames)),
+      mStreamReleased(false) {}
 
 StreamRemoteSubmix::~StreamRemoteSubmix() {
     cleanupWorker();
@@ -87,15 +88,22 @@ StreamRemoteSubmix::~StreamRemoteSubmix() {
 // references input and output streams destroy the associated pipe.
 void StreamRemoteSubmix::shutdown() {
     std::shared_ptr<r_submix::SubmixRoute> currentRoute;
+    bool needCloseStream = false;
     {
         std::lock_guard guard(mLock);
         mCurrentRoute.swap(currentRoute);
+        if (currentRoute != nullptr && !mStreamReleased) {
+            mStreamReleased = true;
+            needCloseStream = true;
+        }
     }
     if (!currentRoute) {
         LOG(DEBUG) << __func__ << ": no current route";
         return;
     }
-    currentRoute->closeStream(mIsInput);
+    if (needCloseStream) {
+        currentRoute->closeStream(mIsInput);
+    }
     // If all stream instances are closed, we can remove route information for this port.
     if (!currentRoute->hasAtleastOneStreamOpen()) {
         currentRoute->releasePipe();
@@ -206,18 +214,15 @@ size_t StreamRemoteSubmix::getStreamPipeSizeInFrames(
         const std::shared_ptr<r_submix::SubmixRoute>& currentRoute, void* buffer, size_t frameCount,
         size_t* actualFrameCount) {
     sp<MonoPipe> sink = currentRoute->getSink();
-    if (sink != nullptr) {
-        if (sink->isShutdown()) {
+    if (sink == nullptr || sink->isShutdown()) {
+        if (sink != nullptr) {
             sink.clear();
-            if (++mWriteShutdownCount < kMaxErrorLogs) {
-                LOG(DEBUG) << __func__ << ": pipe shutdown, ignoring the write. (limited logging)";
-            }
-            *actualFrameCount = frameCount;
-            return ::android::DEAD_OBJECT;  // Induce wait in `transfer`.
         }
-    } else {
-        LOG(FATAL) << __func__ << ": without a pipe!";
-        return ::android::UNKNOWN_ERROR;
+        if (++mWriteShutdownCount < kMaxErrorLogs) {
+            LOG(DEBUG) << __func__ << ": pipe shutdown or without a pipe, ignoring the write.";
+        }
+        *actualFrameCount = frameCount;
+        return ::android::DEAD_OBJECT;  // Induce wait in `transfer`.
     }
     mWriteShutdownCount = 0;
 
@@ -376,19 +381,25 @@ std::shared_ptr<r_submix::SubmixRoute> StreamRemoteSubmix::prepareCurrentRoute(
 }
 
 ndk::ScopedAStatus StreamRemoteSubmix::prepareToClose() {
-    std::shared_ptr<r_submix::SubmixRoute> currentRoute;
-    {
-        std::lock_guard guard(mLock);
-        currentRoute = mCurrentRoute;
-    }
-    if (currentRoute != nullptr) {
-        if (!mIsInput) {
-            // The client already considers this stream as closed, release the output end.
-            currentRoute->closeStream(mIsInput);
-        }
-    } else {
+    if (isClosed()) {
         LOG(DEBUG) << __func__ << ": stream already closed";
         return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+    }
+    std::shared_ptr<r_submix::SubmixRoute> currentRoute;
+    bool needCloseStream = false;
+    {
+        std::lock_guard guard(mLock);
+        if (mStreamReleased) {
+            return ndk::ScopedAStatus::ok();
+        }
+        currentRoute = mCurrentRoute;
+        if (currentRoute != nullptr && !mIsInput) {
+            mStreamReleased = true;
+            needCloseStream = true;
+        }
+    }
+    if (needCloseStream) {
+        currentRoute->closeStream(mIsInput);
     }
     return ndk::ScopedAStatus::ok();
 }
@@ -425,10 +436,11 @@ ndk::ScopedAStatus StreamRemoteSubmix::setConnectedDevices(const ConnectedDevice
     if (newCurrentRoute) {
         std::lock_guard guard(mLock);
         mCurrentRoute = newCurrentRoute;
+        mStreamReleased = false;
         LOG(DEBUG) << __func__ << ": connected to " << newAddress.toString();
     } else {
-        // Do not update `mCurrentRoute`, it will be cleaned up by the worker thread.
         LOG(DEBUG) << __func__ << ": disconnected";
+        shutdown();
     }
     return ndk::ScopedAStatus::ok();
 }
