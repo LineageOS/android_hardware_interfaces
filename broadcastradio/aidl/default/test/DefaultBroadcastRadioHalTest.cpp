@@ -261,6 +261,79 @@ TEST_F(DefaultBroadcastRadioHalTest, UpdateImageInvalidArguments) {
     ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
 }
 
+TEST_F(DefaultBroadcastRadioHalTest, UpdateMetadataAndNotify) {
+    auto halResult = mBroadcastRadioHal->setTunerCallback(mTunerCallback);
+    ASSERT_TRUE(halResult.isOk());
+
+    halResult = mBroadcastRadioHal->tune(kFmSel1);
+    ASSERT_TRUE(halResult.isOk());
+    verifyUpdatedProgramInfo(kFmSel1);
+
+    mTunerCallback->reset();
+
+    const char* args[] = {"--updateMetadata", "94900", "songTitle", "NewTitle"};
+    binder_status_t dumpResult = mBroadcastRadioHal->dump(-1, args, 4);
+    ASSERT_EQ(dumpResult, STATUS_OK);
+
+    ASSERT_TRUE(mTunerCallback->waitOnCurrentProgramInfoChangedCallback());
+    ProgramInfo infoCb = mTunerCallback->getCurrentProgramInfo();
+    EXPECT_EQ(infoCb.selector, kFmSel1);
+
+    bool foundTitle = false;
+    for (const auto& metadata : infoCb.metadata) {
+        if (metadata.getTag() == Metadata::songTitle) {
+            EXPECT_EQ(metadata.get<Metadata::songTitle>(), "NewTitle");
+            foundTitle = true;
+        }
+    }
+    EXPECT_TRUE(foundTitle);
+}
+
+TEST_F(DefaultBroadcastRadioHalTest, AddRemoveStationAndNotify) {
+    auto halResult = mBroadcastRadioHal->setTunerCallback(mTunerCallback);
+    ASSERT_TRUE(halResult.isOk());
+
+    ProgramFilter filter = {};
+    halResult = mBroadcastRadioHal->startProgramListUpdates(filter);
+    ASSERT_TRUE(halResult.isOk());
+    ASSERT_TRUE(mTunerCallback->waitProgramReady());
+
+    mTunerCallback->reset();
+
+    const char* addArgs[] = {"--addStation", "105500", "NewStation", "NewArtist", "NewSong"};
+    binder_status_t dumpResult = mBroadcastRadioHal->dump(-1, addArgs, 5);
+    ASSERT_EQ(dumpResult, STATUS_OK);
+
+    ASSERT_TRUE(mTunerCallback->waitProgramReady());
+    auto programList = mTunerCallback->getProgramList();
+    ProgramSelector newSel = utils::makeSelectorAmfm(105500);
+    bool found = false;
+    for (const auto& info : programList) {
+        if (info.selector == newSel) {
+            found = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(found);
+
+    mTunerCallback->reset();
+
+    const char* removeArgs[] = {"--removeStation", "105500"};
+    dumpResult = mBroadcastRadioHal->dump(-1, removeArgs, 2);
+    ASSERT_EQ(dumpResult, STATUS_OK);
+
+    ASSERT_TRUE(mTunerCallback->waitProgramReady());
+    programList = mTunerCallback->getProgramList();
+    found = false;
+    for (const auto& info : programList) {
+        if (info.selector == newSel) {
+            found = true;
+            break;
+        }
+    }
+    EXPECT_FALSE(found);
+}
+
 TEST_F(DefaultBroadcastRadioHalTest, GetProperties) {
     vector<VirtualProgram> mockPrograms = getAmFmMockTestRadio().getProgramList();
     Properties prop;

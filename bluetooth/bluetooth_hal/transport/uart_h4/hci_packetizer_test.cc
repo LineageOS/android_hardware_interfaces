@@ -219,5 +219,22 @@ TEST_F(HciPacketizerTest, EnhancedValidationOffWithoutValidPacket) {
     ProcessDataStream(std::span(data_stream));
 }
 
+TEST_F(HciPacketizerTest, IsoDataPayloadLengthMasking) {
+    // Verifies that the payload length for ISO Data packets correctly masks out the upper 2 bits
+    // of the second length byte.
+    // Length bytes are 0x03 and 0xC0. 0xC0 & 0x3F = 0x00, so length is 0x0003.
+    HciPacketTestParam test_param = {.packet_type = HciPacketType::kIsoData,
+                                     .preamble = std::vector<uint8_t>{0x00, 0x00, 0x03, 0xC0},
+                                     .payload = std::vector<uint8_t>{0x01, 0x02, 0x03}};
+
+    const std::vector<uint8_t> data_stream = GenerateStreamWithHciPacket(test_param);
+
+    EXPECT_CALL(mock_packet_handler_,
+                HalPacketCallback(MatcherFactory::CreateHalPacketMatcher(HalPacket(data_stream))))
+            .Times(1);
+
+    ProcessDataStream(std::span(data_stream));
+}
+
 }  // namespace
 }  // namespace bluetooth_hal::transport
