@@ -80,6 +80,7 @@ cc_test {
         "KeyBlobUpgradeTest.cpp",
         "KeyMintTest.cpp",
         "MlDsaTest.cpp",
+        "MlKemTest.cpp",
         "SecureElementProvisioningTest.cpp",
     ],
     static_libs: [

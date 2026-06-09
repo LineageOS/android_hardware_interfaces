@@ -82,18 +82,34 @@ namespace {
 // induce specific behaviour, as indicated by the functions below.
 
 // Current TEE KeyMint supports all algorithms.
-std::vector<std::string> keyblob_names_tee = {
+std::vector<std::string> keyblob_names_tee = {"aes-key",
+                                              "aes-key-rr",
+                                              "des-key",
+                                              "hmac-key",
+                                              "rsa-key",
+                                              "p256-key",
+                                              "ed25519-key",
+                                              "x25519-key",
+                                              "mldsa-key",
+                                              "mlkem-key",
+                                              "rsa-attest-key",
+                                              "p256-attest-key",
+                                              "ed25519-attest-key",
+                                              "mldsa-attest-key"};
+
+// TEE KeyMint < v6 does not support ML-KEM.
+std::vector<std::string> keyblob_names_tee_no_mlkem = {
         "aes-key",         "aes-key-rr",         "des-key",         "hmac-key",  "rsa-key",
         "p256-key",        "ed25519-key",        "x25519-key",      "mldsa-key", "rsa-attest-key",
         "p256-attest-key", "ed25519-attest-key", "mldsa-attest-key"};
 
-// TEE KeyMint before < v5 does not support ML-DSA.
+// TEE KeyMint < v5 does not support ML-DSA.
 std::vector<std::string> keyblob_names_tee_no_mldsa = {
         "aes-key",        "aes-key-rr",      "des-key",           "hmac-key",
         "rsa-key",        "p256-key",        "ed25519-key",       "x25519-key",
         "rsa-attest-key", "p256-attest-key", "ed25519-attest-key"};
 
-// TEE KeyMint before < v2 supports neither ML-DSA nor curve 25519.
+// TEE KeyMint < v2 supports neither ML-DSA nor curve 25519.
 std::vector<std::string> keyblob_names_tee_no_25519 = {
         "aes-key", "aes-key-rr", "des-key",        "hmac-key",
         "rsa-key", "p256-key",   "rsa-attest-key", "p256-attest-key"};
@@ -114,7 +130,8 @@ bool requires_rr(const std::string& name) {
 
 bool is_asymmetric(const std::string& name) {
     return (name.find("rsa") != std::string::npos || name.find("25519") != std::string::npos ||
-            name.find("p256") != std::string::npos || name.find("mldsa") != std::string::npos);
+            name.find("p256") != std::string::npos || name.find("mldsa") != std::string::npos ||
+            name.find("mlkem") != std::string::npos);
 }
 
 std::string keyblob_subdir(const std::string& keyblob_dir, const std::string& full_name,
@@ -220,11 +237,14 @@ class KeyBlobUpgradeTest : public KeyMintAidlTestBase {
         if (SecLevel() == SecurityLevel::STRONGBOX) {
             return keyblob_names_sb;
         } else if (!Curve25519Supported(SecLevel(), aidl_version)) {
-            // TEE KeyMint v1 does not support curve 25519 (nor ML-DSA).
+            // TEE KeyMint v1 does not support curve 25519 (nor ML-DSA/ML-KEM).
             return keyblob_names_tee_no_25519;
         } else if (!MlDsaSupported(SecLevel(), aidl_version)) {
-            // TEE KeyMint v2-v4 does not support ML-DSA
+            // TEE KeyMint v2-v4 does not support ML-DSA or ML-KEM.
             return keyblob_names_tee_no_mldsa;
+        } else if (!MlKemSupported(SecLevel(), aidl_version)) {
+            // TEE KeyMint v5 does not support ML-KEM
+            return keyblob_names_tee_no_mlkem;
         } else {
             return keyblob_names_tee;
         }
@@ -413,6 +433,15 @@ TEST_P(KeyBlobUpgradeTest, CreateKeyBlobsBefore) {
                             .Authorization(TAG_NO_AUTH_REQUIRED)
                             .SetDefaultValidity(),
             },
+            {
+                    "mlkem-key",
+                    AuthorizationSetBuilder()
+                            .Authorization(TAG_ALGORITHM, Algorithm::ML_KEM)
+                            .Authorization(TAG_ML_KEM_VARIANT, MlKemVariant::ML_KEM_768)
+                            .Authorization(TAG_PURPOSE, KeyPurpose::DECAPSULATE)
+                            .Authorization(TAG_NO_AUTH_REQUIRED)
+                            .SetDefaultValidity(),
+            },
     };
 
     for (std::string name : keyblob_names()) {
@@ -569,6 +598,17 @@ TEST_P(KeyBlobUpgradeTest, UseKeyBlobsBeforeOrAfter) {
                 builder.Digest(Digest::NONE);
                 string signature = SignMessage(keyblob, message, builder);
                 LocalVerifyMessage(cert, message, signature, builder);
+            } else if (name.find("mlkem-key") != std::string::npos) {
+                std::vector<uint8_t> ciphertext;
+                std::vector<uint8_t> expected_shared_secret;
+                LocalEncapsulate(cert, ciphertext, expected_shared_secret);
+
+                string ciphertext_str(ciphertext.begin(), ciphertext.end());
+                string recovered_shared_secret =
+                        DecapsulateMessage(keyblob, ciphertext_str, builder);
+                ASSERT_EQ(recovered_shared_secret.size(), expected_shared_secret.size());
+                EXPECT_EQ(0, memcmp(recovered_shared_secret.data(), expected_shared_secret.data(),
+                                    recovered_shared_secret.size()));
             } else if (name.find("x25519-key") != std::string::npos) {
                 // Generate EC key on same curve locally (with access to private key material).
                 uint8_t localPrivKeyData[32];
