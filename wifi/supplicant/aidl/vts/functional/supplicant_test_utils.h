@@ -52,6 +52,16 @@ bool isFilsSupported(std::shared_ptr<ISupplicantStaIface> iface) {
     return keyMgmtSupported(iface, filsMask);
 }
 
+void startSupplicantService() {
+    // Select method based on whether the HIDL or AIDL
+    // Vendor HAL is available.
+    if (SupplicantAidlTestUtils::useAidlService()) {
+        SupplicantAidlTestUtils::startSupplicant();
+    } else {
+        SupplicantLegacyTestUtils::startSupplicant();
+    }
+}
+
 void stopSupplicantService() {
     // Select method based on whether the HIDL or AIDL
     // Vendor HAL is available.
