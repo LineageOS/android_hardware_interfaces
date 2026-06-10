@@ -1944,12 +1944,12 @@ std::string FakeVehicleHardware::genFakeDataCommand(const std::vector<std::strin
             return parseErrMsg("buttonState", options[6], "int");
         }
 
-        int32_t pointerId[pointerCount];
-        int32_t toolType[pointerCount];
-        float xData[pointerCount];
-        float yData[pointerCount];
-        float pressure[pointerCount];
-        float size[pointerCount];
+        std::vector<int32_t> pointerId(pointerCount);
+        std::vector<int32_t> toolType(pointerCount);
+        std::vector<float> xData(pointerCount);
+        std::vector<float> yData(pointerCount);
+        std::vector<float> pressure(pointerCount);
+        std::vector<float> size(pointerCount);
 
         for (int i = 7, pc = 0; i < optionsSize; i += 7, pc += 1) {
             int offset = i;
@@ -1983,9 +1983,9 @@ std::string FakeVehicleHardware::genFakeDataCommand(const std::vector<std::strin
         }
 
         // Send back to HAL
-        onValueChangeCallback(createHwMotionInputProp(area, display, inputType, action, buttonState,
-                                                      pointerCount, pointerId, toolType, xData,
-                                                      yData, pressure, size));
+        onValueChangeCallback(createHwMotionInputProp(
+                area, display, inputType, action, buttonState, pointerCount, pointerId.data(),
+                toolType.data(), xData.data(), yData.data(), pressure.data(), size.data()));
 
         std::string successMessage = StringPrintf(
                 "motion event generated successfully with area:%d, display:%d,"

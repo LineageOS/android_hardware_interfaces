@@ -2881,6 +2881,24 @@ TEST_F(DefaultVehicleHalTest, testRegisterSupportedValueChange_monitorBinderLife
             << "expect one OnBinderDied context when one client is registered";
 }
 
+TEST_F(DefaultVehicleHalTest, testRegisterSupportedValueChangeCallback_nullCallback) {
+    auto vhalPropIdAreaId = VhalPropIdAreaId{.propId = testInt32VecProp(1), .areaId = 0};
+    auto status = getClient()->registerSupportedValueChangeCallback(
+            nullptr, std::vector<VhalPropIdAreaId>{vhalPropIdAreaId});
+
+    ASSERT_FALSE(status.isOk());
+    ASSERT_EQ(status.getExceptionCode(), EX_NULL_POINTER);
+}
+
+TEST_F(DefaultVehicleHalTest, testUnregisterSupportedValueChangeCallback_nullCallback) {
+    auto vhalPropIdAreaId = VhalPropIdAreaId{.propId = testInt32VecProp(1), .areaId = 0};
+    auto status = getClient()->unregisterSupportedValueChangeCallback(
+            nullptr, std::vector<VhalPropIdAreaId>{vhalPropIdAreaId});
+
+    ASSERT_FALSE(status.isOk());
+    ASSERT_EQ(status.getExceptionCode(), EX_NULL_POINTER);
+}
+
 }  // namespace vehicle
 }  // namespace automotive
 }  // namespace hardware
