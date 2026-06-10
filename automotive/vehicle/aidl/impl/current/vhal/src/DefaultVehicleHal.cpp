@@ -35,6 +35,7 @@
 
 #include <inttypes.h>
 #include <chrono>
+#include <cmath>
 #include <set>
 #include <unordered_set>
 
@@ -836,6 +837,10 @@ VhalResult<void> DefaultVehicleHal::checkSubscribeOptions(
 
         if (config.changeMode == VehiclePropertyChangeMode::CONTINUOUS) {
             float sampleRateHz = option.sampleRate;
+            if (!std::isfinite(sampleRateHz)) {
+                return StatusError(StatusCode::INVALID_ARG)
+                       << "invalid sample rate: " << sampleRateHz << " HZ";
+            }
             float minSampleRateHz = config.minSampleRate;
             float maxSampleRateHz = config.maxSampleRate;
             float defaultRateHz =

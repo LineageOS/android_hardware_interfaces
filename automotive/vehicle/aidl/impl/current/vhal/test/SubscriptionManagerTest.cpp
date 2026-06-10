@@ -26,6 +26,7 @@
 
 #include <float.h>
 #include <chrono>
+#include <cmath>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -530,6 +531,14 @@ TEST_F(SubscriptionManagerTest, testCheckSampleRateHzInvalidTooSmall) {
 
 TEST_F(SubscriptionManagerTest, testCheckSampleRateHzInvalidZero) {
     ASSERT_FALSE(SubscriptionManager::checkSampleRateHz(0));
+}
+
+TEST_F(SubscriptionManagerTest, testCheckSampleRateHzInvalidNaN) {
+    ASSERT_FALSE(SubscriptionManager::checkSampleRateHz(NAN));
+}
+
+TEST_F(SubscriptionManagerTest, testCheckSampleRateHzInvalidInfinity) {
+    ASSERT_FALSE(SubscriptionManager::checkSampleRateHz(INFINITY));
 }
 
 TEST_F(SubscriptionManagerTest, testCheckResolutionValid) {

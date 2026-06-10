@@ -23,6 +23,7 @@
 #include <utils/SystemClock.h>
 
 #include <inttypes.h>
+#include <cmath>
 
 namespace android {
 namespace hardware {
@@ -75,6 +76,9 @@ bool SubscriptionManager::checkSampleRateHz(float sampleRateHz) {
 }
 
 Result<int64_t> SubscriptionManager::getIntervalNanos(float sampleRateHz) {
+    if (!std::isfinite(sampleRateHz)) {
+        return Error() << "invalid sample rate, must be finite";
+    }
     int64_t intervalNanos = 0;
     if (sampleRateHz <= 0) {
         return Error() << "invalid sample rate, must be a positive number";

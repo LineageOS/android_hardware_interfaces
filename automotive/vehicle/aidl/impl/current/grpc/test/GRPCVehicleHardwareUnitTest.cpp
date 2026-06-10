@@ -13,6 +13,12 @@
 // limitations under the License.
 
 #include "GRPCVehicleHardware.h"
+
+// Workaround for AIDL enum conflicting with a macro in system header.
+// See b/427539387 for more information.
+#include <netdb.h>
+#undef TRY_AGAIN
+
 #include "VehicleServer.grpc.pb.h"
 #include "VehicleServer.pb.h"
 #include "VehicleServer_mock.grpc.pb.h"
@@ -527,6 +533,55 @@ TEST_F(GRPCVehicleHardwareUnitTest, TestGetValuesOutdatedRetry) {
     EXPECT_THAT(gotResults[0].prop->value.int32Values, ElementsAre(testValue2));
     EXPECT_GT(gotResults[0].prop->timestamp, startTimestamp);
     EXPECT_LT(gotResults[0].prop->timestamp, elapsedRealtimeNano());
+}
+
+TEST_F(GRPCVehicleHardwareUnitTest, TestGetValuesOutdatedMaxRetryReached) {
+    int64_t testRequestId = 1234;
+    int32_t testPropId = 4321;
+    int32_t testValue = 123456;
+    int32_t testTimestampOutdated = 1000;
+    int32_t testTimestampLatest = 2000;
+
+    // A property update event for testTimestampLatest happens before getValues returns.
+    generatePropertyUpdateEvent(testPropId, testTimestampLatest);
+
+    // GetValues always returns an outdated result.
+    EXPECT_CALL(*mGrpcStub, GetValues(_, _, _))
+            .Times(5)
+            .WillRepeatedly([testRequestId, testPropId, testValue, testTimestampOutdated](
+                                    ::grpc::ClientContext* context,
+                                    const proto::VehiclePropValueRequests& request,
+                                    proto::GetValueResults* response) {
+                response->Clear();
+                auto* resultPtr = response->add_results();
+                resultPtr->set_request_id(testRequestId);
+                resultPtr->set_status(proto::StatusCode::STATUS_CODE_OK);
+                auto* valuePtr = resultPtr->mutable_value();
+                valuePtr->set_prop(testPropId);
+                valuePtr->set_timestamp(testTimestampOutdated);
+                valuePtr->add_int32_values(testValue);
+                return ::grpc::Status::OK;
+            });
+
+    std::vector<aidlvhal::GetValueRequest> requests;
+    requests.push_back(aidlvhal::GetValueRequest{.requestId = testRequestId,
+                                                 .prop = {
+                                                         .prop = testPropId,
+                                                 }});
+
+    std::vector<aidlvhal::GetValueResult> gotResults;
+
+    auto status = mHardware->getValues(
+            std::make_shared<GRPCVehicleHardware::GetValuesCallback>(
+                    [&gotResults](std::vector<aidlvhal::GetValueResult> results) {
+                        for (const auto& result : results) {
+                            gotResults.push_back(result);
+                        }
+                    }),
+            requests);
+
+    EXPECT_EQ(status, aidlvhal::StatusCode::TRY_AGAIN);
+    EXPECT_TRUE(gotResults.empty());
 }
 
 TEST_F(GRPCVehicleHardwareUnitTest, testGetMinMaxSupportedValues) {
