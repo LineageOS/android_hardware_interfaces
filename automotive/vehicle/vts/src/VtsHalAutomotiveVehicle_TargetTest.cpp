@@ -65,6 +65,8 @@ using ::aidl::android::hardware::automotive::vehicle::IVehicleCallback;
 using ::aidl::android::hardware::automotive::vehicle::MinMaxSupportedValueResult;
 using ::aidl::android::hardware::automotive::vehicle::PropIdAreaId;
 using ::aidl::android::hardware::automotive::vehicle::RawPropValues;
+using ::aidl::android::hardware::automotive::vehicle::SetValueRequest;
+using ::aidl::android::hardware::automotive::vehicle::SetValueRequests;
 using ::aidl::android::hardware::automotive::vehicle::SetValueResult;
 using ::aidl::android::hardware::automotive::vehicle::SetValueResults;
 using ::aidl::android::hardware::automotive::vehicle::StatusCode;
@@ -78,6 +80,7 @@ using ::aidl::android::hardware::automotive::vehicle::VehiclePropertyChangeMode;
 using ::aidl::android::hardware::automotive::vehicle::VehiclePropertyGroup;
 using ::aidl::android::hardware::automotive::vehicle::VehiclePropertyStatus;
 using ::aidl::android::hardware::automotive::vehicle::VehiclePropertyType;
+using ::aidl::android::hardware::automotive::vehicle::VehiclePropValue;
 using ::aidl::android::hardware::automotive::vehicle::VersionForVehicleProperty;
 using ::android::getAidlHalInstanceNames;
 using ::android::uptimeMillis;
@@ -208,12 +211,23 @@ class VtsHalAutomotiveTest : public testing::Test {
                (property & toInt(VehicleArea::MASK)) == toInt(VehicleArea::GLOBAL);
     }
 
+    static bool isReadWrite(const IHalPropConfig& cfg) {
+        bool isReadWrite = (cfg.getAccess() == toInt(VehiclePropertyAccess::READ_WRITE));
+        if (cfg.getAreaConfigSize() != 0 &&
+            cfg.getAreaConfigs()[0]->getAccess() != toInt(VehiclePropertyAccess::NONE)) {
+            isReadWrite = (cfg.getAreaConfigs()[0]->getAccess() ==
+                           toInt(VehiclePropertyAccess::READ_WRITE));
+        }
+        return isReadWrite;
+    }
+
   protected:
     std::shared_ptr<IVhalClient> mVhalClient;
     std::shared_ptr<VtsVehicleCallback> mCallback;
 
     bool checkIsSupported(int32_t propertyId);
     void connectToVhal(const ServiceDescriptor& descriptor);
+    bool findAvailableWritableGlobalBooleanProp(int32_t* outPropId);
 
     static bool isUnavailable(const VhalClientResult<std::unique_ptr<IHalPropValue>>& result);
     static bool isResultOkayWithValue(
@@ -235,6 +249,27 @@ void VtsHalAutomotiveTest::connectToVhal(const ServiceDescriptor& descriptor) {
     ASSERT_NE(mVhalClient, nullptr) << "Failed to connect to VHAL";
 
     mCallback = std::make_shared<VtsVehicleCallback>();
+}
+
+bool VtsHalAutomotiveTest::findAvailableWritableGlobalBooleanProp(int32_t* outPropId) {
+    auto result = mVhalClient->getAllPropConfigs();
+    if (!result.ok()) {
+        return false;
+    }
+
+    for (const auto& cfgPtr : result.value()) {
+        const IHalPropConfig& cfg = *cfgPtr;
+        int32_t propId = cfg.getPropId();
+        if (!(isBooleanGlobalProp(propId) && isReadWrite(cfg) && isSystemProp(propId))) {
+            continue;
+        }
+        auto getValueResult = mVhalClient->getValueSync(*mVhalClient->createHalPropValue(propId));
+        if (isResultOkayWithValue(getValueResult, 0) || isResultOkayWithValue(getValueResult, 1)) {
+            *outPropId = propId;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool VtsHalAutomotiveTest::isResultOkayWithValue(
@@ -481,13 +516,7 @@ TEST_P(VtsHalAutomotiveVehicleTargetTest, setProp) {
         const IHalPropConfig& cfg = *cfgPtr;
         int32_t propId = cfg.getPropId();
         // test on boolean and writable property
-        bool isReadWrite = (cfg.getAccess() == toInt(VehiclePropertyAccess::READ_WRITE));
-        if (cfg.getAreaConfigSize() != 0 &&
-            cfg.getAreaConfigs()[0]->getAccess() != toInt(VehiclePropertyAccess::NONE)) {
-            isReadWrite = (cfg.getAreaConfigs()[0]->getAccess() ==
-                           toInt(VehiclePropertyAccess::READ_WRITE));
-        }
-        if (isReadWrite && isBooleanGlobalProp(propId) && !hvacProps.count(propId)) {
+        if (isBooleanGlobalProp(propId) && isReadWrite(cfg) && !hvacProps.count(propId)) {
             auto propToGet = mVhalClient->createHalPropValue(propId);
             auto getValueResult = mVhalClient->getValueSync(*propToGet);
 
@@ -1583,6 +1612,136 @@ TEST_P(VtsHalAutomotiveVehicleTargetTest, testGetValuesBatchPartialError) {
     // Valid property should succeed (or be UNAVAILABLE, but not INVALID_ARG)
     EXPECT_NE(validResult.status, StatusCode::INVALID_ARG);
     // Invalid property should fail with INVALID_ARG
+    EXPECT_EQ(invalidResult.status, StatusCode::INVALID_ARG);
+}
+
+TEST_P(VtsHalAutomotiveVehicleTargetTest, testSetValuesDuplicateRequestIds) {
+    if (!mVhalClient->isAidlVhal()) {
+        GTEST_SKIP() << "Skip AIDL-only test on HIDL backend";
+    }
+
+    std::shared_ptr<IVehicle> aidlVhal =
+            IVehicle::fromBinder(SpAIBinder(AServiceManager_checkService(GetParam().name.c_str())));
+    ASSERT_NE(aidlVhal, nullptr) << "Failed to connect to AIDL VHAL";
+
+    int32_t propId;
+    if (!findAvailableWritableGlobalBooleanProp(&propId)) {
+        GTEST_SKIP() << "No available writable global boolean property found, skip test";
+    }
+
+    std::shared_ptr<RawVehicleCallback> callback = ndk::SharedRefBase::make<RawVehicleCallback>();
+
+    auto boolPropVal = mVhalClient->createHalPropValue(propId);
+    boolPropVal->setInt32Values({1});
+    VehiclePropValue aidlBoolVal =
+            *reinterpret_cast<const VehiclePropValue*>(boolPropVal->toVehiclePropValue());
+    auto invalidPropVal = mVhalClient->createHalPropValue(kInvalidProp);
+    invalidPropVal->setInt32Values({1});
+    VehiclePropValue aidlInvalidVal =
+            *reinterpret_cast<const VehiclePropValue*>(invalidPropVal->toVehiclePropValue());
+
+    SetValueRequests requests;
+    std::vector<SetValueRequest> requestPayloads = {
+            {.requestId = 1, .value = aidlBoolVal},
+            {.requestId = 1, .value = aidlInvalidVal}  // Duplicate request ID
+    };
+    ASSERT_TRUE(vectorToStableLargeParcelable(std::move(requestPayloads), &requests).isOk());
+
+    auto status = aidlVhal->setValues(callback, requests);
+
+    ASSERT_FALSE(status.isOk()) << "Expect setValues to fail with duplicate request IDs";
+    ASSERT_EQ(status.getExceptionCode(), EX_SERVICE_SPECIFIC);
+    ASSERT_EQ(status.getServiceSpecificError(), toInt(StatusCode::INVALID_ARG));
+}
+
+TEST_P(VtsHalAutomotiveVehicleTargetTest, testSetValuesDuplicateProperties) {
+    if (!mVhalClient->isAidlVhal()) {
+        GTEST_SKIP() << "Skip AIDL-only test on HIDL backend";
+    }
+
+    std::shared_ptr<IVehicle> aidlVhal =
+            IVehicle::fromBinder(SpAIBinder(AServiceManager_checkService(GetParam().name.c_str())));
+    ASSERT_NE(aidlVhal, nullptr) << "Failed to connect to AIDL VHAL";
+
+    int32_t propId;
+    if (!findAvailableWritableGlobalBooleanProp(&propId)) {
+        GTEST_SKIP() << "No available writable global boolean property found, skip test";
+    }
+
+    std::shared_ptr<RawVehicleCallback> callback = ndk::SharedRefBase::make<RawVehicleCallback>();
+
+    auto propVal = mVhalClient->createHalPropValue(propId);
+    propVal->setInt32Values({1});
+    VehiclePropValue aidlVal =
+            *reinterpret_cast<const VehiclePropValue*>(propVal->toVehiclePropValue());
+
+    SetValueRequests requests;
+    std::vector<SetValueRequest> requestPayloads = {
+            {.requestId = 1, .value = aidlVal},
+            {.requestId = 2, .value = aidlVal}  // Duplicate property (same prop, same area)
+    };
+    ASSERT_TRUE(vectorToStableLargeParcelable(std::move(requestPayloads), &requests).isOk());
+
+    auto status = aidlVhal->setValues(callback, requests);
+
+    ASSERT_FALSE(status.isOk()) << "Expect setValues to fail with duplicate properties";
+    ASSERT_EQ(status.getExceptionCode(), EX_SERVICE_SPECIFIC);
+    ASSERT_EQ(status.getServiceSpecificError(), toInt(StatusCode::INVALID_ARG));
+}
+
+TEST_P(VtsHalAutomotiveVehicleTargetTest, testSetValuesBatchPartialError) {
+    if (!mVhalClient->isAidlVhal()) {
+        GTEST_SKIP() << "Skip AIDL-only test on HIDL backend";
+    }
+
+    std::shared_ptr<IVehicle> aidlVhal =
+            IVehicle::fromBinder(SpAIBinder(AServiceManager_checkService(GetParam().name.c_str())));
+    ASSERT_NE(aidlVhal, nullptr) << "Failed to connect to AIDL VHAL";
+
+    int32_t propId;
+    if (!findAvailableWritableGlobalBooleanProp(&propId)) {
+        GTEST_SKIP() << "No available writable global boolean property found, skip test";
+    }
+
+    // Get current value to set it back (avoid side effects)
+    auto getProp = mVhalClient->createHalPropValue(propId);
+    auto getResult = mVhalClient->getValueSync(*getProp);
+    ASSERT_TRUE(getResult.ok()) << "Failed to get current value for writable property";
+
+    VehiclePropValue validAidlVal =
+            *reinterpret_cast<const VehiclePropValue*>(getResult.value()->toVehiclePropValue());
+
+    // Create an invalid value
+    auto invalidProp = mVhalClient->createHalPropValue(kInvalidProp, 0);
+    invalidProp->setInt32Values({1});
+    VehiclePropValue invalidAidlVal =
+            *reinterpret_cast<const VehiclePropValue*>(invalidProp->toVehiclePropValue());
+
+    std::shared_ptr<RawVehicleCallback> callback = ndk::SharedRefBase::make<RawVehicleCallback>();
+
+    SetValueRequests requests;
+    std::vector<SetValueRequest> requestPayloads = {{.requestId = 1, .value = validAidlVal},
+                                                    {.requestId = 2, .value = invalidAidlVal}};
+    ASSERT_TRUE(vectorToStableLargeParcelable(std::move(requestPayloads), &requests).isOk());
+
+    auto status = aidlVhal->setValues(callback, requests);
+
+    ASSERT_TRUE(status.isOk()) << "Expect setValues to return OK for partial failure, got: "
+                               << status.getDescription();
+
+    ASSERT_TRUE(callback->waitForSetResults(2, std::chrono::seconds(2)))
+            << "Timeout waiting for callbacks";
+
+    auto results = callback->getSetResults();
+
+    ASSERT_EQ(results.size(), 2u);
+
+    const auto& validResult = (results[0].requestId == 1) ? results[0] : results[1];
+    const auto& invalidResult = (results[0].requestId == 2) ? results[0] : results[1];
+
+    ASSERT_EQ(validResult.requestId, 1);
+    ASSERT_EQ(invalidResult.requestId, 2);
+    EXPECT_NE(validResult.status, StatusCode::INVALID_ARG);
     EXPECT_EQ(invalidResult.status, StatusCode::INVALID_ARG);
 }
 
