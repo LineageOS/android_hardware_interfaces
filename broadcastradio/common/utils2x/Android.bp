@@ -33,9 +33,6 @@ cc_library_static {
         "-Werror",
         "-Wno-error=implicit-fallthrough",
     ],
-    cppflags: [
-        "-std=c++1z",
-    ],
     srcs: [
         "Utils.cpp",
     ],
