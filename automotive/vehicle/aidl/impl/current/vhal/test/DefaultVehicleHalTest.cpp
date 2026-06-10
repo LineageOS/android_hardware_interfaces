@@ -1175,7 +1175,7 @@ TEST_P(SetValuesInvalidRequestTest, testSetValuesInvalidRequest) {
     };
     SetValueRequest normalRequest{.requestId = 1,
                                   .value = {
-                                          .prop = testInt32VecProp(0),
+                                          .prop = testInt32VecProp(1),
                                           .value.int32Values = {0},
                                   }};
     requests.payloads = {invalidRequest, normalRequest};

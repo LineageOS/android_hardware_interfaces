@@ -34,9 +34,9 @@
 #include <utils/Trace.h>
 
 #include <inttypes.h>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <set>
 #include <unordered_set>
 
 namespace android {
@@ -535,7 +535,7 @@ ScopedAStatus DefaultVehicleHal::getValues(const CallbackType& callback,
 
     auto maybeRequestIds = checkDuplicateRequests(getValueRequests);
     if (!maybeRequestIds.ok()) {
-        ALOGE("getValues: duplicate request ID");
+        ALOGE("getValues failed: %s", getErrorMsg(maybeRequestIds).c_str());
         return toScopedAStatus(maybeRequestIds, StatusCode::INVALID_ARG);
     }
 
@@ -627,7 +627,7 @@ ScopedAStatus DefaultVehicleHal::setValues(const CallbackType& callback,
 
     auto maybeRequestIds = checkDuplicateRequests(setValueRequests);
     if (!maybeRequestIds.ok()) {
-        ALOGE("setValues: duplicate request ID");
+        ALOGE("setValues failed: %s", getErrorMsg(maybeRequestIds).c_str());
         return toScopedAStatus(maybeRequestIds, StatusCode::INVALID_ARG);
     }
 
@@ -702,20 +702,45 @@ ScopedAStatus DefaultVehicleHal::setValues(const CallbackType& callback,
     return ScopedAStatus::ok();
 }
 
-#define CHECK_DUPLICATE_REQUESTS(PROP_NAME)                                                      \
-    do {                                                                                         \
-        std::vector<int64_t> requestIds;                                                         \
-        std::set<::aidl::android::hardware::automotive::vehicle::VehiclePropValue> requestProps; \
-        for (const auto& request : requests) {                                                   \
-            const auto& prop = request.PROP_NAME;                                                \
-            if (requestProps.count(prop) != 0) {                                                 \
-                return ::android::base::Error()                                                  \
-                       << "duplicate request for property: " << prop.toString();                 \
-            }                                                                                    \
-            requestProps.insert(prop);                                                           \
-            requestIds.push_back(request.requestId);                                             \
-        }                                                                                        \
-        return requestIds;                                                                       \
+#define CHECK_DUPLICATE_REQUESTS(PROP_NAME)                                                       \
+    do {                                                                                          \
+        std::vector<int64_t> requestIds;                                                          \
+        std::vector<size_t> propIndices;                                                          \
+        /* Pre-allocate memory to avoid reallocations */                                          \
+        requestIds.reserve(requests.size());                                                      \
+        propIndices.reserve(requests.size());                                                     \
+        for (size_t i = 0; i < requests.size(); ++i) {                                            \
+            requestIds.push_back(requests[i].requestId);                                          \
+            propIndices.push_back(i);                                                             \
+        }                                                                                         \
+        /* 1. Check for duplicate Request IDs */                                                  \
+        std::vector<int64_t> sortedIds = requestIds;                                              \
+        std::sort(sortedIds.begin(), sortedIds.end());                                            \
+        auto itId = std::adjacent_find(sortedIds.begin(), sortedIds.end());                       \
+        if (itId != sortedIds.end()) {                                                            \
+            return ::android::base::Error() << "duplicate request ID: " << *itId;                 \
+        }                                                                                         \
+        /* 2. Check for duplicate Properties (only compare prop ID and area ID) */                \
+        std::sort(propIndices.begin(), propIndices.end(), [&requests](size_t a, size_t b) {       \
+            const auto& propA = requests[a].PROP_NAME;                                            \
+            const auto& propB = requests[b].PROP_NAME;                                            \
+            if (propA.prop != propB.prop) {                                                       \
+                return propA.prop < propB.prop;                                                   \
+            }                                                                                     \
+            return propA.areaId < propB.areaId;                                                   \
+        });                                                                                       \
+        auto itProp = std::adjacent_find(                                                         \
+                propIndices.begin(), propIndices.end(), [&requests](size_t a, size_t b) {         \
+                    const auto& propA = requests[a].PROP_NAME;                                    \
+                    const auto& propB = requests[b].PROP_NAME;                                    \
+                    return propA.prop == propB.prop && propA.areaId == propB.areaId;              \
+                });                                                                               \
+        if (itProp != propIndices.end()) {                                                        \
+            return ::android::base::Error()                                                       \
+                   << "duplicate request for property: "                                          \
+                   << requests[*itProp].PROP_NAME.toString();                                     \
+        }                                                                                         \
+        return requestIds;                                                                        \
     } while (0);
 
 ::android::base::Result<std::vector<int64_t>> DefaultVehicleHal::checkDuplicateRequests(
