@@ -228,6 +228,18 @@ class SystemCallWrapper {
     virtual void Close(int fd) = 0;
 
     /**
+     * @brief Repositions read/write file offset.
+     *
+     * @param fd The file descriptor.
+     * @param offset The offset.
+     * @param whence Where to start the offset (SEEK_SET, SEEK_CUR, SEEK_END).
+     *
+     * @return On success, the resulting offset location. On error, -1 is
+     * returned, and errno is set appropriately.
+     */
+    virtual off_t Lseek(int fd, off_t offset, int whence) = 0;
+
+    /**
      * @brief Deletes a file or directory.
      *
      * @param path The path to the file or directory to delete.

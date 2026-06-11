@@ -90,6 +90,8 @@ class SystemCallWrapperImpl : public SystemCallWrapper {
 
     void Close(int fd) override { close(fd); }
 
+    off_t Lseek(int fd, off_t offset, int whence) override { return lseek(fd, offset, whence); }
+
     void Unlink(const char* path) override { unlink(path); }
 
     int InotifyInit() override { return inotify_init(); }
