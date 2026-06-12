@@ -476,6 +476,76 @@ TEST_F(FakeVehicleHalValueGeneratorsTest, testJsonFakeValueGeneratorDifferentTyp
     EXPECT_EQ(events, expectedValues);
 }
 
+TEST_F(FakeVehicleHalValueGeneratorsTest, testJsonFakeValueGeneratorObd2Int32ValuesTooLarge) {
+    std::string jsonContent = R"([
+        {
+            "timestamp": 1000000,
+            "areaId": 0,
+            "prop": 299896064,
+            "value": {
+                "int32Values": [
+    )";
+    for (int i = 0; i < 1000; ++i) {
+        jsonContent += "1";
+        if (i < 999) {
+            jsonContent += ",";
+        }
+    }
+    jsonContent += R"(
+                ],
+                "floatValues": [1.0]
+            }
+        }
+    ])";
+
+    std::unique_ptr<JsonFakeValueGenerator> generator =
+            std::make_unique<JsonFakeValueGenerator>(/*unused=*/true, jsonContent, /*iteration=*/1);
+    getHub()->registerGenerator(0, std::move(generator));
+
+    waitForEvents(1);
+    auto events = getEvents();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].prop, 299896064);
+    EXPECT_TRUE(events[0].value.byteValues.empty());
+}
+
+TEST_F(FakeVehicleHalValueGeneratorsTest, testJsonFakeValueGeneratorObd2FloatValuesTooLarge) {
+    std::string jsonContent = R"([
+        {
+            "timestamp": 1000000,
+            "areaId": 0,
+            "prop": 299896064,
+            "value": {
+                "int32Values": [1],
+                "floatValues": [
+    )";
+    for (int i = 0; i < 1000; ++i) {
+        jsonContent += "1.0";
+        if (i < 999) {
+            jsonContent += ",";
+        }
+    }
+    jsonContent += R"(
+                ]
+            }
+        }
+    ])";
+
+    std::unique_ptr<JsonFakeValueGenerator> generator =
+            std::make_unique<JsonFakeValueGenerator>(/*unused=*/true, jsonContent, /*iteration=*/1);
+    getHub()->registerGenerator(0, std::move(generator));
+
+    waitForEvents(1);
+    auto events = getEvents();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].prop, 299896064);
+    EXPECT_TRUE(events[0].value.byteValues.empty());
+}
+
+TEST_F(FakeVehicleHalValueGeneratorsTest, testRegisterNullptrGenerator) {
+    getHub()->registerGenerator(0, nullptr);
+}
+
 }  // namespace fake
 }  // namespace vehicle
 }  // namespace automotive

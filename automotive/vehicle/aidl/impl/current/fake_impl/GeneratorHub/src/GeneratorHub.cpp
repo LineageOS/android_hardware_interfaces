@@ -48,6 +48,10 @@ GeneratorHub::~GeneratorHub() {
 }
 
 void GeneratorHub::registerGenerator(int32_t id, std::unique_ptr<FakeValueGenerator> generator) {
+    if (generator == nullptr) {
+        ALOGE("%s: generator is null", __func__);
+        return;
+    }
     {
         std::scoped_lock<std::mutex> lockGuard(mGeneratorsLock);
         auto maybeNextEvent = generator->nextEvent();

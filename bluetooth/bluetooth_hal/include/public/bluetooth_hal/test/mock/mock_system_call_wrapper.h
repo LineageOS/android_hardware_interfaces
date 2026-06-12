@@ -66,6 +66,8 @@ class MockSystemCallWrapper : public SystemCallWrapper {
 
     MOCK_METHOD(void, Close, (int fd), (override));
 
+    MOCK_METHOD(off_t, Lseek, (int fd, off_t offset, int whence), (override));
+
     MOCK_METHOD(void, Unlink, (const char* path), (override));
 
     MOCK_METHOD(int, InotifyInit, (), (override));

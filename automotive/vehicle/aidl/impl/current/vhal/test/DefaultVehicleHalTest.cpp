@@ -33,6 +33,7 @@
 #include <utils/SystemClock.h>
 
 #include <chrono>
+#include <cmath>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -245,6 +246,22 @@ std::vector<SubscribeInvalidOptionsTestCase> getSubscribeInvalidOptionsTestCases
                             {
                                     .propId = GLOBAL_CONTINUOUS_PROP,
                                     .sampleRate = 0.0,
+                            },
+            },
+            {
+                    .name = "invalid_sample_rate_NaN",
+                    .option =
+                            {
+                                    .propId = GLOBAL_CONTINUOUS_PROP,
+                                    .sampleRate = NAN,
+                            },
+            },
+            {
+                    .name = "invalid_sample_rate_Infinity",
+                    .option =
+                            {
+                                    .propId = GLOBAL_CONTINUOUS_PROP,
+                                    .sampleRate = INFINITY,
                             },
             },
             {
@@ -2879,6 +2896,24 @@ TEST_F(DefaultVehicleHalTest, testRegisterSupportedValueChange_monitorBinderLife
 
     ASSERT_EQ(countOnBinderDiedContexts(), static_cast<size_t>(1))
             << "expect one OnBinderDied context when one client is registered";
+}
+
+TEST_F(DefaultVehicleHalTest, testRegisterSupportedValueChangeCallback_nullCallback) {
+    auto vhalPropIdAreaId = VhalPropIdAreaId{.propId = testInt32VecProp(1), .areaId = 0};
+    auto status = getClient()->registerSupportedValueChangeCallback(
+            nullptr, std::vector<VhalPropIdAreaId>{vhalPropIdAreaId});
+
+    ASSERT_FALSE(status.isOk());
+    ASSERT_EQ(status.getExceptionCode(), EX_NULL_POINTER);
+}
+
+TEST_F(DefaultVehicleHalTest, testUnregisterSupportedValueChangeCallback_nullCallback) {
+    auto vhalPropIdAreaId = VhalPropIdAreaId{.propId = testInt32VecProp(1), .areaId = 0};
+    auto status = getClient()->unregisterSupportedValueChangeCallback(
+            nullptr, std::vector<VhalPropIdAreaId>{vhalPropIdAreaId});
+
+    ASSERT_FALSE(status.isOk());
+    ASSERT_EQ(status.getExceptionCode(), EX_NULL_POINTER);
 }
 
 }  // namespace vehicle

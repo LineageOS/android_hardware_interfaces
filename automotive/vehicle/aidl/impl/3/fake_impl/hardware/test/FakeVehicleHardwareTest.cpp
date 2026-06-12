@@ -3424,6 +3424,41 @@ TEST_F(FakeVehicleHardwareTest, testDebugGenFakeDataMotionInput) {
     ASSERT_EQ(1u, events[0].value.int64Values.size());
 }
 
+TEST_F(FakeVehicleHardwareTest, testDebugGenFakeDataMotionInputLarge) {
+    int32_t propHwMotionInput = toInt(VehicleProperty::HW_MOTION_INPUT);
+    std::vector<std::string> options = {
+            "--genfakedata",
+            "--motioninput",
+            "1",  // area
+            "2",  // display
+            "3",  // inputType
+            "4",  // action
+            "5"   // buttonState
+    };
+    for (int i = 0; i < 1000; ++i) {
+        options.push_back("--pointer");
+        options.push_back(std::to_string(i));  // pointerId
+        options.push_back("1");                // toolType
+        options.push_back("1.0");              // x
+        options.push_back("1.0");              // y
+        options.push_back("1.0");              // pressure
+        options.push_back("1.0");              // size
+    }
+
+    subscribe(propHwMotionInput, /*areaId*/ 1, /*sampleRateHz*/ 0);
+
+    DumpResult result = getHardware()->dump(options);
+
+    ASSERT_FALSE(result.callerShouldDumpState);
+    ASSERT_THAT(result.buffer, HasSubstr("successfully"));
+
+    auto events = getChangedProperties();
+    ASSERT_EQ(1u, events.size());
+    EXPECT_EQ(propHwMotionInput, events[0].prop);
+    ASSERT_EQ(2005u, events[0].value.int32Values.size());
+    ASSERT_EQ(4000u, events[0].value.floatValues.size());
+}
+
 TEST_F(FakeVehicleHardwareTest, testGetEchoReverseBytes) {
     ASSERT_EQ(setValue(VehiclePropValue{
                       .prop = toInt(TestVendorProperty::ECHO_REVERSE_BYTES),
