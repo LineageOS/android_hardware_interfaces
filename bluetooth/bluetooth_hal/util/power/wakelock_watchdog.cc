@@ -28,6 +28,7 @@
 #include "android-base/logging.h"
 #include "bluetooth_hal/debug/debug_central.h"
 #include "bluetooth_hal/hal_types.h"
+#include "bluetooth_hal/util/flags.h"
 #include "bluetooth_hal/util/power/wakelock_util.h"
 #include "bluetooth_hal/util/system_call_wrapper.h"
 #include "bluetooth_hal/util/timer_manager.h"
@@ -150,10 +151,12 @@ void WakelockWatchdogImpl::Bark(WakeSource source, int remain_time) {
 }
 
 void WakelockWatchdogImpl::Bite(WakeSource source, pid_t tid) {
-    if (source == WakeSource::kTransport) {
-        // Long Transport wakelock can happen in heavy BT traffic, print log here
+    if (source == WakeSource::kTransport ||
+        (source == WakeSource::kSnoopLogger && IS_FLAG_ENABLED(vnd_snoop_logger_evict_mode))) {
+        // Long Transport/SnoopLogger wakelock can happen in heavy BT traffic, print log here
         // as a nice-to-have battery information instead of crash.
-        ANCHOR_LOG(AnchorType::kWatchdog) << "Long transport wakelock detected.";
+        ANCHOR_LOG(AnchorType::kWatchdog)
+                << "Long " << WakelockUtil::WakeSourceToString(source) << " wakelock detected.";
         Start(source);
         return;
     }
