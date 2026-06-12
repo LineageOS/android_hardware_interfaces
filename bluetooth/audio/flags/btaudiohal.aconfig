@@ -21,3 +21,10 @@ flag {
     description: "Flag to avoid deadlocks by calling session callbacks without holding internal mutex"
     bug: "523896951"
 }
+
+flag {
+    name: "leaudio_bidirectional_sw_offload"
+    namespace: "bluetooth"
+    description: "Flag to guard the LE Audio LC3 software offload support and general software offload refactoring"
+    bug: "523125133"
+}
