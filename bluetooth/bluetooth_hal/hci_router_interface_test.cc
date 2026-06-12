@@ -15,6 +15,7 @@
  */
 
 #include "bluetooth_hal/hci_router_interface.h"
+#include "bluetooth_hal/test/mock/mock_hal_config_loader.h"
 
 #include <functional>
 #include <memory>
@@ -30,6 +31,7 @@ namespace bluetooth_hal::hci {
 namespace {
 
 using ::bluetooth_hal::HalState;
+using ::bluetooth_hal::config::MockHalConfigLoader;
 using ::bluetooth_hal::transport::TransportInstanceCallback;
 using ::testing::_;
 using ::testing::An;
@@ -81,6 +83,10 @@ class HciRouterInterfaceTest : public Test {
     HciRouterInterfaceTest() {}
 
     void SetUp() override {
+        MockHalConfigLoader::SetMockLoader(&mock_hal_config_loader_);
+        ON_CALL(mock_hal_config_loader_, IsUsingRealtimeThread()).WillByDefault(Return(false));
+        ON_CALL(mock_hal_config_loader_, IsAcceleratedBtOnSupported()).WillByDefault(Return(false));
+
         mock_hci_router_async_ = std::make_shared<MockHciRouterAsync>();
         mock_hci_router_callback_ = std::make_shared<MockHciRouterCallback>();
         // Expect DoInRouterThread to be called in the constructor for
@@ -96,11 +102,13 @@ class HciRouterInterfaceTest : public Test {
         hci_router_interface_.reset();
         mock_hci_router_async_.reset();
         mock_hci_router_callback_.reset();
+        MockHalConfigLoader::SetMockLoader(nullptr);
     }
 
     std::shared_ptr<HciRouterInterfaceTestInstance> hci_router_interface_;
     std::shared_ptr<MockHciRouterAsync> mock_hci_router_async_;
     std::shared_ptr<HciRouterCallback> mock_hci_router_callback_;
+    testing::NiceMock<MockHalConfigLoader> mock_hal_config_loader_;
 };
 
 TEST_F(HciRouterInterfaceTest, Initialize) {

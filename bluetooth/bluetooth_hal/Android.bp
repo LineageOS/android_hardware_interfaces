@@ -90,7 +90,6 @@ filegroup {
     srcs: [
         "bluetooth_hal.cc",
         "bluetooth_hci.cc",
-        "hci_router.cc",
         "hci_router_interface.cc",
         "hci_router_async.cc",
         "hci_router_client.cc",
@@ -417,8 +416,6 @@ cc_test {
     name: "bluetooth_hal_hci_router_test",
     defaults: ["bluetooth_hal_test_defaults"],
     srcs: [
-        "hci_router.cc",
-        "hci_router_test.cc",
         "hci_router_interface.cc",
         "hci_router_interface_test.cc",
         "hci_router_async.cc",

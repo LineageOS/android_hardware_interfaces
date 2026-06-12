@@ -104,4 +104,9 @@ bool HciRouterInterface::DoInRouterThread(std::function<void()> task) {
     return hci_router_async_->DoInRouterThread(std::move(task));
 }
 
+HciRouter& HciRouter::GetRouter() {
+    static HciRouterInterface router;
+    return router;
+}
+
 }  // namespace bluetooth_hal::hci
