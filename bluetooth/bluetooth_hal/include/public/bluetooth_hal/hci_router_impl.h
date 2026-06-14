@@ -27,10 +27,10 @@
 
 namespace bluetooth_hal::hci {
 
-class HciRouterInterface : public HciRouter,
-                           public ::bluetooth_hal::transport::TransportInstanceCallback {
+class HciRouterImpl : public HciRouter,
+                      public ::bluetooth_hal::transport::TransportInstanceCallback {
   public:
-    explicit HciRouterInterface();
+    explicit HciRouterImpl();
 
     // HciRouter overrides
     bool Initialize(const std::shared_ptr<HciRouterCallback>& callback) override;
@@ -48,7 +48,7 @@ class HciRouterInterface : public HciRouter,
     void OnTransportPacketReady(const ::bluetooth_hal::hci::HalPacket& packet) override;
 
   protected:
-    explicit HciRouterInterface(std::shared_ptr<HciRouterAsync> hci_router_async);
+    explicit HciRouterImpl(std::shared_ptr<HciRouterAsync> hci_router_async);
     std::shared_ptr<HciRouterAsync> hci_router_async_;
 
   private:
