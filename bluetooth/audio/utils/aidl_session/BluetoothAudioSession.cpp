@@ -80,40 +80,91 @@ void BluetoothAudioSession::OnSessionStarted(const std::shared_ptr<IBluetoothAud
                                              const DataMQDesc* mq_desc,
                                              const AudioConfiguration& audio_config,
                                              const std::vector<LatencyMode>& latency_modes) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
-    if (stack_iface == nullptr) {
-        LOG(ERROR) << __func__ << " - SessionType=" << toString(session_type_)
-                   << ", IBluetoothAudioPort Invalid";
-    } else if (!UpdateAudioConfig(audio_config)) {
-        LOG(ERROR) << __func__ << " - SessionType=" << toString(session_type_)
-                   << ", AudioConfiguration=" << audio_config.toString() << " Invalid";
-    } else if (!UpdateDataPath(mq_desc)) {
-        LOG(ERROR) << __func__ << " - SessionType=" << toString(session_type_)
-                   << " MqDescriptor Invalid";
-        audio_config_ = nullptr;
-    } else {
-        stack_iface_ = stack_iface;
-        latency_modes_ = latency_modes;
-        LOG(INFO) << __func__ << " - SessionType=" << toString(session_type_)
-                  << " - All LatencyModes=" << toString(latency_modes)
-                  << ", AudioConfiguration=" << audio_config.toString();
+    if (!com::android::btaudio::hal::flags::audio_session_cb_deadlock_guard()) {
+        std::lock_guard<std::recursive_mutex> guard(mutex_);
+        if (stack_iface == nullptr) {
+            LOG(ERROR) << __func__ << " - SessionType=" << toString(session_type_)
+                       << ", IBluetoothAudioPort Invalid";
+        } else if (!UpdateAudioConfig(audio_config)) {
+            LOG(ERROR) << __func__ << " - SessionType=" << toString(session_type_)
+                       << ", AudioConfiguration=" << audio_config.toString() << " Invalid";
+        } else if (!UpdateDataPath(mq_desc)) {
+            LOG(ERROR) << __func__ << " - SessionType=" << toString(session_type_)
+                       << " MqDescriptor Invalid";
+            audio_config_ = nullptr;
+        } else {
+            stack_iface_ = stack_iface;
+            latency_modes_ = latency_modes;
+            LOG(INFO) << __func__ << " - SessionType=" << toString(session_type_)
+                      << " - All LatencyModes=" << toString(latency_modes)
+                      << ", AudioConfiguration=" << audio_config.toString();
+            ReportSessionStatus();
+        }
+        return;
+    }
+    bool is_ok = false;
+    {
+        std::lock_guard<std::recursive_mutex> guard(mutex_);
+        if (stack_iface == nullptr) {
+            LOG(ERROR) << __func__ << " - SessionType=" << toString(session_type_)
+                       << ", IBluetoothAudioPort Invalid";
+        } else if (!UpdateAudioConfig(audio_config)) {
+            LOG(ERROR) << __func__ << " - SessionType=" << toString(session_type_)
+                       << ", AudioConfiguration=" << audio_config.toString() << " Invalid";
+        } else if (!UpdateDataPath(mq_desc)) {
+            LOG(ERROR) << __func__ << " - SessionType=" << toString(session_type_)
+                       << " MqDescriptor Invalid";
+            audio_config_ = nullptr;
+        } else {
+            stack_iface_ = stack_iface;
+            latency_modes_ = latency_modes;
+            LOG(INFO) << __func__ << " - SessionType=" << toString(session_type_)
+                      << " - All LatencyModes=" << toString(latency_modes)
+                      << ", AudioConfiguration=" << audio_config.toString();
+            is_ok = true;
+        }
+    }
+    if (is_ok) {
         ReportSessionStatus();
     }
 }
 
 void BluetoothAudioSession::OnSessionEnded() {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
-    bool toggled = IsSessionReadyInternal();
-    LOG(INFO) << __func__ << " - SessionType=" << toString(session_type_);
-    audio_config_ = nullptr;
-    stack_iface_ = nullptr;
-    UpdateDataPath(nullptr);
-    if (::android::base::GetBoolProperty(kPropertySwOffload, false)) {
-        if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
-            LeAudioSwOffloadInstance::releaseSwOffload();
+    if (!com::android::btaudio::hal::flags::audio_session_cb_deadlock_guard()) {
+        std::lock_guard<std::recursive_mutex> guard(mutex_);
+        bool toggled = IsSessionReadyInternal();
+        LOG(INFO) << __func__ << " - SessionType=" << toString(session_type_);
+        audio_config_ = nullptr;
+        stack_iface_ = nullptr;
+        UpdateDataPath(nullptr);
+        if (::android::base::GetBoolProperty(kPropertySwOffload, false)) {
+            if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
+                LeAudioSwOffloadInstance::releaseSwOffload();
+            }
+            if (session_type_ == SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
+                A2dpSwOffloadInstance::releaseSwOffload();
+            }
         }
-        if (session_type_ == SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
-            A2dpSwOffloadInstance::releaseSwOffload();
+        if (toggled) {
+            ReportSessionStatus();
+        }
+        return;
+    }
+    bool toggled = false;
+    {
+        std::lock_guard<std::recursive_mutex> guard(mutex_);
+        toggled = IsSessionReadyInternal();
+        LOG(INFO) << __func__ << " - SessionType=" << toString(session_type_);
+        audio_config_ = nullptr;
+        stack_iface_ = nullptr;
+        UpdateDataPath(nullptr);
+        if (::android::base::GetBoolProperty(kPropertySwOffload, false)) {
+            if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
+                LeAudioSwOffloadInstance::releaseSwOffload();
+            }
+            if (session_type_ == SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
+                A2dpSwOffloadInstance::releaseSwOffload();
+            }
         }
     }
     if (toggled) {
@@ -368,7 +419,8 @@ const AudioConfiguration BluetoothAudioSession::GetAudioConfig() {
 }
 
 void BluetoothAudioSession::ReportAudioConfigChanged(const AudioConfiguration& audio_config) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    std::vector<std::pair<uint16_t, std::shared_ptr<PortStatusCallbacks>>> observers_copy;
+    std::unique_lock<std::recursive_mutex> lock(mutex_);
     if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH ||
         session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_DECODING_DATAPATH) {
         if (audio_config.getTag() != AudioConfiguration::leAudioConfig) {
@@ -450,13 +502,29 @@ void BluetoothAudioSession::ReportAudioConfigChanged(const AudioConfiguration& a
                      << " has NO port state observer";
         return;
     }
-    for (auto& observer : observers_) {
-        uint16_t cookie = observer.first;
-        std::shared_ptr<struct PortStatusCallbacks> cb = observer.second;
-        LOG(INFO) << __func__ << " for SessionType=" << toString(session_type_)
-                  << ", bluetooth_audio=0x" << ::android::base::StringPrintf("%04x", cookie);
-        if (cb->audio_configuration_changed_cb_ != nullptr) {
-            cb->audio_configuration_changed_cb_(cookie);
+
+    bool deadlock_guard = com::android::btaudio::hal::flags::audio_session_cb_deadlock_guard();
+    if (deadlock_guard) {
+        observers_copy.assign(observers_.begin(), observers_.end());
+        lock.unlock();
+        for (const auto& observer : observers_copy) {
+            uint16_t cookie = observer.first;
+            std::shared_ptr<struct PortStatusCallbacks> cb = observer.second;
+            LOG(INFO) << __func__ << " for SessionType=" << toString(session_type_)
+                      << ", bluetooth_audio=0x" << ::android::base::StringPrintf("%04x", cookie);
+            if (cb->audio_configuration_changed_cb_ != nullptr) {
+                cb->audio_configuration_changed_cb_(cookie);
+            }
+        }
+    } else {
+        for (auto& observer : observers_) {
+            uint16_t cookie = observer.first;
+            std::shared_ptr<struct PortStatusCallbacks> cb = observer.second;
+            LOG(INFO) << __func__ << " for SessionType=" << toString(session_type_)
+                      << ", bluetooth_audio=0x" << ::android::base::StringPrintf("%04x", cookie);
+            if (cb->audio_configuration_changed_cb_ != nullptr) {
+                cb->audio_configuration_changed_cb_(cookie);
+            }
         }
     }
 }
@@ -694,19 +762,34 @@ bool BluetoothAudioSession::UpdateAudioConfig(const AudioConfiguration& audio_co
 }
 
 void BluetoothAudioSession::ReportSessionStatus() {
-    // This is locked already by OnSessionStarted / OnSessionEnded
+    std::unique_lock<std::recursive_mutex> lock(mutex_);
     if (observers_.empty()) {
         LOG(INFO) << __func__ << " - SessionType=" << toString(session_type_)
                   << " has NO port state observer";
         return;
     }
-    for (auto& observer : observers_) {
-        uint16_t cookie = observer.first;
-        std::shared_ptr<PortStatusCallbacks> callback = observer.second;
-        LOG(INFO) << __func__ << " - SessionType=" << toString(session_type_)
-                  << " notify to bluetooth_audio=0x"
-                  << ::android::base::StringPrintf("%04x", cookie);
-        callback->session_changed_cb_(cookie);
+    bool deadlock_guard = com::android::btaudio::hal::flags::audio_session_cb_deadlock_guard();
+    if (deadlock_guard) {
+        std::vector<std::pair<uint16_t, std::shared_ptr<PortStatusCallbacks>>> observers_copy(
+            observers_.begin(), observers_.end());
+        lock.unlock();
+        for (const auto& observer : observers_copy) {
+            uint16_t cookie = observer.first;
+            std::shared_ptr<PortStatusCallbacks> callback = observer.second;
+            LOG(INFO) << __func__ << " - SessionType=" << toString(session_type_)
+                      << " notify to bluetooth_audio=0x"
+                      << ::android::base::StringPrintf("%04x", cookie);
+            callback->session_changed_cb_(cookie);
+        }
+    } else {
+        for (auto& observer : observers_) {
+            uint16_t cookie = observer.first;
+            std::shared_ptr<PortStatusCallbacks> callback = observer.second;
+            LOG(INFO) << __func__ << " - SessionType=" << toString(session_type_)
+                      << " notify to bluetooth_audio=0x"
+                      << ::android::base::StringPrintf("%04x", cookie);
+            callback->session_changed_cb_(cookie);
+        }
     }
 }
 
@@ -824,20 +907,36 @@ size_t BluetoothAudioSession::InReadPcmData(void* buffer, size_t bytes) {
  ***/
 
 void BluetoothAudioSession::ReportControlStatus(bool start_resp, BluetoothAudioStatus status) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    std::unique_lock<std::recursive_mutex> lock(mutex_);
     if (observers_.empty()) {
         LOG(WARNING) << __func__ << " - SessionType=" << toString(session_type_)
                      << " has NO port state observer";
         return;
     }
-    for (auto& observer : observers_) {
-        uint16_t cookie = observer.first;
-        std::shared_ptr<PortStatusCallbacks> callback = observer.second;
-        LOG(INFO) << __func__ << " - status=" << toString(status)
-                  << " for SessionType=" << toString(session_type_) << ", bluetooth_audio=0x"
-                  << ::android::base::StringPrintf("%04x", cookie)
-                  << (start_resp ? " started" : " suspended");
-        callback->control_result_cb_(cookie, start_resp, status);
+    bool deadlock_guard = com::android::btaudio::hal::flags::audio_session_cb_deadlock_guard();
+    if (deadlock_guard) {
+        std::vector<std::pair<uint16_t, std::shared_ptr<PortStatusCallbacks>>> observers_copy(
+            observers_.begin(), observers_.end());
+        lock.unlock();
+        for (const auto& observer : observers_copy) {
+            uint16_t cookie = observer.first;
+            std::shared_ptr<PortStatusCallbacks> callback = observer.second;
+            LOG(INFO) << __func__ << " - status=" << toString(status)
+                      << " for SessionType=" << toString(session_type_) << ", bluetooth_audio=0x"
+                      << ::android::base::StringPrintf("%04x", cookie)
+                      << (start_resp ? " started" : " suspended");
+            callback->control_result_cb_(cookie, start_resp, status);
+        }
+    } else {
+        for (auto& observer : observers_) {
+            uint16_t cookie = observer.first;
+            std::shared_ptr<PortStatusCallbacks> callback = observer.second;
+            LOG(INFO) << __func__ << " - status=" << toString(status)
+                      << " for SessionType=" << toString(session_type_) << ", bluetooth_audio=0x"
+                      << ::android::base::StringPrintf("%04x", cookie)
+                      << (start_resp ? " started" : " suspended");
+            callback->control_result_cb_(cookie, start_resp, status);
+        }
     }
 }
 
@@ -845,7 +944,7 @@ void BluetoothAudioSession::ReportLowLatencyModeAllowedChanged(bool allowed) {
     if (session_type_ != SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
         return;
     }
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    std::unique_lock<std::recursive_mutex> lock(mutex_);
     low_latency_allowed_ = allowed;
     // TODO(b/294498919): Remove this after there is API to update latency mode
     // after audio session started. If low_latency_allowed_ is true, the session
@@ -862,12 +961,27 @@ void BluetoothAudioSession::ReportLowLatencyModeAllowedChanged(bool allowed) {
                      << " has NO port state observer";
         return;
     }
-    for (auto& observer : observers_) {
-        uint16_t cookie = observer.first;
-        std::shared_ptr<PortStatusCallbacks> callback = observer.second;
-        LOG(INFO) << __func__ << " - allowed=" << (allowed ? " allowed" : " disallowed");
-        if (callback->low_latency_mode_allowed_cb_ != nullptr) {
-            callback->low_latency_mode_allowed_cb_(cookie, allowed);
+    bool deadlock_guard = com::android::btaudio::hal::flags::audio_session_cb_deadlock_guard();
+    if (deadlock_guard) {
+        std::vector<std::pair<uint16_t, std::shared_ptr<PortStatusCallbacks>>> observers_copy(
+            observers_.begin(), observers_.end());
+        lock.unlock();
+        for (const auto& observer : observers_copy) {
+            uint16_t cookie = observer.first;
+            std::shared_ptr<PortStatusCallbacks> callback = observer.second;
+            LOG(INFO) << __func__ << " - allowed=" << (allowed ? " allowed" : " disallowed");
+            if (callback->low_latency_mode_allowed_cb_ != nullptr) {
+                callback->low_latency_mode_allowed_cb_(cookie, allowed);
+            }
+        }
+    } else {
+        for (auto& observer : observers_) {
+            uint16_t cookie = observer.first;
+            std::shared_ptr<PortStatusCallbacks> callback = observer.second;
+            LOG(INFO) << __func__ << " - allowed=" << (allowed ? " allowed" : " disallowed");
+            if (callback->low_latency_mode_allowed_cb_ != nullptr) {
+                callback->low_latency_mode_allowed_cb_(cookie, allowed);
+            }
         }
     }
 }
