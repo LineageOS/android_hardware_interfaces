@@ -27,6 +27,7 @@
 #include <float.h>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -533,10 +534,16 @@ TEST_F(SubscriptionManagerTest, testCheckResolutionValid) {
     ASSERT_TRUE(SubscriptionManager::checkResolution(0.0));
     ASSERT_TRUE(SubscriptionManager::checkResolution(0.1));
     ASSERT_TRUE(SubscriptionManager::checkResolution(1.0));
+    ASSERT_TRUE(SubscriptionManager::checkResolution(1e-7f));
 }
 
 TEST_F(SubscriptionManagerTest, testCheckResolutionInvalid) {
     ASSERT_FALSE(SubscriptionManager::checkResolution(2.0));
+    ASSERT_FALSE(SubscriptionManager::checkResolution(1e-8f));
+    ASSERT_FALSE(
+            SubscriptionManager::checkResolution(1e-7f - std::numeric_limits<float>::epsilon()));
+    ASSERT_FALSE(SubscriptionManager::checkResolution(std::numeric_limits<float>::min()));
+    ASSERT_FALSE(SubscriptionManager::checkResolution(-1.0f));
 }
 
 TEST_F(SubscriptionManagerTest, testSubscribe_enableVur) {
@@ -884,6 +891,51 @@ TEST_F(SubscriptionManagerTest, testSubscribe_enableVur_timestampUpdated_filterO
 
     ASSERT_TRUE(clients.find(client1) == clients.end())
             << "Must filter out outdated property events if VUR is enabled";
+}
+
+TEST_F(SubscriptionManagerTest, testUnsubscribeOnchange_multiClient_doesNotUnsubscribeHardware) {
+    SpAIBinder binder1 = ndk::SharedRefBase::make<PropertyCallback>()->asBinder();
+    std::shared_ptr<IVehicleCallback> client1 = IVehicleCallback::fromBinder(binder1);
+    SpAIBinder binder2 = ndk::SharedRefBase::make<PropertyCallback>()->asBinder();
+    std::shared_ptr<IVehicleCallback> client2 = IVehicleCallback::fromBinder(binder2);
+
+    std::vector<SubscribeOptions> options = {{
+            .propId = 1,  // On-change property
+            .areaIds = {0},
+    }};
+
+    // Both subscribe
+    auto result = getManager()->subscribe(client1, options, false);
+    ASSERT_TRUE(result.ok()) << "failed to subscribe: " << result.error().message();
+    result = getManager()->subscribe(client2, options, false);
+    ASSERT_TRUE(result.ok()) << "failed to subscribe: " << result.error().message();
+
+    ASSERT_THAT(getHardware()->getSubscribedOnChangePropIdAreaIds(),
+                UnorderedElementsAre(std::pair<int32_t, int32_t>(1, 0)));
+
+    // Trigger at least one event (to trigger the operator[] pollution)
+    std::vector<VehiclePropValue> updatedValues = {{
+            .prop = 1,
+            .areaId = 0,
+            .value = {.int32Values = {42}},
+    }};
+    auto clients = getManager()->getSubscribedClients(std::vector<VehiclePropValue>(updatedValues));
+    ASSERT_EQ(clients.size(), 2u);
+
+    // Client 1 unsubscribes
+    result = getManager()->unsubscribe(client1->asBinder().get(), std::vector<int32_t>({1}));
+    ASSERT_TRUE(result.ok()) << "failed to unsubscribe: " << result.error().message();
+
+    // Verify that the hardware is STILL subscribed because Client 2 is still there
+    EXPECT_THAT(getHardware()->getSubscribedOnChangePropIdAreaIds(),
+                UnorderedElementsAre(std::pair<int32_t, int32_t>(1, 0)));
+
+    // Client 2 unsubscribes
+    result = getManager()->unsubscribe(client2->asBinder().get(), std::vector<int32_t>({1}));
+    ASSERT_TRUE(result.ok()) << "failed to unsubscribe: " << result.error().message();
+
+    // Now hardware should be unsubscribed
+    EXPECT_TRUE(getHardware()->getSubscribedOnChangePropIdAreaIds().empty());
 }
 
 }  // namespace vehicle

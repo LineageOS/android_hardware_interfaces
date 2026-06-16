@@ -94,6 +94,13 @@ bool SubscriptionManager::checkResolution(float resolution) {
     if (resolution == 0) {
         return true;
     }
+    if (!std::isfinite(resolution)) {
+        return false;
+    }
+    // Reject tiny resolutions to prevent float overflow in roundToNearestResolution.
+    if (resolution < EPSILON) {
+        return false;
+    }
 
     float log = std::log10(resolution);
     return std::abs(log - std::round(log)) < EPSILON;
@@ -182,7 +189,9 @@ VhalResult<void> SubscriptionManager::addContinuousSubscriberLocked(
         const ClientIdType& clientId, const PropIdAreaId& propIdAreaId, float sampleRateHz,
         float resolution, bool enableVur) {
     // Make a copy so that we don't modify 'mContSubConfigsByPropIdArea' on failure cases.
-    ContSubConfigs newConfig = mContSubConfigsByPropIdArea[propIdAreaId];
+    auto it = mContSubConfigsByPropIdArea.find(propIdAreaId);
+    ContSubConfigs newConfig =
+            (it != mContSubConfigsByPropIdArea.end()) ? it->second : ContSubConfigs();
     SubConfig subConfig = {
             .sampleRateHz = sampleRateHz,
             .resolution = resolution,
@@ -195,7 +204,9 @@ VhalResult<void> SubscriptionManager::addContinuousSubscriberLocked(
 VhalResult<void> SubscriptionManager::removeContinuousSubscriberLocked(
         const ClientIdType& clientId, const PropIdAreaId& propIdAreaId) {
     // Make a copy so that we don't modify 'mContSubConfigsByPropIdArea' on failure cases.
-    ContSubConfigs newConfig = mContSubConfigsByPropIdArea[propIdAreaId];
+    auto it = mContSubConfigsByPropIdArea.find(propIdAreaId);
+    ContSubConfigs newConfig =
+            (it != mContSubConfigsByPropIdArea.end()) ? it->second : ContSubConfigs();
     newConfig.removeClient(clientId);
     return updateContSubConfigsLocked(propIdAreaId, newConfig);
 }
@@ -275,7 +286,8 @@ VhalResult<void> SubscriptionManager::subscribe(const std::shared_ptr<IVehicleCa
             }
             if (!checkResolution(option.resolution)) {
                 return StatusError(StatusCode::INVALID_ARG) << StringPrintf(
-                               "SubscribeOptions.resolution %f is not an integer power of 10",
+                               "SubscribeOptions.resolution %f is not an integer power of 10 or is "
+                               "too small",
                                option.resolution);
             }
         }
@@ -535,11 +547,12 @@ SubscriptionManager::getSubscribedClients(std::vector<VehiclePropValue>&& update
             continue;
         }
 
+        auto it = mContSubConfigsByPropIdArea.find(propIdAreaId);
+        ContSubConfigs defaultConfigs;
+        const ContSubConfigs& subConfigs =
+                (it != mContSubConfigsByPropIdArea.end()) ? it->second : defaultConfigs;
+
         for (const auto& [client, callback] : mClientsByPropIdAreaId[propIdAreaId]) {
-            // if propId is on-change, propIdAreaId will not exist in mContSubConfigsByPropIdArea,
-            // returning an empty ContSubConfigs value for subConfigs i.e. with resolution = 0 and
-            // enableVur = false.
-            auto& subConfigs = mContSubConfigsByPropIdArea[propIdAreaId];
             // Clients must be sent different VehiclePropValues with different levels of granularity
             // as requested by the client using resolution.
             VehiclePropValue newValue = value;
