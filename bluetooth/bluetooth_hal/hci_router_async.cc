@@ -227,6 +227,10 @@ void HciRouterAsync::Cleanup() {
         return;
     }
 
+#ifndef UNIT_TEST
+    AsyncChipProvisioner::GetProvisioner().Stop();
+#endif
+
     SetBusy(false);
     std::queue<QueuedHciCommand> empty;
     std::swap(hci_cmd_queue_, empty);
