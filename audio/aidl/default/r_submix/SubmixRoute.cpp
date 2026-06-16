@@ -166,6 +166,8 @@ void SubmixRoute::openStream(bool isInput) {
 
 void SubmixRoute::closeStream(bool isInput) {
     std::lock_guard guard(mLock);
+    LOG(DEBUG) << __func__ << ": isInput: " << isInput << ", mStreamInOpen: " << mStreamInOpen
+               << ", mStreamOutOpen: " << mStreamOutOpen << ", addr: " << mDeviceAddress.toString();
     if (isInput) {
         if (--mInputRefCount == 0) {
             mStreamInOpen = false;
