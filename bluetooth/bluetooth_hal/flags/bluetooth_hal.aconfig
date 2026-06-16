@@ -42,3 +42,10 @@ flag {
     description: "Drain CCC timesync queue asynchronously on Bluetooth enable"
     bug: "513097827"
 }
+
+flag {
+    name: "vnd_snoop_logger_evict_mode"
+    namespace: "pixel_bluetooth"
+    description: "Support evict mode for vendor snoop logger"
+    bug: "513873495"
+}

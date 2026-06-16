@@ -15,6 +15,7 @@
  */
 
 #include "bluetooth_hal/util/power/wakelock_watchdog.h"
+#include "com_android_bluetooth_bluetooth_hal_flags.h"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -54,6 +55,7 @@ class WakelockWatchdogTest : public ::testing::Test {
         WakelockWatchdog::GetWatchdog().Stop(WakeSource::kInitialize);
         WakelockWatchdog::GetWatchdog().Stop(WakeSource::kClose);
         WakelockWatchdog::GetWatchdog().Resume();
+        set_com_android_bluetooth_bluetooth_hal_flags_vnd_snoop_logger_evict_mode(false);
         MockSystemCallWrapper::SetMockWrapper(nullptr);
         MockDebugCentral::SetMockDebugCentral(nullptr);
     }
@@ -117,6 +119,33 @@ TEST_F(WakelockWatchdogTest, BiteTransportDoesNotCrash) {
 
     WakelockWatchdog::GetWatchdog().Bite(test_source, test_tid);
     // Success if no crash.
+}
+
+TEST_F(WakelockWatchdogTest, BiteSnoopLoggerDoesNotCrashWhenFlagEnabled) {
+    set_com_android_bluetooth_bluetooth_hal_flags_vnd_snoop_logger_evict_mode(true);
+    pid_t test_tid = 12345;
+    WakeSource test_source = WakeSource::kSnoopLogger;
+
+    EXPECT_CALL(*mock_system_call_wrapper_, SetAbortMessage(_)).Times(0);
+    EXPECT_CALL(*mock_system_call_wrapper_, RtTgsigqueueinfo(_, _, _, _)).Times(0);
+
+    WakelockWatchdog::GetWatchdog().Bite(test_source, test_tid);
+    // Success if no crash.
+}
+
+TEST_F(WakelockWatchdogTest, BiteSnoopLoggerCrashesWhenFlagDisabled) {
+    set_com_android_bluetooth_bluetooth_hal_flags_vnd_snoop_logger_evict_mode(false);
+    pid_t test_tid = 12345;
+    WakeSource test_source = WakeSource::kSnoopLogger;
+    std::string expected_message = "wakelock watchdog BITE due to Snoop Logger timeout!";
+
+    EXPECT_CALL(*mock_system_call_wrapper_, SetAbortMessage(StrEq(expected_message)));
+    EXPECT_CALL(*mock_system_call_wrapper_, Getpid()).WillRepeatedly(Return(100));
+    EXPECT_CALL(*mock_system_call_wrapper_, Getuid()).WillRepeatedly(Return(1000));
+    EXPECT_CALL(*mock_system_call_wrapper_, RtTgsigqueueinfo(100, test_tid, SIGABRT, _))
+            .WillOnce(Return(0));
+
+    WakelockWatchdog::GetWatchdog().Bite(test_source, test_tid);
 }
 
 }  // namespace bluetooth_hal::util::power
