@@ -17,6 +17,7 @@
 package android.hardware.tv.mediaquality;
 
 import android.hardware.tv.mediaquality.AmbientBacklightSettings;
+import android.hardware.tv.mediaquality.DisplayPipelineFeature;
 import android.hardware.tv.mediaquality.DolbyAudioProcessing;
 import android.hardware.tv.mediaquality.DolbyAudioProcessingCapabilities;
 import android.hardware.tv.mediaquality.DtsVirtualX;
@@ -381,4 +382,12 @@ interface IMediaQuality {
      * @see #setPanelMute(boolean)
      */
     boolean isPanelMuted();
+
+    /**
+     * Checks if a specific feature within the display pipeline is supported.
+     *
+     * @param feature The pipeline feature to check.
+     * @return true if the feature is supported by the hardware, false otherwise.
+     */
+    boolean isDisplayPipelineFeatureSupported(in DisplayPipelineFeature feature);
 }

@@ -28,6 +28,11 @@
 
 namespace bluetooth_hal::util {
 
+enum class QueueMode {
+    kBlock,
+    kEvict,
+};
+
 constexpr size_t kDefaultMaxQueueSize = 10;
 constexpr std::chrono::seconds kPostTimeout{10};
 
@@ -35,8 +40,12 @@ template <typename Message>
 class Worker {
   public:
     explicit Worker(std::function<void(Message)> handler,
-                    size_t max_queue_size = kDefaultMaxQueueSize)
-        : handler_(std::move(handler)), kMaxQueueSize(max_queue_size), running_(true) {
+                    size_t max_queue_size = kDefaultMaxQueueSize,
+                    QueueMode queue_mode = QueueMode::kBlock)
+        : handler_(std::move(handler)),
+          kMaxQueueSize(max_queue_size),
+          queue_mode_(queue_mode),
+          running_(true) {
         worker_thread_ = std::thread(&Worker::RunWorkerLoop, this);
     };
 
@@ -59,25 +68,44 @@ class Worker {
      */
     bool Post(Message message) {
         std::unique_lock<std::mutex> lock(mutex_);
-
-        bool is_worker_thread_ = std::this_thread::get_id() == GetThreadId();
-
-        producer_cv_.wait_for(lock, kPostTimeout, [&] {
-            return message_queue_.size() < kMaxQueueSize || !running_ || is_worker_thread_;
-        });
         if (!running_) {
             return false;
         }
-        // If it still doesn't meet the condition, then it means timeout.
-        if (message_queue_.size() >= kMaxQueueSize) {
-            if (is_worker_thread_) {
-                // Allow self-posts to exceed the queue size to prevent deadlock.
-                LOG(INFO) << __func__
-                          << ": Queue is full, but allowing self-post to prevent deadlock. Size: "
-                          << message_queue_.size();
-            } else {
-                LOG(FATAL) << __func__ << ": Timeout, no space in the message queue.";
-                return false;
+
+        auto is_full = [&] { return message_queue_.size() >= kMaxQueueSize; };
+
+        switch (queue_mode_) {
+            case QueueMode::kBlock: {
+                if (is_full()) {
+                    bool is_worker_thread_ = std::this_thread::get_id() == GetThreadId();
+                    bool wait_success = producer_cv_.wait_for(lock, kPostTimeout, [&] {
+                        return !is_full() || !running_ || is_worker_thread_;
+                    });
+                    if (!running_) {
+                        return false;
+                    }
+                    if (!wait_success) {
+                        LOG(FATAL) << __func__ << ": Timeout, no space in the message queue.";
+                        return false;
+                    }
+                    if (is_worker_thread_) {
+                        // Allow self-posts to exceed the queue size to prevent deadlock.
+                        LOG(INFO) << __func__
+                                  << ": Queue is full, but allowing self-post to prevent deadlock. "
+                                     "Size: "
+                                  << message_queue_.size();
+                    }
+                }
+                break;
+            }
+            case QueueMode::kEvict: {
+                if (is_full()) {
+                    LOG(WARNING) << __func__
+                                 << ": Queue is full, evicting the oldest message. Size: "
+                                 << message_queue_.size();
+                    message_queue_.pop();
+                }
+                break;
             }
         }
         message_queue_.push(std::move(message));
@@ -148,6 +176,7 @@ class Worker {
     std::thread worker_thread_;
     std::function<void(Message)> handler_;
     const size_t kMaxQueueSize;
+    const QueueMode queue_mode_;
     bool running_;
 };
 

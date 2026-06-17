@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -819,6 +820,71 @@ TEST_P(InvalidValueRangeTest, testCheckValueRange) {
     auto result = checkValueRange(tc.value, &tc.config);
 
     ASSERT_EQ(tc.valid, result.ok());
+}
+
+TEST(VehicleUtilsTest, testRoundToNearestResolutionFloat) {
+    std::vector<float> values = {1.234f, 5.678f, 50.0f};
+    roundToNearestResolution(values, 0.1f);
+    EXPECT_NEAR(values[0], 1.2f, 1e-5);
+    EXPECT_NEAR(values[1], 5.7f, 1e-5);
+    EXPECT_NEAR(values[2], 50.0f, 1e-5);
+}
+
+TEST(VehicleUtilsTest, testRoundToNearestResolutionFloatTinyResolutionNoOverflow) {
+    std::vector<float> values = {50.0f};
+    // Prior to fix, this would overflow to +Infinity.
+    roundToNearestResolution(values, 1e-7f);
+    EXPECT_NEAR(values[0], 50.0f, 1e-5);
+}
+
+TEST(VehicleUtilsTest, testRoundToNearestResolutionIntNoOpFractional) {
+    std::vector<int32_t> values32 = {123};
+    roundToNearestResolution(values32, 0.1f);
+    EXPECT_EQ(values32[0], 123);
+
+    std::vector<int64_t> values64 = {123456789012345LL};
+    roundToNearestResolution(values64, 0.01f);
+    EXPECT_EQ(values64[0], 123456789012345LL);
+}
+
+TEST(VehicleUtilsTest, testRoundToNearestResolutionInt32) {
+    std::vector<int32_t> values = {14, 15, -14, -15};
+    roundToNearestResolution(values, 10.0f);
+    EXPECT_EQ(values[0], 10);
+    EXPECT_EQ(values[1], 20);
+    EXPECT_EQ(values[2], -10);
+    EXPECT_EQ(values[3], -20);
+}
+
+TEST(VehicleUtilsTest, testRoundToNearestResolutionInt64) {
+    std::vector<int64_t> values = {14LL, 15LL, -14LL, -15LL};
+    roundToNearestResolution(values, 10.0f);
+    EXPECT_EQ(values[0], 10LL);
+    EXPECT_EQ(values[1], 20LL);
+    EXPECT_EQ(values[2], -10LL);
+    EXPECT_EQ(values[3], -20LL);
+}
+
+TEST(VehicleUtilsTest, testRoundToNearestResolutionInt64NoPrecisionLoss) {
+    // 9007199254740949 is (2^53 + 1) - 44, which is not exactly representable in double.
+    // In double, it rounds to 9007199254740950.
+    // If we rounded 9007199254740950 to nearest 100, we would get 9007199254741000.
+    // But with pure integer math, 9007199254740949 rounded to nearest 100 is 9007199254740900.
+    std::vector<int64_t> values = {9007199254740949LL};
+    roundToNearestResolution(values, 100.0f);
+    EXPECT_EQ(values[0], 9007199254740900LL);
+}
+
+TEST(VehicleUtilsTest, testRoundToNearestResolutionInt64OverflowSafe) {
+    std::vector<int64_t> valuesMax = {std::numeric_limits<int64_t>::max()};
+    roundToNearestResolution(valuesMax, 10.0f);
+    // Should safely fallback to truncate rather than overflow.
+    EXPECT_EQ(valuesMax[0], 9223372036854775800LL);  // Largest multiple of 10 <= INT64_MAX
+
+    std::vector<int64_t> valuesMin = {std::numeric_limits<int64_t>::min()};
+    roundToNearestResolution(valuesMin, 10.0f);
+    // Should safely fallback to truncate rather than overflow.
+    EXPECT_EQ(valuesMin[0], -9223372036854775800LL);  // Largest multiple of 10 >= INT64_MIN
 }
 
 }  // namespace vehicle

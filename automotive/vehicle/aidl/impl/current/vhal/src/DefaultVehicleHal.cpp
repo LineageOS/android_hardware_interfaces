@@ -533,6 +533,13 @@ ScopedAStatus DefaultVehicleHal::getValues(const CallbackType& callback,
     const std::vector<GetValueRequest>& getValueRequests =
             deserializedResults.value().getObject()->payloads;
 
+    if (getValueRequests.size() > PendingRequestPool::MAX_PENDING_REQUEST_PER_CLIENT) {
+        ALOGE("getValues: request count %zu exceeds max pending limit %zu", getValueRequests.size(),
+              PendingRequestPool::MAX_PENDING_REQUEST_PER_CLIENT);
+        return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+                toInt(StatusCode::INVALID_ARG), "too many requests in a single batch");
+    }
+
     auto maybeRequestIds = checkDuplicateRequests(getValueRequests);
     if (!maybeRequestIds.ok()) {
         ALOGE("getValues: duplicate request ID");
@@ -619,6 +626,13 @@ ScopedAStatus DefaultVehicleHal::setValues(const CallbackType& callback,
     }
     const std::vector<SetValueRequest>& setValueRequests =
             deserializedResults.value().getObject()->payloads;
+
+    if (setValueRequests.size() > PendingRequestPool::MAX_PENDING_REQUEST_PER_CLIENT) {
+        ALOGE("setValues: request count %zu exceeds max pending limit %zu", setValueRequests.size(),
+              PendingRequestPool::MAX_PENDING_REQUEST_PER_CLIENT);
+        return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+                toInt(StatusCode::INVALID_ARG), "too many requests in a single batch");
+    }
 
     // A list of failed result we already know before sending to hardware.
     std::vector<SetValueResult> failedResults;

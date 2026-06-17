@@ -24,6 +24,10 @@
 #include <math/HashCombine.h>
 #include <utils/Log.h>
 
+#include <cmath>
+#include <limits>
+#include <type_traits>
+
 namespace android {
 namespace hardware {
 namespace automotive {
@@ -345,8 +349,46 @@ void roundToNearestResolution(std::vector<T>& arrayToSanitize, float resolution)
     if (resolution == 0) {
         return;
     }
-    for (size_t i = 0; i < arrayToSanitize.size(); i++) {
-        arrayToSanitize[i] = (T)((std::round(arrayToSanitize[i] / resolution)) * resolution);
+    if constexpr (std::is_integral_v<T>) {
+        if (resolution < 1.0f) {
+            return;
+        }
+        int64_t r = static_cast<int64_t>(std::round(resolution));
+        if (r <= 1) {
+            return;
+        }
+        for (size_t i = 0; i < arrayToSanitize.size(); i++) {
+            T val = arrayToSanitize[i];
+            T q = val / r;
+            T rem = val % r;
+            if (val > 0) {
+                if (rem >= r / 2) {
+                    if (q < std::numeric_limits<T>::max() / r) {
+                        arrayToSanitize[i] = (q + 1) * r;
+                    } else {
+                        arrayToSanitize[i] = q * r;
+                    }
+                } else {
+                    arrayToSanitize[i] = q * r;
+                }
+            } else {
+                if (rem <= -r / 2) {
+                    if (q > std::numeric_limits<T>::min() / r) {
+                        arrayToSanitize[i] = (q - 1) * r;
+                    } else {
+                        arrayToSanitize[i] = q * r;
+                    }
+                } else {
+                    arrayToSanitize[i] = q * r;
+                }
+            }
+        }
+    } else {
+        for (size_t i = 0; i < arrayToSanitize.size(); i++) {
+            arrayToSanitize[i] =
+                    (T)((std::round(static_cast<double>(arrayToSanitize[i]) / resolution)) *
+                        resolution);
+        }
     }
 }
 

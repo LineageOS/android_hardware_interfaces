@@ -36,6 +36,7 @@
 #include <shared_mutex>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -181,8 +182,15 @@ aidlvhal::StatusCode GRPCVehicleHardware::getValuesWithRetry(
     }
 
     std::vector<aidlvhal::GetValueRequest> retryRequests;
+    std::unordered_set<int64_t> processedRequestIds;
     for (const auto& protoResult : protoResults.results()) {
         int64_t requestId = protoResult.request_id();
+        if (!processedRequestIds.insert(requestId).second) {
+            LOG(ERROR) << __func__ << ": Duplicate response received for request ID: " << requestId;
+            results->clear();
+            return aidlvhal::StatusCode::INTERNAL_ERROR;
+        }
+
         auto it = requestById.find(requestId);
         if (it == requestById.end()) {
             LOG(ERROR) << __func__

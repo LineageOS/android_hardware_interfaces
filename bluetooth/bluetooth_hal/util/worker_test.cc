@@ -294,5 +294,56 @@ TEST_F(WorkerTest, EnableRealTimePriority) {
     MockSystemCallWrapper::SetMockWrapper(nullptr);  // Clean up
 }
 
+TEST_F(WorkerTest, QueueFullEvictMode) {
+    std::vector<int> processed_results;
+    std::mutex result_mutex;
+    std::condition_variable cv;
+    std::promise<void> worker_blocked;
+    auto worker_blocked_future = worker_blocked.get_future();
+    std::promise<void> unblock_worker;
+    auto unblock_worker_future = unblock_worker.get_future();
+
+    Worker<int> worker(
+            [&](int task) {
+                if (task == 1) {
+                    worker_blocked.set_value();
+                    unblock_worker_future.wait();
+                }
+                std::lock_guard<std::mutex> lock(result_mutex);
+                processed_results.push_back(task);
+                cv.notify_one();
+            },
+            kMaxQueueSizeTwo, QueueMode::kEvict);
+
+    // Post 1: This will block inside the handler to keep the worker thread busy.
+    worker.Post(1);
+    worker_blocked_future.wait();
+
+    // Now the worker thread is blocked processing '1'.
+    // Post 2 and 3: Fill the queue (max size 2).
+    // The queue now has [2, 3] waiting.
+    worker.Post(2);
+    worker.Post(3);
+
+    // Post 4: The queue is full ([2, 3]). Since we are in kEvict mode,
+    // this should evict the oldest in queue ('2'), and queue should become [3, 4].
+    // Post should return true and not block.
+    bool post_success = worker.Post(4);
+    EXPECT_TRUE(post_success);
+
+    // Unblock the worker thread.
+    unblock_worker.set_value();
+
+    // The worker should process 1 (already running/finished), then 3, then 4.
+    // '2' should have been evicted and NOT processed.
+    std::unique_lock<std::mutex> lock(result_mutex);
+    cv.wait(lock, [&]() { return processed_results.size() >= 3; });
+
+    ASSERT_EQ(processed_results.size(), 3);
+    EXPECT_EQ(processed_results[0], 1);
+    EXPECT_EQ(processed_results[1], 3);
+    EXPECT_EQ(processed_results[2], 4);
+}
+
 }  // namespace
 }  // namespace bluetooth_hal::util

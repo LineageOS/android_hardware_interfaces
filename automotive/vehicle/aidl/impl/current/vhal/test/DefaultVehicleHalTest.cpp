@@ -807,6 +807,26 @@ TEST_F(DefaultVehicleHalTest, testGetValuesLarge) {
     EXPECT_EQ(countClients(), static_cast<size_t>(1));
 }
 
+TEST_F(DefaultVehicleHalTest, testGetValuesTooManyRequests) {
+    GetValueRequests requests;
+    std::vector<GetValueResult> expectedResults;
+    std::vector<GetValueRequest> expectedHardwareRequests;
+
+    // MAX_PENDING_REQUEST_PER_CLIENT is 10000.
+    size_t tooManyRequestsSize = PendingRequestPool::MAX_PENDING_REQUEST_PER_CLIENT + 1;
+    ASSERT_TRUE(getValuesTestCases(tooManyRequestsSize, requests, expectedResults,
+                                   expectedHardwareRequests)
+                        .ok());
+
+    auto status = getClient()->getValues(getCallbackClient(), requests);
+
+    ASSERT_FALSE(status.isOk()) << "expect getValues to fail when request count exceeds limit";
+    ASSERT_EQ(status.getServiceSpecificError(), toInt(StatusCode::INVALID_ARG));
+
+    // Verify that hardware was not called.
+    EXPECT_TRUE(getHardware()->nextGetValueRequests().empty());
+}
+
 TEST_F(DefaultVehicleHalTest, testGetValuesErrorFromHardware) {
     GetValueRequests requests;
     std::vector<GetValueResult> expectedResults;
@@ -1145,6 +1165,26 @@ TEST_F(DefaultVehicleHalTest, testSetValuesLarge) {
     ASSERT_TRUE(result.ok()) << "failed to parse shared memory file";
     ASSERT_EQ(result.value().getObject()->payloads, expectedResults) << "results mismatch";
     EXPECT_EQ(countClients(), static_cast<size_t>(1));
+}
+
+TEST_F(DefaultVehicleHalTest, testSetValuesTooManyRequests) {
+    SetValueRequests requests;
+    std::vector<SetValueResult> expectedResults;
+    std::vector<SetValueRequest> expectedHardwareRequests;
+
+    // MAX_PENDING_REQUEST_PER_CLIENT is 10000.
+    size_t tooManyRequestsSize = PendingRequestPool::MAX_PENDING_REQUEST_PER_CLIENT + 1;
+    ASSERT_TRUE(setValuesTestCases(tooManyRequestsSize, requests, expectedResults,
+                                   expectedHardwareRequests)
+                        .ok());
+
+    auto status = getClient()->setValues(getCallbackClient(), requests);
+
+    ASSERT_FALSE(status.isOk()) << "expect setValues to fail when request count exceeds limit";
+    ASSERT_EQ(status.getServiceSpecificError(), toInt(StatusCode::INVALID_ARG));
+
+    // Verify that hardware was not called.
+    EXPECT_TRUE(getHardware()->nextSetValueRequests().empty());
 }
 
 class SetValuesInvalidRequestTest
