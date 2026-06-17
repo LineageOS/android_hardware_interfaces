@@ -32,6 +32,8 @@
 #include <aidl/android/hardware/bluetooth/audio/SbcChannelMode.h>
 #include <android-base/logging.h>
 
+#include <bitset>
+#include <map>
 #include "BluetoothHfpCodecsProvider.h"
 #include "BluetoothLeAudioAseConfigurationSettingProvider.h"
 #include "BluetoothLeAudioCodecsProvider.h"
@@ -403,6 +405,148 @@ std::vector<CodecInfo> BluetoothAudioCodecs::GetHfpOffloadCodecInfo() {
 std::vector<std::pair<std::string, LeAudioAseConfigurationSetting>>
 BluetoothAudioCodecs::GetLeAudioAseConfigurationSettings() {
     return AudioSetConfigurationProviderJson::GetLeAudioAseConfigurationSettings();
+}
+
+constexpr uint8_t kLtvTypeSamplingFrequencies = 0x01;
+constexpr uint8_t kLtvTypeChannelCounts = 0x03;
+constexpr uint8_t kLtvTypeOctetsPerFrame = 0x04;
+
+const std::map<CodecSpecificConfigurationLtv::SamplingFrequency, uint32_t>
+        BluetoothAudioCodecs::freq_to_support_bitmask_map = {
+                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ8000,
+                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ8000},
+                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ11025,
+                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ11025},
+                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ16000,
+                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ16000},
+                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ22050,
+                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ22050},
+                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ24000,
+                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ24000},
+                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ32000,
+                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ32000},
+                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ48000,
+                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ48000},
+                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ88200,
+                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ88200},
+                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ96000,
+                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ96000},
+                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ176400,
+                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ176400},
+                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ192000,
+                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ192000},
+                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ384000,
+                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ384000},
+};
+
+bool BluetoothAudioCodecs::ParseOpusCapabilities(
+        const std::vector<uint8_t>& rawCapabilities,
+        GoogleOpusCapabilities& outCapabilities) {
+    size_t idx = 0;
+    while (idx < rawCapabilities.size()) {
+        if (idx + 2 > rawCapabilities.size()) {
+            return false;
+        }
+        uint8_t length = rawCapabilities[idx++];
+        if (length == 0) {
+            return false;
+        }
+        if (idx + length > rawCapabilities.size()) {
+            return false;
+        }
+        uint8_t type = rawCapabilities[idx++];
+        uint8_t valueLength = length - 1;
+
+        if (type == kLtvTypeSamplingFrequencies) {
+            if (valueLength < 2) return false;
+            outCapabilities.supportedSamplingFrequencies =
+                    rawCapabilities[idx] | (rawCapabilities[idx + 1] << 8);
+        } else if (type == kLtvTypeChannelCounts) {
+            if (valueLength < 1) return false;
+            outCapabilities.supportedChannelCounts = rawCapabilities[idx];
+        } else if (type == kLtvTypeOctetsPerFrame) {
+            if (valueLength < 4) return false;
+            outCapabilities.minOctets =
+                    rawCapabilities[idx] | (rawCapabilities[idx + 1] << 8);
+            outCapabilities.maxOctets =
+                    rawCapabilities[idx + 2] | (rawCapabilities[idx + 3] << 8);
+        }
+        idx += valueLength;
+    }
+    return true;
+}
+
+bool BluetoothAudioCodecs::ValidateGoogleOpusCapabilities(
+        const std::vector<CodecSpecificConfigurationLtv>& codec_cfg,
+        const std::optional<std::vector<uint8_t>>& vendor_capabilities) {
+    if (!vendor_capabilities.has_value()) {
+        LOG(WARNING) << __func__ << ": No vendor capabilities provided.";
+        return false;
+    }
+
+    GoogleOpusCapabilities opusCapabilities;
+    if (!ParseOpusCapabilities(vendor_capabilities.value(), opusCapabilities)) {
+        LOG(ERROR) << __func__ << ": Failed to parse Opus capabilities.";
+        return false;
+    }
+
+    std::map<CodecSpecificConfigurationLtv::Tag, CodecSpecificConfigurationLtv> cfg_tag_map;
+    for (const auto& codec_cfg_data : codec_cfg) {
+        cfg_tag_map[codec_cfg_data.getTag()] = codec_cfg_data;
+    }
+
+    auto freq_it = cfg_tag_map.find(CodecSpecificConfigurationLtv::Tag::samplingFrequency);
+    if (freq_it != cfg_tag_map.end()) {
+        auto req_freq = freq_it->second
+                .get<CodecSpecificConfigurationLtv::Tag::samplingFrequency>();
+        auto p = freq_to_support_bitmask_map.find(req_freq);
+        if (p != freq_to_support_bitmask_map.end()) {
+            if (!(opusCapabilities.supportedSamplingFrequencies & p->second)) {
+                LOG(WARNING) << __func__ << ": Requested frequency "
+                             << static_cast<int>(req_freq)
+                             << " not supported by device (bitmask: "
+                             << opusCapabilities.supportedSamplingFrequencies << ")";
+                return false;
+            }
+        } else {
+            LOG(WARNING) << __func__ << ": Requested frequency " << static_cast<int>(req_freq)
+                         << " is not supported or mapped in freq_to_support_bitmask_map.";
+            return false;
+        }
+    }
+
+    auto chan_it = cfg_tag_map.find(CodecSpecificConfigurationLtv::Tag::audioChannelAllocation);
+    if (chan_it != cfg_tag_map.end()) {
+        auto req_channel = chan_it->second
+                .get<CodecSpecificConfigurationLtv::Tag::audioChannelAllocation>();
+        int req_count = std::bitset<32>(req_channel.bitmask).count();
+        if (req_count > 0 && req_count <= 8) {
+            if (!(opusCapabilities.supportedChannelCounts & (1 << (req_count - 1)))) {
+                LOG(WARNING) << __func__ << ": Requested channel count " << req_count
+                             << " not supported by device (supportedChannelCounts: "
+                             << static_cast<int>(opusCapabilities.supportedChannelCounts) << ")";
+                return false;
+            }
+        } else {
+            LOG(WARNING) << __func__ << ": Invalid or unsupported requested channel count " << req_count;
+            return false;
+        }
+    }
+
+    auto octets_it = cfg_tag_map.find(CodecSpecificConfigurationLtv::Tag::octetsPerCodecFrame);
+    if (octets_it != cfg_tag_map.end()) {
+        auto req_octets = octets_it->second
+                .get<CodecSpecificConfigurationLtv::Tag::octetsPerCodecFrame>().value;
+        if (opusCapabilities.maxOctets > 0 &&
+            (req_octets < opusCapabilities.minOctets || req_octets > opusCapabilities.maxOctets)) {
+            LOG(WARNING) << __func__ << ": Requested octets " << req_octets
+                         << " out of supported range [" << opusCapabilities.minOctets
+                         << ", " << opusCapabilities.maxOctets << "]";
+            return false;
+        }
+    }
+
+    return true;
 }
 
 }  // namespace audio
