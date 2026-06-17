@@ -21,6 +21,7 @@
 
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/hci_router_callback.h"
+#include "bluetooth_hal/test/mock/mock_async_chip_provisioner.h"
 #include "bluetooth_hal/test/mock/mock_hal_config_loader.h"
 #include "bluetooth_hal/test/mock/mock_hci_router_client_agent.h"
 #include "bluetooth_hal/test/mock/mock_transport_factory.h"
@@ -36,6 +37,7 @@ namespace bluetooth_hal::hci {
 namespace {
 
 using ::bluetooth_hal::HalState;
+using ::bluetooth_hal::chip::MockAsyncChipProvisioner;
 using ::bluetooth_hal::config::MockHalConfigLoader;
 using ::bluetooth_hal::debug::MockVndSnoopLogger;
 using ::bluetooth_hal::transport::MockTransportFactory;
@@ -76,6 +78,7 @@ class HciRouterAsyncTest : public Test {
         MockTransportInstance::SetMockTransport(&mock_transport_instance_);
         MockTransportFactory::SetMockFactory(&mock_transport_factory_);
         MockHalConfigLoader::SetMockLoader(&mock_hal_config_loader_);
+        MockAsyncChipProvisioner::SetMock(&mock_async_chip_provisioner_);
         MockWakelock::SetMockWakelock(&mock_wakelock_);
         MockVndSnoopLogger::SetMockVndSnoopLogger(&mock_vnd_snoop_logger_);
 
@@ -104,6 +107,8 @@ class HciRouterAsyncTest : public Test {
 
         // Initialize the router
         EXPECT_CALL(mock_transport_instance_, Initialize(_)).Times(1);
+        EXPECT_CALL(mock_async_chip_provisioner_, PostInitialize(_)).Times(1);
+        EXPECT_CALL(mock_async_chip_provisioner_, PostDownloadFirmware()).Times(1);
         router_->Initialize(mock_hci_router_callback_, mock_transport_instance_callback_.get());
     }
 
@@ -113,6 +118,7 @@ class HciRouterAsyncTest : public Test {
         MockTransportInstance::SetMockTransport(nullptr);
         MockTransportFactory::SetMockFactory(nullptr);
         MockHalConfigLoader::SetMockLoader(nullptr);
+        MockAsyncChipProvisioner::SetMock(nullptr);
         MockWakelock::SetMockWakelock(nullptr);
         MockVndSnoopLogger::SetMockVndSnoopLogger(nullptr);
         mock_transport_instance_callback_.reset();
@@ -125,6 +131,7 @@ class HciRouterAsyncTest : public Test {
     MockTransportInstance mock_transport_instance_;
     MockTransportFactory mock_transport_factory_;
     MockHalConfigLoader mock_hal_config_loader_;
+    MockAsyncChipProvisioner mock_async_chip_provisioner_;
     MockWakelock mock_wakelock_;
     MockVndSnoopLogger mock_vnd_snoop_logger_;
     TransportInstanceCallback* transport_instance_callback_;
@@ -662,6 +669,7 @@ TEST_F(HciRouterAsyncTest, ComplexInterceptScenarioB) {
 
 TEST_F(HciRouterAsyncTest, CloseMultiple) {
     EXPECT_CALL(mock_transport_factory_, CleanupTransports()).Times(1);
+    EXPECT_CALL(mock_async_chip_provisioner_, Stop()).Times(1);
 
     EXPECT_CALL(*mock_hci_router_callback_, OnHalStateChanged(HalState::kShutdown, _))
             .Times(1);

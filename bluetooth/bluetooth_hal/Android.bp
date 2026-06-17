@@ -428,6 +428,7 @@ cc_test {
         ":test_mock_util_srcs",
         ":test_mock_debug_srcs",
         ":test_mock_hal_config_srcs",
+        ":test_mock_chip_srcs",
         ":test_mock_router_client_agent_srcs",
     ],
     static_libs: [
