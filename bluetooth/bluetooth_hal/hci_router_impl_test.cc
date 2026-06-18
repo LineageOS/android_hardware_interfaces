@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-#include "bluetooth_hal/hci_router_interface.h"
+#include "bluetooth_hal/hci_router_impl.h"
+#include "bluetooth_hal/test/mock/mock_hal_config_loader.h"
 
 #include <functional>
 #include <memory>
@@ -30,6 +31,7 @@ namespace bluetooth_hal::hci {
 namespace {
 
 using ::bluetooth_hal::HalState;
+using ::bluetooth_hal::config::MockHalConfigLoader;
 using ::bluetooth_hal::transport::TransportInstanceCallback;
 using ::testing::_;
 using ::testing::An;
@@ -70,17 +72,21 @@ class MockHciRouterAsync : public HciRouterAsync {
     MOCK_METHOD(void, OnTransportPacketReady, (const HalPacket& packet), (override));
 };
 
-class HciRouterInterfaceTestInstance : public HciRouterInterface {
+class HciRouterImplTestInstance : public HciRouterImpl {
   public:
-    HciRouterInterfaceTestInstance(std::shared_ptr<MockHciRouterAsync> mock_hci_router_async)
-        : HciRouterInterface(mock_hci_router_async) {};
+    HciRouterImplTestInstance(std::shared_ptr<MockHciRouterAsync> mock_hci_router_async)
+        : HciRouterImpl(mock_hci_router_async) {};
 };
 
-class HciRouterInterfaceTest : public Test {
+class HciRouterImplTest : public Test {
   protected:
-    HciRouterInterfaceTest() {}
+    HciRouterImplTest() {}
 
     void SetUp() override {
+        MockHalConfigLoader::SetMockLoader(&mock_hal_config_loader_);
+        ON_CALL(mock_hal_config_loader_, IsUsingRealtimeThread()).WillByDefault(Return(false));
+        ON_CALL(mock_hal_config_loader_, IsAcceleratedBtOnSupported()).WillByDefault(Return(false));
+
         mock_hci_router_async_ = std::make_shared<MockHciRouterAsync>();
         mock_hci_router_callback_ = std::make_shared<MockHciRouterCallback>();
         // Expect DoInRouterThread to be called in the constructor for
@@ -88,39 +94,40 @@ class HciRouterInterfaceTest : public Test {
         EXPECT_CALL(*mock_hci_router_async_, DoInRouterThread(An<std::function<void()>>()))
                 .WillRepeatedly(Return(true));
 
-        hci_router_interface_ =
-                std::make_shared<HciRouterInterfaceTestInstance>(mock_hci_router_async_);
+        hci_router_impl_ = std::make_shared<HciRouterImplTestInstance>(mock_hci_router_async_);
     }
 
     void TearDown() override {
-        hci_router_interface_.reset();
+        hci_router_impl_.reset();
         mock_hci_router_async_.reset();
         mock_hci_router_callback_.reset();
+        MockHalConfigLoader::SetMockLoader(nullptr);
     }
 
-    std::shared_ptr<HciRouterInterfaceTestInstance> hci_router_interface_;
+    std::shared_ptr<HciRouterImplTestInstance> hci_router_impl_;
     std::shared_ptr<MockHciRouterAsync> mock_hci_router_async_;
     std::shared_ptr<HciRouterCallback> mock_hci_router_callback_;
+    testing::NiceMock<MockHalConfigLoader> mock_hal_config_loader_;
 };
 
-TEST_F(HciRouterInterfaceTest, Initialize) {
+TEST_F(HciRouterImplTest, Initialize) {
     std::function<void()> captured_task;
     EXPECT_CALL(*mock_hci_router_async_, DoInRouterThread(An<std::function<void()>>()))
             .WillOnce(DoAll(SaveArg<0>(&captured_task), Return(true)));
     EXPECT_CALL(*mock_hci_router_async_, Initialize(mock_hci_router_callback_, _)).Times(1);
 
-    EXPECT_TRUE(hci_router_interface_->Initialize(mock_hci_router_callback_));
+    EXPECT_TRUE(hci_router_impl_->Initialize(mock_hci_router_callback_));
     captured_task();
 }
 
-TEST_F(HciRouterInterfaceTest, InitializeFailsWhenDoInRouterThreadFails) {
+TEST_F(HciRouterImplTest, InitializeFailsWhenDoInRouterThreadFails) {
     EXPECT_CALL(*mock_hci_router_async_, DoInRouterThread(An<std::function<void()>>()))
             .WillOnce(Return(false));
 
-    EXPECT_FALSE(hci_router_interface_->Initialize(mock_hci_router_callback_));
+    EXPECT_FALSE(hci_router_impl_->Initialize(mock_hci_router_callback_));
 }
 
-TEST_F(HciRouterInterfaceTest, Close) {
+TEST_F(HciRouterImplTest, Close) {
     EXPECT_CALL(*mock_hci_router_async_, SynchronousDoInRouterThread(_))
             .WillOnce(Invoke([](std::function<void()> task) {
                 task();
@@ -128,10 +135,10 @@ TEST_F(HciRouterInterfaceTest, Close) {
             }));
     EXPECT_CALL(*mock_hci_router_async_, Close()).Times(1);
 
-    hci_router_interface_->Close();
+    hci_router_impl_->Close();
 }
 
-TEST_F(HciRouterInterfaceTest, Cleanup) {
+TEST_F(HciRouterImplTest, Cleanup) {
     EXPECT_CALL(*mock_hci_router_async_, SynchronousDoInRouterThread(_))
             .WillOnce(Invoke([](std::function<void()> task) {
                 task();
@@ -139,23 +146,23 @@ TEST_F(HciRouterInterfaceTest, Cleanup) {
             }));
     EXPECT_CALL(*mock_hci_router_async_, Cleanup()).Times(1);
 
-    hci_router_interface_->Cleanup();
+    hci_router_impl_->Cleanup();
 }
 
-TEST_F(HciRouterInterfaceTest, Send) {
+TEST_F(HciRouterImplTest, Send) {
     HalPacket packet({0x01, 0x02, 0x03});
     std::function<void()> captured_task;
 
     EXPECT_CALL(*mock_hci_router_async_, DoInRouterThread(An<std::function<void()>>()))
             .WillOnce(DoAll(SaveArg<0>(&captured_task), Return(true)));
 
-    EXPECT_TRUE(hci_router_interface_->Send(packet));
+    EXPECT_TRUE(hci_router_impl_->Send(packet));
 
     EXPECT_CALL(*mock_hci_router_async_, Send(packet)).Times(1);
     captured_task();
 }
 
-TEST_F(HciRouterInterfaceTest, SendCommand) {
+TEST_F(HciRouterImplTest, SendCommand) {
     HalPacket packet({0x01, 0x02, 0x03});
     HalPacketCallback callback = [](const HalPacket&) {};
     std::function<void()> captured_task;
@@ -163,68 +170,68 @@ TEST_F(HciRouterInterfaceTest, SendCommand) {
     EXPECT_CALL(*mock_hci_router_async_, DoInRouterThread(An<std::function<void()>>()))
             .WillOnce(DoAll(SaveArg<0>(&captured_task), Return(true)));
 
-    EXPECT_TRUE(hci_router_interface_->SendCommand(packet, callback));
+    EXPECT_TRUE(hci_router_impl_->SendCommand(packet, callback));
 
     EXPECT_CALL(*mock_hci_router_async_, SendCommand(packet, _)).Times(1);
     captured_task();
 }
 
-TEST_F(HciRouterInterfaceTest, SendCommandNoAck) {
+TEST_F(HciRouterImplTest, SendCommandNoAck) {
     HalPacket packet({0x01, 0x02, 0x03});
     std::function<void()> captured_task;
 
     EXPECT_CALL(*mock_hci_router_async_, DoInRouterThread(An<std::function<void()>>()))
             .WillOnce(DoAll(SaveArg<0>(&captured_task), Return(true)));
 
-    EXPECT_TRUE(hci_router_interface_->SendCommandNoAck(packet));
+    EXPECT_TRUE(hci_router_impl_->SendCommandNoAck(packet));
 
     EXPECT_CALL(*mock_hci_router_async_, SendCommandNoAck(packet)).Times(1);
     captured_task();
 }
 
-TEST_F(HciRouterInterfaceTest, GetHalState) {
+TEST_F(HciRouterImplTest, GetHalState) {
     EXPECT_CALL(*mock_hci_router_async_, GetHalState()).WillOnce(Return(HalState::kShutdown));
-    EXPECT_EQ(hci_router_interface_->GetHalState(), HalState::kShutdown);
+    EXPECT_EQ(hci_router_impl_->GetHalState(), HalState::kShutdown);
 }
 
-TEST_F(HciRouterInterfaceTest, UpdateHalState) {
+TEST_F(HciRouterImplTest, UpdateHalState) {
     HalState new_state = HalState::kRunning;
     std::function<void()> captured_task;
     EXPECT_CALL(*mock_hci_router_async_, DoInRouterThread(An<std::function<void()>>()))
             .WillOnce(DoAll(SaveArg<0>(&captured_task), Return(true)));
 
-    hci_router_interface_->UpdateHalState(new_state);
+    hci_router_impl_->UpdateHalState(new_state);
 
     EXPECT_CALL(*mock_hci_router_async_, UpdateHalState(new_state)).Times(1);
     captured_task();
 }
 
-TEST_F(HciRouterInterfaceTest, SendPacketToStack) {
+TEST_F(HciRouterImplTest, SendPacketToStack) {
     HalPacket packet({0x01, 0x02, 0x03});
     std::function<void()> captured_task;
 
     EXPECT_CALL(*mock_hci_router_async_, DoInRouterThread(An<std::function<void()>>()))
             .WillOnce(DoAll(SaveArg<0>(&captured_task), Return(true)));
 
-    hci_router_interface_->SendPacketToStack(packet);
+    hci_router_impl_->SendPacketToStack(packet);
 
     EXPECT_CALL(*mock_hci_router_async_, SendPacketToStack(packet)).Times(1);
     captured_task();
 }
 
-TEST_F(HciRouterInterfaceTest, OnTransportClosed) {
+TEST_F(HciRouterImplTest, OnTransportClosed) {
     // To make sure it doesn't crash.
-    hci_router_interface_->OnTransportClosed();
+    hci_router_impl_->OnTransportClosed();
 }
 
-TEST_F(HciRouterInterfaceTest, OnTransportPacketReady) {
+TEST_F(HciRouterImplTest, OnTransportPacketReady) {
     HalPacket packet({0x01, 0x02, 0x03});
     std::function<void()> captured_task;
 
     EXPECT_CALL(*mock_hci_router_async_, DoInRouterThread(An<std::function<void()>>()))
             .WillOnce(DoAll(SaveArg<0>(&captured_task), Return(true)));
 
-    hci_router_interface_->OnTransportPacketReady(packet);
+    hci_router_impl_->OnTransportPacketReady(packet);
 
     EXPECT_CALL(*mock_hci_router_async_, OnTransportPacketReady(packet)).Times(1);
     captured_task();

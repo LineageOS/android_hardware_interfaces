@@ -178,9 +178,7 @@ bool HciRouterAsync::InitializeModules(TransportInstanceCallback* transport_call
             break;
         case HalState::kBtChipReady:
             if (HalConfigLoader::GetLoader().IsAcceleratedBtOnSupported()) {
-#ifndef UNIT_TEST
                 AsyncChipProvisioner::GetProvisioner().PostResetFirmware();
-#endif
                 return true;
             }
             [[fallthrough]];
@@ -198,12 +196,10 @@ bool HciRouterAsync::InitializeModules(TransportInstanceCallback* transport_call
     }
 
     LOG(INFO) << "Start downloading Bluetooth firmware.";
-#ifndef UNIT_TEST
     AsyncChipProvisioner::GetProvisioner().PostInitialize([this](HalState hal_state) {
         SynchronousDoInRouterThread([this, hal_state]() { UpdateHalState(hal_state); });
     });
     AsyncChipProvisioner::GetProvisioner().PostDownloadFirmware();
-#endif
 
     return true;
 }
@@ -211,9 +207,7 @@ bool HciRouterAsync::InitializeModules(TransportInstanceCallback* transport_call
 void HciRouterAsync::Close() {
     if (hal_state_ == HalState::kRunning &&
         HalConfigLoader::GetLoader().IsAcceleratedBtOnSupported()) {
-#ifndef UNIT_TEST
         AsyncChipProvisioner::GetProvisioner().PostResetFirmware();
-#endif
         return;
     }
     HciRouterAsync::Cleanup();
@@ -226,6 +220,8 @@ void HciRouterAsync::Cleanup() {
         HAL_LOG(WARNING) << "Cleanup was called, when already in kShutdown state";
         return;
     }
+
+    AsyncChipProvisioner::GetProvisioner().Stop();
 
     SetBusy(false);
     std::queue<QueuedHciCommand> empty;

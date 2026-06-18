@@ -128,6 +128,42 @@ cc_test {
 }
 
 cc_test {
+    name: "BluetoothAudioCodecsTest",
+    team: "trendy_team_bluetooth",
+    defaults: [
+        "latest_android_hardware_audio_common_ndk_static",
+        "latest_android_hardware_bluetooth_audio_ndk_static",
+        "latest_android_media_audio_common_types_ndk_static",
+    ],
+    srcs: [
+        "aidl_session/BluetoothAudioCodecs.cpp",
+        "aidl_session/BluetoothAudioCodecsTest.cpp",
+    ],
+    shared_libs: [
+        "libbase",
+        "libbinder_ndk",
+        "libxml2",
+    ],
+    static_libs: [
+        "libflatbuffers-cpp",
+    ],
+    header_libs: [
+        "libxsdc-utils",
+    ],
+    test_suites: [
+        "general-tests",
+    ],
+    test_options: {
+        unit_test: true,
+    },
+    generated_headers: [
+        "AIDLLeAudioSetConfigSchemas_h",
+        "hfp_codec_capabilities",
+        "le_audio_codec_capabilities",
+    ],
+}
+
+cc_test {
     name: "BluetoothHfpCodecsProviderTest",
     defaults: [
         "latest_android_hardware_audio_common_ndk_static",

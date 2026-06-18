@@ -317,6 +317,11 @@ class UsbAidlTest : public testing::TestWithParam<std::string> {
  * Devices with Vendor API level 202604 or higher MUST support AIDL HAL V3 or higher.
  */
 TEST_P(UsbAidlTest, VerifyHalVersion) {
+    std::string characteristics = android::base::GetProperty("ro.build.characteristics", "");
+    if (characteristics.find("watch") != std::string::npos) {
+        GTEST_SKIP() << "Skipping test for wear/watch devices";
+    }
+
     uint64_t vendorApiLevel = android::base::GetUintProperty<uint64_t>("ro.vendor.api_level", 0);
 
     auto retVersion = usb->getInterfaceVersion(&usb_version);

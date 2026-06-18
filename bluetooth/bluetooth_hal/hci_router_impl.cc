@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-#define LOG_TAG "bluetooth_hal.hci_router_interface"
+#define LOG_TAG "bluetooth_hal.hci_router_impl"
 
-#include "bluetooth_hal/hci_router_interface.h"
+#include "bluetooth_hal/hci_router_impl.h"
 
 #include <functional>
 #include <memory>
@@ -32,18 +32,18 @@ namespace bluetooth_hal::hci {
 using ::bluetooth_hal::HalState;
 using ::bluetooth_hal::config::HalConfigLoader;
 
-void HciRouterInterface::OnTransportClosed() {
+void HciRouterImpl::OnTransportClosed() {
     LOG(INFO) << __func__ << ": Current transport is closed.";
 }
 
-void HciRouterInterface::OnTransportPacketReady(const HalPacket& packet) {
+void HciRouterImpl::OnTransportPacketReady(const HalPacket& packet) {
     HAL_LOG(VERBOSE) << __func__ << ": " << packet.ToString();
     DoInRouterThread([this, packet]() { hci_router_async_->OnTransportPacketReady(packet); });
 }
 
-HciRouterInterface::HciRouterInterface() : HciRouterInterface(std::make_shared<HciRouterAsync>()) {}
+HciRouterImpl::HciRouterImpl() : HciRouterImpl(std::make_shared<HciRouterAsync>()) {}
 
-HciRouterInterface::HciRouterInterface(std::shared_ptr<HciRouterAsync> hci_router_async)
+HciRouterImpl::HciRouterImpl(std::shared_ptr<HciRouterAsync> hci_router_async)
     : hci_router_async_(hci_router_async) {
     // Try to initialize the router in the router thread if accelerated BT ON
     // feature is enabled.
@@ -55,53 +55,58 @@ HciRouterInterface::HciRouterInterface(std::shared_ptr<HciRouterAsync> hci_route
     });
 }
 
-bool HciRouterInterface::Initialize(const std::shared_ptr<HciRouterCallback>& callback) {
+bool HciRouterImpl::Initialize(const std::shared_ptr<HciRouterCallback>& callback) {
     return DoInRouterThread([callback, this]() { hci_router_async_->Initialize(callback, this); });
 }
 
-void HciRouterInterface::Close() {
+void HciRouterImpl::Close() {
     // Close has to be synchronous to prevent initialize while closing.
     SynchronousDoInRouterThread([this]() { hci_router_async_->Close(); });
 }
 
-void HciRouterInterface::Cleanup() {
+void HciRouterImpl::Cleanup() {
     // Cleanup has to be synchronous to prevent system shutdown before cleanup is
     // complete, which can cause potential power leakage in the hardware layer.
     SynchronousDoInRouterThread([this]() { hci_router_async_->Cleanup(); });
 }
 
-bool HciRouterInterface::Send(const HalPacket& packet) {
+bool HciRouterImpl::Send(const HalPacket& packet) {
     return DoInRouterThread([this, packet]() { hci_router_async_->Send(packet); });
 }
 
-bool HciRouterInterface::SendCommand(const HalPacket& packet, const HalPacketCallback& callback) {
+bool HciRouterImpl::SendCommand(const HalPacket& packet, const HalPacketCallback& callback) {
     return DoInRouterThread([this, packet, callback]() {
         hci_router_async_->SendCommand(packet, std::make_shared<HalPacketCallback>(callback));
     });
 }
 
-bool HciRouterInterface::SendCommandNoAck(const HalPacket& packet) {
+bool HciRouterImpl::SendCommandNoAck(const HalPacket& packet) {
     return DoInRouterThread([this, packet]() { hci_router_async_->SendCommandNoAck(packet); });
 }
 
-HalState HciRouterInterface::GetHalState() {
+HalState HciRouterImpl::GetHalState() {
     return hci_router_async_->GetHalState();
 }
 
-void HciRouterInterface::UpdateHalState(HalState state) {
+void HciRouterImpl::UpdateHalState(HalState state) {
     DoInRouterThread([this, state]() { hci_router_async_->UpdateHalState(state); });
 }
 
-void HciRouterInterface::SendPacketToStack(const HalPacket& packet) {
+void HciRouterImpl::SendPacketToStack(const HalPacket& packet) {
     DoInRouterThread([this, packet]() { hci_router_async_->SendPacketToStack(packet); });
 }
 
-bool HciRouterInterface::SynchronousDoInRouterThread(std::function<void()> task) {
+bool HciRouterImpl::SynchronousDoInRouterThread(std::function<void()> task) {
     return hci_router_async_->SynchronousDoInRouterThread(std::move(task));
 }
 
-bool HciRouterInterface::DoInRouterThread(std::function<void()> task) {
+bool HciRouterImpl::DoInRouterThread(std::function<void()> task) {
     return hci_router_async_->DoInRouterThread(std::move(task));
+}
+
+HciRouter& HciRouter::GetRouter() {
+    static HciRouterImpl router;
+    return router;
 }
 
 }  // namespace bluetooth_hal::hci
