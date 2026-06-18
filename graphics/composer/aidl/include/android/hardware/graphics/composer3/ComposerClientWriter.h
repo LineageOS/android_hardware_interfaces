@@ -122,20 +122,22 @@ class ComposerClientWriter final {
 
     void validateDisplay(int64_t display,
                          std::optional<ClockMonotonicTimestamp> expectedPresentTime,
-                         int32_t frameIntervalNs) {
+                         int32_t frameIntervalNs, std::optional<int64_t> vsyncId) {
         auto& command = getDisplayCommand(display);
         command.expectedPresentTime = expectedPresentTime;
         command.validateDisplay = true;
         command.frameIntervalNs = frameIntervalNs;
+        command.vsyncId = vsyncId.value_or(DisplayCommand::INVALID_VSYNC_ID);
     }
 
     void presentOrvalidateDisplay(int64_t display,
                                   std::optional<ClockMonotonicTimestamp> expectedPresentTime,
-                                  int32_t frameIntervalNs) {
+                                  int32_t frameIntervalNs, std::optional<int64_t> vsyncId) {
         auto& command = getDisplayCommand(display);
         command.expectedPresentTime = expectedPresentTime;
         command.presentOrValidateDisplay = true;
         command.frameIntervalNs = frameIntervalNs;
+        command.vsyncId = vsyncId.value_or(DisplayCommand::INVALID_VSYNC_ID);
     }
 
     void acceptDisplayChanges(int64_t display) {

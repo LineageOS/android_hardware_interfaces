@@ -29,7 +29,7 @@ aidl_interface {
     host_supported: true,
     vendor_available: true,
     double_loadable: true,
-    frozen: true,
+    frozen: false,
     srcs: [
         "android/hardware/graphics/composer3/*.aidl",
     ],
@@ -130,7 +130,15 @@ cc_library_headers {
     name: "android.hardware.graphics.composer3-command-buffer-latest",
     defaults: ["composer3-command-buffer-defaults"],
     shared_libs: [
-        "android.hardware.graphics.composer3-V5-ndk",
+        "android.hardware.graphics.composer3-V6-ndk",
+    ],
+}
+
+cc_library_headers {
+    name: "android.hardware.graphics.composer3-command-buffer-V6",
+    defaults: ["composer3-command-buffer-defaults"],
+    shared_libs: [
+        "android.hardware.graphics.composer3-V6-ndk",
     ],
 }
 

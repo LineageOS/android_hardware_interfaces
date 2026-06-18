@@ -48,4 +48,6 @@ parcelable DisplayCommand {
   int frameIntervalNs;
   long pictureProfileId;
   @nullable android.hardware.graphics.composer3.ActiveConfigCommand activeConfig;
+  const long INVALID_VSYNC_ID = -1;
+  long vsyncId = INVALID_VSYNC_ID;
 }
