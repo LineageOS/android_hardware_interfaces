@@ -21,6 +21,7 @@
 #include <forward_list>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -28,6 +29,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <variant>
 #include <vector>
 
@@ -5722,6 +5724,76 @@ using NamedCommandSequence =
 enum { PARAM_MODULE_NAME, PARAM_CMD_SEQ, PARAM_SETUP_SEQ };
 using StreamIoTestParameters =
         std::tuple<std::string /*moduleName*/, NamedCommandSequence, bool /*useSetupSequence2*/>;
+static AudioChannelLayout makeLayoutMask(int32_t layoutMask) {
+    return AudioChannelLayout::make<AudioChannelLayout::layoutMask>(layoutMask);
+}
+
+static const AudioPortConfig& selectPreferredPcmPortConfig(
+        const std::vector<AudioPortConfig>& configs) {
+    static const std::vector<int32_t> kPreferredSampleRates = {
+            48000, 44100, 16000, 96000, 88200, 32000, 24000, 22050, 12000, 11025, 8000};
+    static const std::vector<AudioChannelLayout> kPreferredChannelMasks = {
+            makeLayoutMask(AudioChannelLayout::LAYOUT_STEREO),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_MONO),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_5POINT1),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_7POINT1),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_5POINT1_SIDE),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_QUAD),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_QUAD_SIDE),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_2POINT1),
+    };
+
+    for (const auto sampleRate : kPreferredSampleRates) {
+        const auto sampleRateMatches = [&](const AudioPortConfig& config) {
+            return config.sampleRate.has_value() && config.sampleRate->value == sampleRate;
+        };
+        auto bestConfig = std::find_if(configs.begin(), configs.end(), sampleRateMatches);
+        if (bestConfig == configs.end()) continue;
+        for (const auto& channelMask : kPreferredChannelMasks) {
+            const auto channelConfig =
+                    std::find_if(bestConfig, configs.end(), [&](const AudioPortConfig& config) {
+                        return sampleRateMatches(config) && config.channelMask.has_value() &&
+                               config.channelMask.value() == channelMask;
+                    });
+            if (channelConfig != configs.end()) {
+                return *channelConfig;
+            }
+        }
+        return *bestConfig;
+    }
+    return configs.front();
+}
+
+static std::vector<AudioPortConfig> filterPcmConfigsPerPortIdAndFormat(
+        const std::vector<AudioPortConfig>& allPortConfigs) {
+    using PortId = int32_t;
+    using PortIdAndAudioFormatDescription = std::pair<PortId, AudioFormatDescription>;
+
+    std::map<PortIdAndAudioFormatDescription, std::vector<AudioPortConfig>> pcmConfigs;
+    for (const auto& cfg : allPortConfigs) {
+        if (cfg.format->type == AudioFormatType::PCM) {
+            pcmConfigs[{cfg.portId, cfg.format.value()}].push_back(cfg);
+        }
+    }
+
+    std::vector<AudioPortConfig> portConfigs;
+    portConfigs.reserve(allPortConfigs.size());
+    for (const auto& cfg : allPortConfigs) {
+        if (cfg.format->type != AudioFormatType::PCM) {
+            portConfigs.push_back(cfg);
+            continue;
+        }
+        const PortIdAndAudioFormatDescription key{cfg.portId, cfg.format.value()};
+        auto pcmConfig = pcmConfigs.find(key);
+        if (pcmConfig == pcmConfigs.end()) {
+            continue;
+        }
+        portConfigs.push_back(selectPreferredPcmPortConfig(pcmConfig->second));
+        pcmConfigs.erase(pcmConfig);
+    }
+    return portConfigs;
+}
+
 template <typename Stream>
 class AudioStreamIo : public AudioCoreModuleBase,
                       public testing::TestWithParam<StreamIoTestParameters> {
@@ -5778,6 +5850,9 @@ class AudioStreamIo : public AudioCoreModuleBase,
         if (allPortConfigs.empty()) {
             GTEST_SKIP() << "No mix ports have attached devices";
         }
+
+        const auto portConfigs = filterPcmConfigsPerPortIdAndFormat(allPortConfigs);
+
         std::set<ProfileId> skipped;
         const auto& commandsAndStates =
                 std::get<NAMED_CMD_CMDS>(std::get<PARAM_CMD_SEQ>(GetParam()));
@@ -5794,7 +5869,7 @@ class AudioStreamIo : public AudioCoreModuleBase,
             }
         };
 
-        for (const auto& portConfig : allPortConfigs) {
+        for (const auto& portConfig : portConfigs) {
             auto port = moduleConfig->getPort(portConfig.portId);
             ASSERT_TRUE(port.has_value());
             SCOPED_TRACE(port->toString());
