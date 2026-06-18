@@ -1,0 +1,5 @@
+service nfc_hal_service /apex/com.android.hardware.nfc/bin/hw/android.hardware.nfc-service --virtio-dev-path /dev/nfc_nci
+    class hal
+    user nfc
+    group nfc
+    disabled
