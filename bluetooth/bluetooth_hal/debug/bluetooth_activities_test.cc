@@ -30,7 +30,6 @@
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/test/mock/mock_hci_router.h"
 #include "bluetooth_hal/test/mock/mock_hci_router_client_agent.h"
-#include "com_android_bluetooth_bluetooth_hal_flags.h"
 
 namespace bluetooth_hal::debug {
 namespace {
@@ -294,8 +293,6 @@ INSTANTIATE_TEST_SUITE_P(
                               device_1.connection_handle)));
 
 TEST_F(BluetoothActivitiesTest, RegisterConnectionCountChangedCallback) {
-    set_com_android_bluetooth_bluetooth_hal_flags_bt_activities_subscription(true);
-
     size_t callback_count_1 = 0;
     auto subscription_1 = BluetoothActivities::Get().RegisterConnectionCountChangedCallback(
             [&](size_t count) { callback_count_1 = count; });
@@ -318,8 +315,6 @@ TEST_F(BluetoothActivitiesTest, RegisterConnectionCountChangedCallback) {
 }
 
 TEST_F(BluetoothActivitiesTest, MultipleSubscriberRegisterConnectionCountChangedCallback) {
-    set_com_android_bluetooth_bluetooth_hal_flags_bt_activities_subscription(true);
-
     size_t callback_count_1 = 0, callback_count_2 = 0;
     auto subscription_1 = BluetoothActivities::Get().RegisterConnectionCountChangedCallback(
             [&](size_t count) { callback_count_1 = count; });
@@ -350,8 +345,6 @@ TEST_F(BluetoothActivitiesTest, MultipleSubscriberRegisterConnectionCountChanged
 }
 
 TEST_F(BluetoothActivitiesTest, AutomaticallyUnregisterConnectionCallbackSubscription) {
-    set_com_android_bluetooth_bluetooth_hal_flags_bt_activities_subscription(true);
-
     size_t callback_count_1 = 0;
     {
         auto subscription_1 = BluetoothActivities::Get().RegisterConnectionCountChangedCallback(
@@ -368,8 +361,6 @@ TEST_F(BluetoothActivitiesTest, AutomaticallyUnregisterConnectionCallbackSubscri
 }
 
 TEST_F(BluetoothActivitiesTest, ConnectionCallbackCountChangedCallbackOnBluetoothChipClosed) {
-    set_com_android_bluetooth_bluetooth_hal_flags_bt_activities_subscription(true);
-
     size_t callback_count_1 = 0;
     auto subscription_1 = BluetoothActivities::Get().RegisterConnectionCountChangedCallback(
             [&](size_t count) { callback_count_1 = count; });
