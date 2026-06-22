@@ -21,3 +21,10 @@ flag {
     description: "Flag to extend the thread poll time for FMQ reading and writing"
     bug: "374355215"
 }
+
+flag {
+    name: "audio_session_cb_deadlock_guard"
+    namespace: "bluetooth"
+    description: "Flag to avoid deadlocks by calling session callbacks without holding internal mutex"
+    bug: "523896951"
+}
