@@ -707,6 +707,11 @@ TEST_P(TunerDemuxAidlTest, openDemux) {
 
 TEST_P(TunerDemuxAidlTest, openDemuxById) {
     description("Open (with id) and close a Demux.");
+    int32_t version;
+    mService->getInterfaceVersion(&version);
+    if (version < 2) {
+        return;
+    }
     std::vector<int32_t> demuxIds;
     ASSERT_TRUE(mDemuxTests.getDemuxIds(demuxIds));
     for (int i = 0; i < demuxIds.size(); i++) {
@@ -718,6 +723,11 @@ TEST_P(TunerDemuxAidlTest, openDemuxById) {
 
 TEST_P(TunerDemuxAidlTest, getDemuxInfo) {
     description("Check getDemuxInfo against demux caps");
+    int32_t version;
+    mService->getInterfaceVersion(&version);
+    if (version < 2) {
+        return;
+    }
     std::vector<int32_t> demuxIds;
     ASSERT_TRUE(mDemuxTests.getDemuxIds(demuxIds));
     int32_t combinedFilterTypes = 0;
