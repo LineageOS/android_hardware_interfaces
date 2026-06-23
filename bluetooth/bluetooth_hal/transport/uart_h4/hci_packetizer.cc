@@ -148,8 +148,13 @@ size_t HciPacketizer::ProcessData(std::span<const uint8_t> data) {
             cur_bytes_read = to_read;
 
             if (total_bytes_read_ == preamble_size) {
-                state_ = State::kHciPayload;
                 payload_length_ = GetPayloadLength(std::span(packet_));
+                if (payload_length_ == 0) {
+                    on_packet_ready_(packet_);
+                    state_ = State::kHciHeader;
+                } else {
+                    state_ = State::kHciPayload;
+                }
                 total_bytes_read_ = 0;
             }
             break;
