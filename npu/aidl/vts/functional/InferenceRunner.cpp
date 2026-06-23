@@ -1,8 +1,12 @@
 #include "InferenceRunner.h"
 
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <vector>
 
 #include <android-base/logging.h>
 
@@ -28,16 +32,43 @@ bool InferenceRunner::runInference(const InferenceOptions& options) {
         return false;
     }
 
-    std::string command = toolPath_ + " --job-priority " + std::to_string(options.priority);
+    std::vector<std::string> args = {toolPath_, "--job-priority", std::to_string(options.priority)};
     if (options.originalUid.has_value()) {
-        command += " --original-uid " + std::to_string(options.originalUid.value());
+        args.push_back("--original-uid");
+        args.push_back(std::to_string(options.originalUid.value()));
     }
 
-    if (options.uid.has_value()) {
-        command = std::string("su ") + std::to_string(options.uid.value()) + " " + command;
+    std::vector<char*> argv;
+    for (auto& arg : args) {
+        argv.push_back(const_cast<char*>(arg.c_str()));
+    }
+    argv.push_back(nullptr);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        PLOG(ERROR) << "fork failed";
+        return false;
     }
 
-    return std::system(command.c_str()) == 0;
+    if (pid == 0) {
+        if (options.uid.has_value()) {
+            if (seteuid(options.uid.value()) != 0) {
+                PLOG(ERROR) << "seteuid failed to " << options.uid.value();
+                _exit(127);
+            }
+        }
+        execv(argv[0], argv.data());
+        PLOG(ERROR) << "execv failed for " << argv[0];
+        _exit(127);
+    }
+
+    int status;
+    if (waitpid(pid, &status, 0) == -1) {
+        PLOG(ERROR) << "waitpid failed";
+        return false;
+    }
+
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 std::future<bool> InferenceRunner::runInferenceAsync(const InferenceOptions& options) {
