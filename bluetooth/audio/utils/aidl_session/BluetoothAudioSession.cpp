@@ -32,7 +32,6 @@
 #include <android/binder_manager.h>
 #include <com_android_btaudio_hal_flags.h>
 #include <hardware/audio.h>
-
 #include "BluetoothAudioSession.h"
 #include "BluetoothAudioSwOffload.h"
 #include "BluetoothAudioType.h"
@@ -46,10 +45,8 @@ namespace audio {
 
 static constexpr int kFmqSendTimeoutMs = 1000;     // 1000 ms timeout for sending
 static constexpr int kFmqReceiveTimeoutMs = 1000;  // 1000 ms timeout for receiving
-static constexpr int kWritePollMs = 1;             // polled non-blocking interval
-static constexpr int kReadPollMs = 1;              // polled non-blocking interval
-static constexpr int kWritePollExtendedMs = 5;     // polled non-blocking interval
-static constexpr int kReadPollExtendedMs = 5;      // polled non-blocking interval
+static constexpr int kWritePollMs = 5;             // polled non-blocking interval
+static constexpr int kReadPollMs = 5;              // polled non-blocking interval
 static constexpr int kFrameDurationUs = 20000;     // A2DP frame duration
 
 constexpr char kPropertySwOffload[] = "persist.vendor.audio.sw_offload";
@@ -827,9 +824,7 @@ size_t BluetoothAudioSession::OutWritePcmData(const void* buffer, size_t bytes) 
         size_t total_written = 0;
         int initial_timeout_ms = fmq_write_timeout_ms_;
         int timeout_ms = initial_timeout_ms;
-        int poll_ms = com::android::btaudio::hal::flags::extend_thread_poll_time()
-                              ? kWritePollExtendedMs
-                              : kWritePollMs;
+        int poll_ms = kWritePollMs;
         do {
             std::unique_lock<std::recursive_mutex> lock(mutex_);
             if (!IsSessionReadyInternal()) {
@@ -869,8 +864,7 @@ size_t BluetoothAudioSession::InReadPcmData(void* buffer, size_t bytes) {
     size_t total_read = 0;
     int initial_timeout_ms = fmq_read_timeout_ms_;
     int timeout_ms = initial_timeout_ms;
-    int poll_ms = com::android::btaudio::hal::flags::extend_thread_poll_time() ? kReadPollExtendedMs
-                                                                               : kReadPollMs;
+    int poll_ms = kReadPollMs;
     do {
         std::unique_lock<std::recursive_mutex> lock(mutex_);
         if (!IsSessionReadyInternal()) {
