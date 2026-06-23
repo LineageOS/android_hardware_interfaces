@@ -2,14 +2,6 @@ package: "com.android.bluetooth.bluetooth_hal.flags"
 container: "vendor"
 
 flag {
-    name: "bt_activities_subscription"
-    namespace: "pixel_bluetooth"
-    description: "Flag for adding bt activities subscription"
-    bug: "454214776"
-}
-
-
-flag {
     name: "bluetooth_hal_multi_transport"
     namespace: "pixel_bluetooth"
     description: "Support multi-transport in libbluetooth_hal"
