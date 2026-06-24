@@ -294,9 +294,18 @@ ScopedAStatus ContextHub::HubInterface::registerEndpoint(const EndpointInfo& in_
     std::unique_lock<std::mutex> lock(mEndpointMutex);
 
     for (const EndpointInfo& endpoint : mEndpoints) {
-        if (endpoint.id.id == in_endpoint.id.id || endpoint.name == in_endpoint.name) {
-            ALOGE("registerEndpoint failed: endpoint already exists (id= %" PRIu64 " name=%s)",
-                  in_endpoint.id.id, in_endpoint.name.c_str());
+        if (endpoint.id.id == in_endpoint.id.id) {
+            ALOGE("registerEndpoint failed: endpoint with ID 0x%" PRIx64
+                  " already exists (existing name=%s, new name=%s)",
+                  in_endpoint.id.id, endpoint.name.c_str(), in_endpoint.name.c_str());
+            return ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+
+        if (endpoint.name == in_endpoint.name && endpoint.tag == in_endpoint.tag) {
+            ALOGE("registerEndpoint failed: endpoint with name=%s and tag=%s already exists "
+                  "(existing ID=0x%" PRIx64 ", new ID=0x%" PRIx64 ")",
+                  in_endpoint.name.c_str(), in_endpoint.tag.value_or("<null>").c_str(),
+                  endpoint.id.id, in_endpoint.id.id);
             return ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
     }
