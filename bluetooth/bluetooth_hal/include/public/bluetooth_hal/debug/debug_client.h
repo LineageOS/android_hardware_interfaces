@@ -34,8 +34,9 @@
  * CLIENT_LOG pinrts system log, as well as stores it in the DebugClient for
  * Dump()
  */
-#define CLIENT_LOG(severity) \
-    ([](auto&& logger) -> auto&& { return logger; })(ClientLog(::android::base::severity, LOG_TAG))
+#define CLIENT_LOG(severity)                          \
+    ([](auto&& logger) -> auto&& { return logger; })( \
+            this->ClientLog(::android::base::severity, LOG_TAG))
 #endif
 
 namespace bluetooth_hal::debug {
@@ -194,6 +195,7 @@ class DebugClient {
     virtual ~DebugClient() = default;
     virtual void OnGenerateCoredump([[maybe_unused]] CoredumpErrorCode error_code,
                                     [[maybe_unused]] uint8_t sub_error_code) {}
+    virtual std::vector<Coredump> Dump() { return {}; }
     const std::deque<std::string>& GetClientLogs() const {
         static const std::deque<std::string> empty_logs;
         return empty_logs;
