@@ -86,7 +86,7 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
                 "/system/bin/cmd wifi get-device-wiphy-capabilities wlan0",
                 "80211axSupported=true");
         bool is_nan_supported = ::testing::deviceSupportsFeature("android.hardware.wifi.aware");
-        is_vsr_required_ = get_vsr_api_level() >= 202604;
+        is_vsr_202604_ = get_vsr_api_level() >= 202604;
 
         bool is_emulator = isEmulator();
         bool is_tv_device = isTvDevice();
@@ -100,7 +100,7 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
         // or if the VSR level doesn't mandate it.
         bool can_skip_if_nan_unsupported = is_emulator || is_tv_device || is_wearable_device ||
                                            is_enterprise_device || is_essential_tier_device ||
-                                           is_pc_device || !is_vsr_required_;
+                                           is_pc_device || !is_vsr_202604_;
 
         if (can_skip_if_nan_unsupported && !is_nan_supported) {
             GTEST_SKIP() << "Skipping test because device does not support Aware on this device "
@@ -560,7 +560,7 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
     NanBootstrappingConfirmInd nan_bootstrapping_confirm_ind_;
     NanSuspensionModeChangeInd nan_suspension_mode_change_ind_;
 
-    bool is_vsr_required_;
+    bool is_vsr_202604_;
     bool is_ax_supported_;
 
     static NanEnableRequest createNanConfigRequest() {
@@ -757,7 +757,7 @@ TEST_P(WifiNanIfaceAidlTest, NotifyCapabilitiesResponse) {
     EXPECT_GT(capabilities_.maxQueuedTransmitFollowupMsgs, 0);
     EXPECT_GT(capabilities_.maxSubscribeInterfaceAddresses, 0);
     EXPECT_NE(static_cast<int32_t>(capabilities_.supportedCipherSuites), 0);
-    if (interface_version_ >= 5 && is_vsr_required_ && is_ax_supported_) {
+    if (is_vsr_202604_ && is_ax_supported_) {
         EXPECT_TRUE(capabilities_.supportsPairing);
     }
 }
@@ -769,8 +769,8 @@ TEST_P(WifiNanIfaceAidlTest, NotifyCapabilitiesResponse) {
  * ranging intervals.
  */
 TEST_P(WifiNanIfaceAidlTest, ValidatePeriodicRangingIntervals) {
-    if (interface_version_ < 5) {
-        GTEST_SKIP() << "Skipping test, interface version is less than 5";
+    if (!is_vsr_202604_) {
+        GTEST_SKIP() << "Skipping test, VSR API level is less than 202604";
     }
     uint16_t inputCmdId = 10;
     callback_event_bitmap_ = 0;
