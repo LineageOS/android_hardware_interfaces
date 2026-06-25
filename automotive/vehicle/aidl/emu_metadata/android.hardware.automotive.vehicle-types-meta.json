@@ -119,7 +119,7 @@
             {
                 "name": "PERF_VEHICLE_SPEED_DISPLAY",
                 "value": 291504648,
-                "description": "Speed of the vehicle for displays\nSome cars display a slightly slower speed than the actual speed.  This is usually displayed on the speedometer."
+                "description": "Speed of the vehicle for displays\nThis is the value expected to be displayed on the speedometer.\nVehicles must ensure that the speed displayed is never less than the actual speed."
             },
             {
                 "name": "PERF_STEERING_ANGLE",
