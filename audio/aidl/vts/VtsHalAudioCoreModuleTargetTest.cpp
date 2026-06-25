@@ -2262,8 +2262,8 @@ TEST_P(AudioCoreModule, SetUpModuleConfig) {
     LOG(INFO) << "SetUpModuleConfig: " << moduleConfig->toString();
 }
 
-// Verify that HAL module reports for a connected device port at least one non-dynamic profile,
-// that is, a profile with actual supported configuration.
+// Verify that for a connected device port the HAL module reports all non-dynamic profiles,
+// that is, profiles with actual supported configuration.
 // Note: This test relies on simulation of external device connections by the HAL module.
 TEST_P(AudioCoreModule, GetAudioPortWithExternalDevices) {
     ASSERT_NO_FATAL_FAILURE(SetUpModuleConfig());
@@ -2294,9 +2294,7 @@ TEST_P(AudioCoreModule, GetAudioPortWithExternalDevices) {
                 const auto& mixPortProfiles = mixPort.profiles;
                 if (!mixPortProfiles.empty() &&
                     !std::all_of(mixPortProfiles.begin(), mixPortProfiles.end(),
-                                 [](const auto& profile) {
-                                     return profile.format.type == AudioFormatType::DEFAULT;
-                                 })) {
+                                 ModuleConfig::isDynamicProfile)) {
                     hasMixPortWithStaticProfile = true;
                     break;
                 }
@@ -2305,10 +2303,8 @@ TEST_P(AudioCoreModule, GetAudioPortWithExternalDevices) {
                     << "Connected port has no profiles and no routable mix ports with profiles: "
                     << connectedPort.toString();
         }
-        const auto dynamicProfileIt =
-                std::find_if(portProfiles.begin(), portProfiles.end(), [](const auto& profile) {
-                    return profile.format.type == AudioFormatType::DEFAULT;
-                });
+        const auto dynamicProfileIt = std::find_if(portProfiles.begin(), portProfiles.end(),
+                                                   ModuleConfig::isDynamicProfile);
         EXPECT_EQ(portProfiles.end(), dynamicProfileIt) << "Connected port contains dynamic "
                                                         << "profiles: " << connectedPort.toString();
 
