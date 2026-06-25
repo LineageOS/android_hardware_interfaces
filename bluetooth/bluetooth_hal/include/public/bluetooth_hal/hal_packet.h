@@ -131,7 +131,7 @@ class HalPacket : public std::vector<uint8_t> {
     uint8_t At(T offset) const {
         size_t index = static_cast<size_t>(offset);
 
-        if (index > size()) {
+        if (index >= size()) {
             return 0;
         }
 
