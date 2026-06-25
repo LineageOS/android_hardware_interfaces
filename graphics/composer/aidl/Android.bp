@@ -98,15 +98,12 @@ aidl_interface {
 
 }
 
-cc_library_headers {
-    name: "android.hardware.graphics.composer3-command-buffer",
-    // This version of composer3 command buffer depends on composer3 v4.
-    // TODO(b/445511672): clean up command-buffer versioning.
+cc_defaults {
+    name: "composer3-command-buffer-defaults",
     vendor_available: true,
     shared_libs: [
         "android.hardware.common-V2-ndk",
         "android.hardware.drm.common-V1-ndk",
-        "android.hardware.graphics.composer3-V4-ndk",
         "libbase",
         "libfmq",
         "libsync",
@@ -123,23 +120,18 @@ cc_library_headers {
 
 cc_library_headers {
     name: "android.hardware.graphics.composer3-command-buffer-V5",
-    vendor_available: true,
+    defaults: ["composer3-command-buffer-defaults"],
     shared_libs: [
-        "android.hardware.common-V2-ndk",
-        "android.hardware.drm.common-V1-ndk",
         "android.hardware.graphics.composer3-V5-ndk",
-        "libbase",
-        "libfmq",
-        "libsync",
     ],
-    static_libs: [
-        "libaidlcommonsupport",
+}
+
+cc_library_headers {
+    name: "android.hardware.graphics.composer3-command-buffer-latest",
+    defaults: ["composer3-command-buffer-defaults"],
+    shared_libs: [
+        "android.hardware.graphics.composer3-V5-ndk",
     ],
-    export_shared_lib_headers: [
-        "libfmq",
-        "libsync",
-    ],
-    export_include_dirs: ["include"],
 }
 
 cc_test {
