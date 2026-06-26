@@ -498,7 +498,8 @@ static size_t combineAudioConfigs(const AudioPort& port, const AudioProfile& pro
     return newConfigCount;
 }
 
-static bool isDynamicProfile(const AudioProfile& profile) {
+// static
+bool ModuleConfig::isDynamicProfile(const AudioProfile& profile) {
     return (profile.format.type == AudioFormatType::DEFAULT && profile.format.encoding.empty()) ||
            profile.sampleRates.empty() || profile.channelMasks.empty();
 }

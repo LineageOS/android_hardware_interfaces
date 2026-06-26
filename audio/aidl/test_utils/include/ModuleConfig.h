@@ -40,6 +40,7 @@ class ModuleConfig {
             const std::string& connection = "");
     static std::vector<aidl::android::media::audio::common::AudioPort> getBuiltInMicPorts(
             const std::vector<aidl::android::media::audio::common::AudioPort>& ports);
+    static bool isDynamicProfile(const aidl::android::media::audio::common::AudioProfile& profile);
 
     explicit ModuleConfig(aidl::android::hardware::audio::core::IModule* module);
     const ndk::ScopedAStatus& getStatus() const { return mStatus; }
