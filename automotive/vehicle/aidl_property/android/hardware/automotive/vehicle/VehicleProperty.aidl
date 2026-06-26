@@ -345,8 +345,9 @@ enum VehicleProperty {
     /**
      * Speed of the vehicle for displays
      *
-     * Some cars display a slightly slower speed than the actual speed.  This is
-     * usually displayed on the speedometer.
+     * This is the value expected to be displayed on the speedometer.
+     *
+     * Vehicles must ensure that the speed displayed is never less than the actual speed.
      *
      * @change_mode VehiclePropertyChangeMode.CONTINUOUS
      * @access VehiclePropertyAccess.READ
