@@ -144,6 +144,7 @@ void convertToSensorEvent(const Event& src, sensors_event_t* dst) {
             break;
         }
 
+        case SensorType::MOISTURE_INTRUSION:
         case SensorType::HINGE_ANGLE:
         case SensorType::DEVICE_ORIENTATION:
         case SensorType::LIGHT:
