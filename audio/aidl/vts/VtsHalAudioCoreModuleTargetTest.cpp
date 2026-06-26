@@ -62,7 +62,7 @@
 
 using namespace android;
 using aidl::android::hardware::audio::common::AudioOffloadMetadata;
-using aidl::android::hardware::audio::common::durationMsFromFrameCount;
+using aidl::android::hardware::audio::common::durationNanosFromFrameCount;
 using aidl::android::hardware::audio::common::getChannelCount;
 using aidl::android::hardware::audio::common::hasMmapFlag;
 using aidl::android::hardware::audio::common::isAnyBitPositionFlagSet;
@@ -1813,10 +1813,12 @@ class WithStream : public StreamWorkerMethods {
         // larger than 4x + some allowance for notification delays due to system load.
         static constexpr int kMaxHalInternalBuffers = 6;
         if (isPcmFormat(format) && mStreamCallback) {
+            const int64_t bufferDurationNanos =
+                    durationNanosFromFrameCount(mDescriptor.bufferSizeFrames, sampleRate);
+            const int32_t timeoutMs = static_cast<int32_t>(
+                    std::ceil(bufferDurationNanos * (1e-6 * kMaxHalInternalBuffers)));
             mStreamCallback->updateCallbackTimeout(
-                    std::max(DefaultStreamCallback::kDefaultEventTimeoutMs,
-                             durationMsFromFrameCount(mDescriptor.bufferSizeFrames, sampleRate) *
-                                     kMaxHalInternalBuffers));
+                    std::max(DefaultStreamCallback::kDefaultEventTimeoutMs, timeoutMs));
         }
     }
 
@@ -5897,9 +5899,10 @@ class AudioStreamIo : public AudioCoreModuleBase,
         size_t burstSize = context->isMmapped() ? context->getMmapBurstSizeFrames()
                                                 : context->getBufferSizeFrames();
         if (burstSize == 0 || context->getSampleRate() == 0) return 0;
-        const int32_t burstDurationMs =
-                durationMsFromFrameCount(burstSize, context->getSampleRate());
-        return static_cast<size_t>(std::ceil(static_cast<double>(latencyMs) / burstDurationMs)) + 2;
+        const int64_t burstDurationNanos =
+                durationNanosFromFrameCount(burstSize, context->getSampleRate());
+        if (burstDurationNanos == 0) return 0;
+        return static_cast<size_t>(std::ceil((latencyMs * 1e6) / burstDurationNanos)) + 2;
     }
 
     void RunWorker(StreamFixture<Stream>& stream, StreamLogicDefaultDriver& driver,
