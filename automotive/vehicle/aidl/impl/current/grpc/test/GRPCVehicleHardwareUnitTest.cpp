@@ -751,4 +751,34 @@ TEST_F(GRPCVehicleHardwareUnitTest, testGetSupportedValuesLists_noSupportedValue
     ASSERT_FALSE(results[0].supportedValuesList.has_value());
 }
 
+TEST_F(GRPCVehicleHardwareUnitTest, TestCheckHealthSuccess) {
+    proto::VehicleHalCallStatus protoStatus;
+    protoStatus.set_status_code(proto::StatusCode::STATUS_CODE_OK);
+
+    EXPECT_CALL(*mGrpcStub, CheckHealth(_, _, _))
+            .WillOnce([&](::grpc::ClientContext* context, const ::google::protobuf::Empty&,
+                          proto::VehicleHalCallStatus* status) {
+                EXPECT_NE(context->deadline(), std::chrono::system_clock::time_point::max());
+                *status = protoStatus;
+                return ::grpc::Status::OK;
+            });
+
+    auto status = mHardware->checkHealth();
+
+    EXPECT_EQ(status, aidlvhal::StatusCode::OK);
+}
+
+TEST_F(GRPCVehicleHardwareUnitTest, TestCheckHealthDeadlineExceeded) {
+    EXPECT_CALL(*mGrpcStub, CheckHealth(_, _, _))
+            .WillOnce([&](::grpc::ClientContext* context, const ::google::protobuf::Empty&,
+                          proto::VehicleHalCallStatus*) {
+                EXPECT_NE(context->deadline(), std::chrono::system_clock::time_point::max());
+                return ::grpc::Status(::grpc::StatusCode::DEADLINE_EXCEEDED, "Deadline Exceeded");
+            });
+
+    auto status = mHardware->checkHealth();
+
+    EXPECT_EQ(status, aidlvhal::StatusCode::INTERNAL_ERROR);
+}
+
 }  // namespace android::hardware::automotive::vehicle::virtualization
