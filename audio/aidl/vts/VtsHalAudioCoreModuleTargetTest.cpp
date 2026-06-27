@@ -62,7 +62,7 @@
 
 using namespace android;
 using aidl::android::hardware::audio::common::AudioOffloadMetadata;
-using aidl::android::hardware::audio::common::durationMsFromFrameCount;
+using aidl::android::hardware::audio::common::durationNanosFromFrameCount;
 using aidl::android::hardware::audio::common::getChannelCount;
 using aidl::android::hardware::audio::common::hasMmapFlag;
 using aidl::android::hardware::audio::common::isAnyBitPositionFlagSet;
@@ -1813,10 +1813,12 @@ class WithStream : public StreamWorkerMethods {
         // larger than 4x + some allowance for notification delays due to system load.
         static constexpr int kMaxHalInternalBuffers = 6;
         if (isPcmFormat(format) && mStreamCallback) {
+            const int64_t bufferDurationNanos =
+                    durationNanosFromFrameCount(mDescriptor.bufferSizeFrames, sampleRate);
+            const int32_t timeoutMs = static_cast<int32_t>(
+                    std::ceil(bufferDurationNanos * (1e-6 * kMaxHalInternalBuffers)));
             mStreamCallback->updateCallbackTimeout(
-                    std::max(DefaultStreamCallback::kDefaultEventTimeoutMs,
-                             durationMsFromFrameCount(mDescriptor.bufferSizeFrames, sampleRate) *
-                                     kMaxHalInternalBuffers));
+                    std::max(DefaultStreamCallback::kDefaultEventTimeoutMs, timeoutMs));
         }
     }
 
@@ -2262,8 +2264,8 @@ TEST_P(AudioCoreModule, SetUpModuleConfig) {
     LOG(INFO) << "SetUpModuleConfig: " << moduleConfig->toString();
 }
 
-// Verify that HAL module reports for a connected device port at least one non-dynamic profile,
-// that is, a profile with actual supported configuration.
+// Verify that for a connected device port the HAL module reports all non-dynamic profiles,
+// that is, profiles with actual supported configuration.
 // Note: This test relies on simulation of external device connections by the HAL module.
 TEST_P(AudioCoreModule, GetAudioPortWithExternalDevices) {
     ASSERT_NO_FATAL_FAILURE(SetUpModuleConfig());
@@ -2294,9 +2296,7 @@ TEST_P(AudioCoreModule, GetAudioPortWithExternalDevices) {
                 const auto& mixPortProfiles = mixPort.profiles;
                 if (!mixPortProfiles.empty() &&
                     !std::all_of(mixPortProfiles.begin(), mixPortProfiles.end(),
-                                 [](const auto& profile) {
-                                     return profile.format.type == AudioFormatType::DEFAULT;
-                                 })) {
+                                 ModuleConfig::isDynamicProfile)) {
                     hasMixPortWithStaticProfile = true;
                     break;
                 }
@@ -2305,10 +2305,8 @@ TEST_P(AudioCoreModule, GetAudioPortWithExternalDevices) {
                     << "Connected port has no profiles and no routable mix ports with profiles: "
                     << connectedPort.toString();
         }
-        const auto dynamicProfileIt =
-                std::find_if(portProfiles.begin(), portProfiles.end(), [](const auto& profile) {
-                    return profile.format.type == AudioFormatType::DEFAULT;
-                });
+        const auto dynamicProfileIt = std::find_if(portProfiles.begin(), portProfiles.end(),
+                                                   ModuleConfig::isDynamicProfile);
         EXPECT_EQ(portProfiles.end(), dynamicProfileIt) << "Connected port contains dynamic "
                                                         << "profiles: " << connectedPort.toString();
 
@@ -5897,9 +5895,10 @@ class AudioStreamIo : public AudioCoreModuleBase,
         size_t burstSize = context->isMmapped() ? context->getMmapBurstSizeFrames()
                                                 : context->getBufferSizeFrames();
         if (burstSize == 0 || context->getSampleRate() == 0) return 0;
-        const int32_t burstDurationMs =
-                durationMsFromFrameCount(burstSize, context->getSampleRate());
-        return static_cast<size_t>(std::ceil(static_cast<double>(latencyMs) / burstDurationMs)) + 2;
+        const int64_t burstDurationNanos =
+                durationNanosFromFrameCount(burstSize, context->getSampleRate());
+        if (burstDurationNanos == 0) return 0;
+        return static_cast<size_t>(std::ceil((latencyMs * 1e6) / burstDurationNanos)) + 2;
     }
 
     void RunWorker(StreamFixture<Stream>& stream, StreamLogicDefaultDriver& driver,

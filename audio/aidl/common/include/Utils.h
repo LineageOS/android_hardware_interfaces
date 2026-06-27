@@ -229,10 +229,6 @@ constexpr bool isAnyBitPositionFlagSet(U mask, std::initializer_list<E> flags) {
     return (mask & makeBitPositionFlagMask<E>(flags)) != 0;
 }
 
-constexpr int32_t durationMsFromFrameCount(int32_t frameCount, int32_t sampleRateHz) {
-    return (frameCount * 1000) / sampleRateHz;
-}
-
 constexpr int64_t durationNanosFromFrameCount(int32_t frameCount, int32_t sampleRateHz) {
     return (static_cast<int64_t>(frameCount) * 1'000'000'000LL) / sampleRateHz;
 }

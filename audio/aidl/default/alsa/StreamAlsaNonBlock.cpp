@@ -17,11 +17,12 @@
 #define LOG_TAG "AHAL_StreamAlsaNonBlock"
 #include <Log.h>
 
+#include <cmath>
+
 #include <media/AidlConversionCppNdk.h>
 
 #include "core-impl/StreamAlsaNonBlock.h"
 
-using aidl::android::hardware::audio::common::durationMsFromFrameCount;
 using aidl::android::hardware::audio::common::durationNanosFromFrameCount;
 using aidl::android::hardware::audio::common::getChannelCount;
 
@@ -150,8 +151,8 @@ StreamAlsaNonBlock::~StreamAlsaNonBlock() {
             fds[0].revents = 0;
             fds[1].revents = 0;
             // A timeout of '0' causes 'poll' to return immediately regardless of fds state.
-            const int timeoutMs =
-                    std::max(durationMsFromFrameCount(framesRemaining, mSampleRate), 1);
+            const int64_t durationNanos = durationNanosFromFrameCount(framesRemaining, mSampleRate);
+            const int timeoutMs = std::max(static_cast<int>(std::ceil(durationNanos * 1e-6)), 1);
             int pollRet = ::poll(fds, std::size(fds), timeoutMs);
             if (pollRet == 0) continue;  // Timeout
             if (pollRet < 0) {
