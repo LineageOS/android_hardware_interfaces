@@ -49,4 +49,5 @@ cc_test_host {
         "liblog",
     ],
     test_suites: ["general-tests"],
+    team: "trendy_team_biometrics_framework",
 }
