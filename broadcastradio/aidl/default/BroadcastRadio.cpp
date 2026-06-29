@@ -299,10 +299,7 @@ BroadcastRadio::BroadcastRadio(const VirtualRadio& virtualRadio)
     }
 }
 
-BroadcastRadio::~BroadcastRadio() {
-    mTuningThread.reset();
-    mProgramListThread.reset();
-}
+BroadcastRadio::~BroadcastRadio() {}
 
 ScopedAStatus BroadcastRadio::getAmFmRegionConfig(bool full, AmFmRegionConfig* returnConfigs) {
     if (!supportsAmFm(mProperties)) {
@@ -455,39 +452,52 @@ void BroadcastRadio::handleProgramInfoUpdateRadioCallback(
 ScopedAStatus BroadcastRadio::tune(const ProgramSelector& program) {
     LOG(DEBUG) << __func__ << ": tune to " << program.toString() << "...";
 
-    lock_guard<mutex> lk(mMutex);
-    if (mCallback == nullptr) {
-        LOG(ERROR) << __func__ << ": callback is not registered.";
-        return ScopedAStatus::fromServiceSpecificErrorWithMessage(
-                resultToInt(Result::INVALID_STATE), "callback is not registered");
-    }
-
-    if (!utils::isSupported(mProperties, program)) {
-        LOG(WARNING) << __func__ << ": selector not supported: " << program.toString();
-        return ScopedAStatus::fromServiceSpecificErrorWithMessage(
-                resultToInt(Result::NOT_SUPPORTED), "selector is not supported");
-    }
-
-    if (!utils::isValidV2(program)) {
-        LOG(ERROR) << __func__ << ": selector is not valid: " << program.toString();
-        return ScopedAStatus::fromServiceSpecificErrorWithMessage(
-                resultToInt(Result::INVALID_ARGUMENTS), "selector is not valid");
-    }
-
-    cancelLocked();
-
-    mIsTuneCompleted = false;
-    std::shared_ptr<ITunerCallback> callback = mCallback;
-    auto task = [this, program, callback]() {
-        ProgramInfo programInfo = {};
-        {
-            lock_guard<mutex> lk(mMutex);
-            programInfo = tuneInternalLocked(program);
+    std::vector<std::function<void()>> cancelTasks;
+    {
+        lock_guard<mutex> lk(mMutex);  // atomicity of scheduling the task / cancel task for tuning
+                                       // and if something goes wrong
+        if (mCallback == nullptr) {
+            LOG(ERROR) << __func__ << ": callback is not registered.";
+            return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+                    resultToInt(Result::INVALID_STATE), "callback is not registered");
         }
-        handleProgramInfoUpdateRadioCallback(programInfo, callback);
-    };
-    auto cancelTask = [program, callback]() { callback->onTuneFailed(Result::CANCELED, program); };
-    mTuningThread->schedule(task, cancelTask, kTuneDelayTimeMs);
+
+        if (!utils::isSupported(mProperties, program)) {
+            LOG(WARNING) << __func__ << ": selector not supported: " << program.toString();
+            return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+                    resultToInt(Result::NOT_SUPPORTED), "selector is not supported");
+        }
+
+        if (!utils::isValidV2(program)) {
+            LOG(ERROR) << __func__ << ": selector is not valid: " << program.toString();
+            return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+                    resultToInt(Result::INVALID_ARGUMENTS), "selector is not valid");
+        }
+
+        cancelLocked(cancelTasks);  // we collect all cancel tasks here which are executed after we
+                                    // execute the tune
+        // -> is there a possibility of race condition here, that the earlier tune command returns
+        // first
+
+        mIsTuneCompleted = false;
+        std::shared_ptr<ITunerCallback> callback = mCallback;
+        auto task = [this, program, callback]() {
+            ProgramInfo programInfo = {};
+            {
+                lock_guard<mutex> lk(mMutex);
+                programInfo = tuneInternalLocked(program);
+            }
+            handleProgramInfoUpdateRadioCallback(programInfo, callback);
+        };
+        auto cancelTask = [program, callback]() {
+            callback->onTuneFailed(Result::CANCELED, program);
+        };
+        mTuningThread->schedule(task, cancelTask, kTuneDelayTimeMs);
+    }
+
+    for (const auto& task : cancelTasks) {
+        task();
+    }
 
     return ScopedAStatus::ok();
 }
@@ -612,50 +622,55 @@ ScopedAStatus BroadcastRadio::seek(bool directionUp, bool skipSubChannel) {
     LOG(DEBUG) << __func__ << ": seek " << (directionUp ? "up" : "down") << " with skipSubChannel? "
                << (skipSubChannel ? "yes" : "no") << "...";
 
-    lock_guard<mutex> lk(mMutex);
-    if (mCallback == nullptr) {
-        LOG(ERROR) << __func__ << ": callback is not registered.";
-        return ScopedAStatus::fromServiceSpecificErrorWithMessage(
-                resultToInt(Result::INVALID_STATE), "callback is not registered");
-    }
-
-    cancelLocked();
-
-    auto filterCb = [this](const VirtualProgram& program) {
-        return isProgramInBand(program.selector, mCurrentAmFmBandRange,
-                               isConfigFlagSetLocked(ConfigFlag::FORCE_ANALOG_FM),
-                               isConfigFlagSetLocked(ConfigFlag::FORCE_ANALOG_AM));
-    };
-    const auto& list = mVirtualRadio.getProgramList();
-    mProgramList.clear();
-    std::copy_if(list.begin(), list.end(), std::back_inserter(mProgramList), filterCb);
-    std::shared_ptr<ITunerCallback> callback = mCallback;
-    auto cancelTask = [callback]() { callback->onTuneFailed(Result::CANCELED, {}); };
-
-    VirtualProgram nextProgram = {};
-    bool foundNext =
-            findNextLocked(mCurrentProgramSelector, directionUp, skipSubChannel, &nextProgram);
-    mIsTuneCompleted = false;
-    if (!foundNext) {
-        auto task = [callback]() {
-            LOG(DEBUG) << "seek: program list is empty, seek couldn't stop";
-
-            callback->onTuneFailed(Result::TIMEOUT, {});
-        };
-        mTuningThread->schedule(task, cancelTask, kSeekDelayTimeMs);
-
-        return ScopedAStatus::ok();
-    }
-
-    auto task = [this, nextProgram, callback]() {
-        ProgramInfo programInfo = {};
-        {
-            lock_guard<mutex> lk(mMutex);
-            programInfo = tuneInternalLocked(nextProgram.selector);
+    std::vector<std::function<void()>> cancelTasks;
+    {
+        lock_guard<mutex> lk(mMutex);
+        if (mCallback == nullptr) {
+            LOG(ERROR) << __func__ << ": callback is not registered.";
+            return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+                    resultToInt(Result::INVALID_STATE), "callback is not registered");
         }
-        handleProgramInfoUpdateRadioCallback(programInfo, callback);
-    };
-    mTuningThread->schedule(task, cancelTask, kSeekDelayTimeMs);
+
+        cancelLocked(cancelTasks);
+
+        auto filterCb = [this](const VirtualProgram& program) {
+            return isProgramInBand(program.selector, mCurrentAmFmBandRange,
+                                   isConfigFlagSetLocked(ConfigFlag::FORCE_ANALOG_FM),
+                                   isConfigFlagSetLocked(ConfigFlag::FORCE_ANALOG_AM));
+        };
+        const auto& list = mVirtualRadio.getProgramList();
+        mProgramList.clear();
+        std::copy_if(list.begin(), list.end(), std::back_inserter(mProgramList), filterCb);
+        std::shared_ptr<ITunerCallback> callback = mCallback;
+        auto cancelTask = [callback]() { callback->onTuneFailed(Result::CANCELED, {}); };
+
+        VirtualProgram nextProgram = {};
+        bool foundNext =
+                findNextLocked(mCurrentProgramSelector, directionUp, skipSubChannel, &nextProgram);
+        mIsTuneCompleted = false;
+        if (!foundNext) {
+            auto task = [callback]() {
+                LOG(DEBUG) << "seek: program list is empty, seek couldn't stop";
+
+                callback->onTuneFailed(Result::TIMEOUT, {});
+            };
+            mTuningThread->schedule(task, cancelTask, kSeekDelayTimeMs);
+        } else {
+            auto task = [this, nextProgram, callback]() {
+                ProgramInfo programInfo = {};
+                {
+                    lock_guard<mutex> lk(mMutex);
+                    programInfo = tuneInternalLocked(nextProgram.selector);
+                }
+                handleProgramInfoUpdateRadioCallback(programInfo, callback);
+            };
+            mTuningThread->schedule(task, cancelTask, kSeekDelayTimeMs);
+        }
+    }
+
+    for (const auto& task : cancelTasks) {
+        task();
+    }
 
     return ScopedAStatus::ok();
 }
@@ -663,64 +678,72 @@ ScopedAStatus BroadcastRadio::seek(bool directionUp, bool skipSubChannel) {
 ScopedAStatus BroadcastRadio::step(bool directionUp) {
     LOG(DEBUG) << __func__ << ": step " << (directionUp ? "up" : "down") << "...";
 
-    lock_guard<mutex> lk(mMutex);
-    if (mCallback == nullptr) {
-        LOG(ERROR) << __func__ << ": callback is not registered.";
-        return ScopedAStatus::fromServiceSpecificErrorWithMessage(
-                resultToInt(Result::INVALID_STATE), "callback is not registered");
-    }
-
-    cancelLocked();
-
-    int64_t stepTo;
-    if (utils::hasId(mCurrentProgramSelector, IdentifierType::AMFM_FREQUENCY_KHZ)) {
-        stepTo = utils::getId(mCurrentProgramSelector, IdentifierType::AMFM_FREQUENCY_KHZ);
-    } else if (mCurrentProgramSelector.primaryId.type == IdentifierType::HD_STATION_ID_EXT) {
-        stepTo = utils::getHdFrequency(mCurrentProgramSelector);
-    } else {
-        LOG(WARNING) << __func__ << ": can't step in anything else than AM/FM";
-        return ScopedAStatus::fromServiceSpecificErrorWithMessage(
-                resultToInt(Result::NOT_SUPPORTED), "cannot step in anything else than AM/FM");
-    }
-
-    if (!mCurrentAmFmBandRange.has_value()) {
-        LOG(ERROR) << __func__ << ": can't find current band";
-        return ScopedAStatus::fromServiceSpecificErrorWithMessage(
-                resultToInt(Result::INTERNAL_ERROR), "can't find current band");
-    }
-
-    if (directionUp) {
-        stepTo += mCurrentAmFmBandRange->spacing;
-    } else {
-        stepTo -= mCurrentAmFmBandRange->spacing;
-    }
-    if (stepTo > mCurrentAmFmBandRange->upperBound) {
-        stepTo = mCurrentAmFmBandRange->lowerBound;
-    }
-    if (stepTo < mCurrentAmFmBandRange->lowerBound) {
-        stepTo = mCurrentAmFmBandRange->upperBound;
-    }
-
-    mIsTuneCompleted = false;
-    std::shared_ptr<ITunerCallback> callback = mCallback;
-    auto task = [this, stepTo, callback]() {
-        ProgramInfo programInfo;
-        {
-            lock_guard<mutex> lk(mMutex);
-            programInfo = tuneInternalLocked(utils::makeSelectorAmfm(stepTo));
+    std::vector<std::function<void()>> cancelTasks;
+    {
+        lock_guard<mutex> lk(mMutex);
+        if (mCallback == nullptr) {
+            LOG(ERROR) << __func__ << ": callback is not registered.";
+            return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+                    resultToInt(Result::INVALID_STATE), "callback is not registered");
         }
-        handleProgramInfoUpdateRadioCallback(programInfo, callback);
-    };
-    auto cancelTask = [callback]() { callback->onTuneFailed(Result::CANCELED, {}); };
-    mTuningThread->schedule(task, cancelTask, kStepDelayTimeMs);
+
+        int64_t stepTo = 0;
+        if (utils::hasId(mCurrentProgramSelector, IdentifierType::AMFM_FREQUENCY_KHZ)) {
+            stepTo = utils::getId(mCurrentProgramSelector, IdentifierType::AMFM_FREQUENCY_KHZ);
+        } else if (mCurrentProgramSelector.primaryId.type == IdentifierType::HD_STATION_ID_EXT) {
+            stepTo = utils::getHdFrequency(mCurrentProgramSelector);
+        } else {
+            LOG(WARNING) << __func__ << ": can't step in anything else than AM/FM";
+            return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+                    resultToInt(Result::NOT_SUPPORTED), "cannot step in anything else than AM/FM");
+        }
+
+        if (!mCurrentAmFmBandRange.has_value()) {
+            LOG(ERROR) << __func__ << ": can't find current band";
+            return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+                    resultToInt(Result::INTERNAL_ERROR), "can't find current band");
+        }
+
+        cancelLocked(cancelTasks);
+
+        if (directionUp) {
+            stepTo += mCurrentAmFmBandRange->spacing;
+        } else {
+            stepTo -= mCurrentAmFmBandRange->spacing;
+        }
+        if (stepTo > mCurrentAmFmBandRange->upperBound) {
+            stepTo = mCurrentAmFmBandRange->lowerBound;
+        }
+        if (stepTo < mCurrentAmFmBandRange->lowerBound) {
+            stepTo = mCurrentAmFmBandRange->upperBound;
+        }
+
+        mIsTuneCompleted = false;
+        std::shared_ptr<ITunerCallback> callback = mCallback;
+        auto task = [this, stepTo, callback]() {
+            ProgramInfo programInfo;
+            {
+                lock_guard<mutex> lk(mMutex);
+                programInfo = tuneInternalLocked(utils::makeSelectorAmfm(stepTo));
+            }
+            handleProgramInfoUpdateRadioCallback(programInfo, callback);
+        };
+        auto cancelTask = [callback]() { callback->onTuneFailed(Result::CANCELED, {}); };
+        mTuningThread->schedule(task, cancelTask, kStepDelayTimeMs);
+    }
+
+    for (const auto& task : cancelTasks) {
+        task();
+    }
 
     return ScopedAStatus::ok();
 }
 
-void BroadcastRadio::cancelLocked() {
+void BroadcastRadio::cancelLocked(std::vector<std::function<void()>>& cancelTasks) {
     LOG(DEBUG) << __func__ << ": cancelling current tuning operations...";
 
-    mTuningThread->cancelAll();
+    auto tasks = mTuningThread->cancelAndReturnAll();
+    cancelTasks.insert(cancelTasks.end(), tasks.begin(), tasks.end());
     if (mCurrentProgramSelector.primaryId.type != IdentifierType::INVALID) {
         mIsTuneCompleted = true;
     }
@@ -729,8 +752,14 @@ void BroadcastRadio::cancelLocked() {
 ScopedAStatus BroadcastRadio::cancel() {
     LOG(DEBUG) << __func__ << ": cancel pending tune, seek and step...";
 
-    lock_guard<mutex> lk(mMutex);
-    cancelLocked();
+    std::vector<std::function<void()>> cancelTasks;
+    {
+        lock_guard<mutex> lk(mMutex);
+        cancelLocked(cancelTasks);
+    }
+    for (const auto& task : cancelTasks) {
+        task();
+    }
 
     return ScopedAStatus::ok();
 }
