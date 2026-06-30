@@ -79,15 +79,16 @@ BluetoothCccHandler& BluetoothCccHandler::GetHandler() {
 
 bool BluetoothCccHandler::RegisterForLmpEvents(
         const std::shared_ptr<BluetoothCccHandlerCallback>& callback) {
-    std::unique_lock<std::mutex> lock(mutex_);
-    const auto address = callback->GetAddress();
-    const auto address_type = callback->GetAddressType();
-    const auto lmp_event_ids = callback->GetLmpEventIds();
+    std::unique_lock<std::mutex> reg_lock(registration_mutex_);
 
-    if (!IsBluetoothEnabled() || callback == nullptr || lmp_event_ids.empty()) {
+    if (!IsBluetoothEnabled() || callback == nullptr || callback->GetLmpEventIds().empty()) {
         LOG(WARNING) << __func__ << ": Unable to register for LMP events";
         return false;
     }
+
+    const auto address = callback->GetAddress();
+    const auto address_type = callback->GetAddressType();
+    const auto lmp_event_ids = callback->GetLmpEventIds();
 
     auto lmp_event_size = lmp_event_ids.size();
     if (lmp_event_size == 0 || lmp_event_size > static_cast<size_t>(CccLmpEventId::kMax)) {
@@ -96,12 +97,27 @@ bool BluetoothCccHandler::RegisterForLmpEvents(
     }
     LOG(INFO) << __func__ << ": address: " << address.ToString();
 
-    // Push the callback to the pending queue to wait for the command complete
-    // event.
-    pending_callbacks_deque_.emplace_back(callback);
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        // Push the callback to the pending queue to wait for the command complete
+        // event.
+        pending_callbacks_deque_.emplace_back(callback);
+    }
+
     auto command = BluetoothCccTimesyncCommand::CreateAddCommand(address, address_type,
                                                                  CccDirection::kTx, lmp_event_ids);
-    return SendCommand(command);
+    bool success = SendCommand(command);
+    // If command transmission fails, OnCommandCallback will never be triggered.
+    // Remove the callback from pending_callbacks_deque_ immediately so subsequent
+    // unregister calls do not wait for 3 seconds and crash via LOG(FATAL).
+    if (!success) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!pending_callbacks_deque_.empty() && pending_callbacks_deque_.back() == callback) {
+            pending_callbacks_deque_.pop_back();
+            pending_callbacks_cv_.notify_all();
+        }
+    }
+    return success;
 }
 
 bool BluetoothCccHandler::UnregisterLmpEvents(const BluetoothAddress& address) {
@@ -110,37 +126,42 @@ bool BluetoothCccHandler::UnregisterLmpEvents(const BluetoothAddress& address) {
 
 bool BluetoothCccHandler::UnregisterLmpEventsWithType(const BluetoothAddress& address,
                                                       const AddressType address_type) {
-    std::unique_lock<std::mutex> lock(mutex_);
-    LOG(INFO) << __func__ << ": address: " << address.ToString();
+    std::unique_lock<std::mutex> reg_lock(registration_mutex_);
 
     if (!IsBluetoothEnabled()) {
         LOG(WARNING) << __func__ << ": Bluetooth is OFF, unable to unregister for LMP events";
         return false;
     }
 
-    // If there is a pending callback waiting for command complete event, wait
-    // for it.
-    if (!pending_callbacks_cv_.wait_for(lock, kPendingCallbackTimeout,
-                                        [&] { return pending_callbacks_deque_.empty(); })) {
-        LOG(FATAL) << "Timeout: pending_callbacks_deque_ was not empty!";
-    }
-
     std::vector<BluetoothAddress> removed_addresses;
-    auto it = std::remove_if(monitor_callbacks_.begin(), monitor_callbacks_.end(),
-                             [&address, address_type, &removed_addresses](
-                                     const std::shared_ptr<BluetoothCccHandlerCallback>& callback) {
-                                 if (callback->IsAddressEqual(address, address_type)) {
-                                     removed_addresses.push_back(address);
-                                     return true;
-                                 }
-                                 return false;
-                             });
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        LOG(INFO) << __func__ << ": address: " << address.ToString();
 
-    if (removed_addresses.empty()) {
-        LOG(WARNING) << __func__ << ": was not registered for address: " << address.ToString();
-        return false;
+        // If there is a pending callback waiting for command complete event, wait
+        // for it.
+        if (!pending_callbacks_cv_.wait_for(lock, kPendingCallbackTimeout,
+                                            [&] { return pending_callbacks_deque_.empty(); })) {
+            LOG(FATAL) << "Timeout: pending_callbacks_deque_ was not empty!";
+        }
+
+        auto it = std::remove_if(
+                monitor_callbacks_.begin(), monitor_callbacks_.end(),
+                [&address, address_type,
+                 &removed_addresses](const std::shared_ptr<BluetoothCccHandlerCallback>& callback) {
+                    if (callback->IsAddressEqual(address, address_type)) {
+                        removed_addresses.push_back(address);
+                        return true;
+                    }
+                    return false;
+                });
+
+        if (removed_addresses.empty()) {
+            LOG(WARNING) << __func__ << ": was not registered for address: " << address.ToString();
+            return false;
+        }
+        monitor_callbacks_.erase(it, monitor_callbacks_.end());
     }
-    monitor_callbacks_.erase(it, monitor_callbacks_.end());
 
     bool all_success = true;
     for (const auto& removed_address : removed_addresses) {

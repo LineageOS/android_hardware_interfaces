@@ -14,15 +14,16 @@
  * limitations under the License.
  */
 
-use crate::types::{
-    transport::TransportType, BleMetaEventSubCode, CommandOpCode, EventCode, EventResultCode,
-    GoogleEventSubCode, HciConstants, HciPacketType, PacketDestination, PacketSource,
-};
 use crate::BluetoothAddress;
-use std::fmt;
+use crate::types::transport::TransportType;
+use crate::types::{
+    BleMetaEventSubCode, CommandOpCode, EventCode, EventResultCode, GoogleEventSubCode,
+    HciConstants, HciPacketType, PacketDestination, PacketSource,
+};
 use std::ops::Deref;
-use std::sync::atomic::{AtomicI32, AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, AtomicU8, Ordering};
+use std::{fmt, result};
 use thiserror::Error;
 
 /// Internal data structure for HalPacket.
@@ -69,6 +70,8 @@ pub enum PacketError {
     EmptyData,
 }
 
+pub type Result<T> = result::Result<T, PacketError>;
+
 impl TryFrom<Vec<u8>> for Packet {
     type Error = PacketError;
 
@@ -76,7 +79,7 @@ impl TryFrom<Vec<u8>> for Packet {
     ///
     /// The first byte of the data MUST be the HCI packet type.
     /// Returns `Ok(Packet)` if valid, or `Err(PacketError)` if empty.
-    fn try_from(mut data: Vec<u8>) -> Result<Self, Self::Error> {
+    fn try_from(mut data: Vec<u8>) -> result::Result<Self, Self::Error> {
         if data.is_empty() {
             return Err(PacketError::EmptyData);
         }
@@ -177,9 +180,7 @@ impl Packet {
     /// It is **not recommended** to use this API directly. The destination
     /// of the packet will be set once it is processed by the HAL.
     pub fn set_direction(&self, direction: PacketDestination) {
-        self.inner
-            .direction
-            .store(direction.into(), Ordering::SeqCst);
+        self.inner.direction.store(direction.into(), Ordering::SeqCst);
     }
 
     /// Gets the source of the packet.
@@ -207,9 +208,7 @@ impl Packet {
 
     /// Sets the transport type of the packet.
     pub fn set_transport(&self, transport: TransportType) {
-        self.inner
-            .transport
-            .store(transport.into(), Ordering::SeqCst);
+        self.inner.transport.store(transport.into(), Ordering::SeqCst);
     }
 
     /// Gets the Bluetooth address from the payload at a given offset.
@@ -374,11 +373,7 @@ impl Packet {
             if i > 0 {
                 output.push(' ');
             }
-            let byte = if i == 0 {
-                self.inner.packet_type_byte
-            } else {
-                self.inner.payload[i - 1]
-            };
+            let byte = if i == 0 { self.inner.packet_type_byte } else { self.inner.payload[i - 1] };
             output.push(hex_chars[(byte >> 4) as usize] as char);
             output.push(hex_chars[(byte & 0x0F) as usize] as char);
         }
@@ -393,11 +388,7 @@ impl Packet {
 
 impl fmt::Display for Packet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}",
-            self.to_string_internal(Some(Self::PARTIAL_STRING_SIZE))
-        )
+        write!(f, "{}", self.to_string_internal(Some(Self::PARTIAL_STRING_SIZE)))
     }
 }
 
@@ -421,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn test_packet_indexing() -> Result<(), PacketError> {
+    fn test_packet_indexing() -> Result<()> {
         let p = Packet::try_from(vec![0x01, 0x02, 0x03, 0x04])?;
         // Index 0 is first payload byte (0x02)
         assert_eq!(p[0], 0x02);
@@ -433,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn test_packet_at_u16() -> Result<(), PacketError> {
+    fn test_packet_at_u16() -> Result<()> {
         let p = Packet::try_from(vec![0x01, 0x02, 0x03, 0x04, 0x05])?;
         // Index 0: 0x02, Index 1: 0x03 -> 0x0302
         assert_eq!(p.at_u16_le(0), Some(0x0302));
@@ -445,7 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn test_packet_at_u64() -> Result<(), PacketError> {
+    fn test_packet_at_u64() -> Result<()> {
         let p = Packet::try_from(vec![0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08])?;
         assert_eq!(p.at_u64_le(0), Some(0x0807060504030201));
         assert_eq!(p.at_u64_le(1), None);
@@ -459,11 +450,10 @@ mod tests {
     }
 
     #[test]
-    fn test_get_bluetooth_address_at() -> Result<(), PacketError> {
+    fn test_get_bluetooth_address_at() -> Result<()> {
         // [Type(Event), Code(0x04), Len(0x0a), Addr(6), ...]
-        let data = vec![
-            0x04, 0x04, 0x0a, 0xcb, 0x24, 0x60, 0xc8, 0x8b, 0x08, 0x0c, 0x42, 0x5a, 0x01,
-        ];
+        let data =
+            vec![0x04, 0x04, 0x0a, 0xcb, 0x24, 0x60, 0xc8, 0x8b, 0x08, 0x0c, 0x42, 0x5a, 0x01];
         let p = Packet::try_from(data)?;
 
         let expected = BluetoothAddress::from_le_bytes([0xcb, 0x24, 0x60, 0xc8, 0x8b, 0x08]);
@@ -473,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn test_hci_command_helpers() -> Result<(), PacketError> {
+    fn test_hci_command_helpers() -> Result<()> {
         // HCI Reset
         let p = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00])?;
         assert!(p.is_hci_command());
@@ -482,22 +472,19 @@ mod tests {
     }
 
     #[test]
-    fn test_hci_command_status() -> Result<(), PacketError> {
+    fn test_hci_command_status() -> Result<()> {
         // [Type(Event), Code(Status), Len(4), Result(0x00), Num(1), Op1(0x01), Op2(0x0c)]
         let data = vec![0x04, 0x0f, 0x04, 0x00, 0x01, 0x01, 0x0c];
         let p = Packet::try_from(data)?;
 
         assert!(p.is_hci_command_status());
         assert_eq!(p.get_hci_command_status_opcode(), Some(0x0c01));
-        assert_eq!(
-            p.get_hci_command_status_result(),
-            Some(EventResultCode::Success)
-        );
+        assert_eq!(p.get_hci_command_status_result(), Some(EventResultCode::Success));
         Ok(())
     }
 
     #[test]
-    fn test_debug_format() -> Result<(), PacketError> {
+    fn test_debug_format() -> Result<()> {
         let p = Packet::try_from(vec![0x01, 0x0A, 0xFF])?;
         let debug_str = format!("{:?}", p);
         assert_eq!(debug_str, "[01 0A FF]");
@@ -505,35 +492,29 @@ mod tests {
     }
 
     #[test]
-    fn test_google_event_helpers() -> Result<(), PacketError> {
+    fn test_google_event_helpers() -> Result<()> {
         // [Type(Event), Code(Vendor), Len(2), SubCode(Bqr)]
         let data = vec![0x04, 0xff, 0x02, 0x58];
         let p = Packet::try_from(data)?;
 
         assert!(p.is_google_event());
-        assert_eq!(
-            p.get_google_event_sub_code(),
-            Some(GoogleEventSubCode::BqrEvent)
-        );
+        assert_eq!(p.get_google_event_sub_code(), Some(GoogleEventSubCode::BqrEvent));
         Ok(())
     }
 
     #[test]
-    fn test_ble_meta_event_helpers() -> Result<(), PacketError> {
+    fn test_ble_meta_event_helpers() -> Result<()> {
         // [Type(Event), Code(BleMeta), Len(2), SubCode(0x01)]
         let data = vec![0x04, 0x3e, 0x02, 0x01];
         let p = Packet::try_from(data)?;
 
         assert!(p.is_ble_meta_event());
-        assert_eq!(
-            p.get_ble_meta_event_sub_code(),
-            Some(BleMetaEventSubCode::ConnectionComplete)
-        );
+        assert_eq!(p.get_ble_meta_event_sub_code(), Some(BleMetaEventSubCode::ConnectionComplete));
         Ok(())
     }
 
     #[test]
-    fn test_packet_destination_source() -> Result<(), PacketError> {
+    fn test_packet_destination_source() -> Result<()> {
         let p = Packet::try_from(vec![0x01, 0x02])?;
 
         // Test all destinations
@@ -554,7 +535,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn test_packet_transport() -> Result<(), PacketError> {
+    fn test_packet_transport() -> Result<()> {
         let p = Packet::try_from(vec![0x01, 0x02])?;
         assert_eq!(p.get_transport(), TransportType::Default);
 
@@ -563,14 +544,14 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn test_packet_to_string() -> Result<(), PacketError> {
+    fn test_packet_to_string() -> Result<()> {
         let p = Packet::try_from(vec![0x01, 0x0A, 0xFF])?;
         assert_eq!(p.to_string_internal(Some(10)), "[01 0A FF]");
         Ok(())
     }
 
     #[test]
-    fn test_packet_error_cases() -> Result<(), PacketError> {
+    fn test_packet_error_cases() -> Result<()> {
         assert_eq!(Packet::try_from(vec![]), Err(PacketError::EmptyData));
 
         // Unrecognized packet types succeed and preserve the raw byte

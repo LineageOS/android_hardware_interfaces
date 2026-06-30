@@ -60,6 +60,7 @@ class BluetoothCccHandler : public ::bluetooth_hal::hci::HciRouterClient {
     std::deque<std::shared_ptr<BluetoothCccHandlerCallback>> pending_callbacks_deque_;
     std::list<std::shared_ptr<BluetoothCccHandlerCallback>> monitor_callbacks_;
     std::mutex mutex_;
+    std::mutex registration_mutex_;
     std::condition_variable pending_callbacks_cv_;
     uint8_t previous_toggle_count_;
 };

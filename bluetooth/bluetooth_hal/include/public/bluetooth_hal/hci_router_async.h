@@ -27,6 +27,7 @@
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/hci_router_callback.h"
 #include "bluetooth_hal/transport/transport_instance.h"
+#include "bluetooth_hal/util/timer_manager.h"
 #include "bluetooth_hal/util/worker.h"
 
 namespace bluetooth_hal::hci {
@@ -78,6 +79,8 @@ class HciRouterAsync : public ::bluetooth_hal::util::Worker<RouterTask> {
     bool SendToTransport(const HalPacket& packet);
     void HandleCommandCompleteOrCommandStatusEvent(const HalPacket& event);
     bool InitializeTransport();
+    bool RetryInitializeModules(
+            ::bluetooth_hal::transport::TransportInstanceCallback* transport_callback);
     bool IsHalStateValid(::bluetooth_hal::HalState new_state);
     void HandleReceivedPacket(const HalPacket& packet);
     bool SendOrQueueCommand(const HalPacket& packet,
@@ -94,6 +97,9 @@ class HciRouterAsync : public ::bluetooth_hal::util::Worker<RouterTask> {
 
     std::mutex task_wakelock_mutex_;
     int wake_lock_votes_{0};
+
+    int initialize_retry_count_{0};
+    ::bluetooth_hal::util::Timer initialize_timer_;
 };
 
 }  // namespace bluetooth_hal::hci

@@ -375,6 +375,9 @@ cc_defaults {
         "libaconfig_storage_read_api_cc",
         "libbluetooth_hal_flags_c_lib_for_test",
     ],
+    shared_libs: [
+        "liblog",
+    ],
     host_supported: true,
 }
 
@@ -429,6 +432,7 @@ cc_test {
         "extensions/thread/socket_processor.cc",
         "extensions/thread/thread_daemon.cc",
         "extensions/thread/thread_handler.cc",
+        "util/timer_manager.cc",
         ":test_mock_transport_srcs",
         ":test_mock_util_srcs",
         ":test_mock_debug_srcs",
