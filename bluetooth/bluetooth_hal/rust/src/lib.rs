@@ -19,6 +19,7 @@
 pub mod bluetooth_address;
 pub mod hardware;
 pub mod packet;
+pub mod transport;
 pub mod types;
 
 pub use bluetooth_address::BluetoothAddress;
