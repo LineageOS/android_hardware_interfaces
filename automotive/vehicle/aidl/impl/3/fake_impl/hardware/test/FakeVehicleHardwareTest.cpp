@@ -2739,6 +2739,18 @@ TEST_F(FakeVehicleHardwareTest, testDumpInjectEvent) {
     ASSERT_EQ(event.value.int32Values, std::vector<int32_t>({1234}));
 }
 
+TEST_F(FakeVehicleHardwareTest, testObd2FreezeFrame_MaxCapacityEviction) {
+    std::string propIdStr = std::to_string(OBD2_FREEZE_FRAME);
+    for (int i = 0; i < 60; i++) {
+        int64_t timestamp = 1000 + i;
+        getHardware()->dump({"--inject-event", propIdStr, "-t", std::to_string(timestamp)});
+    }
+
+    auto result = getValue(VehiclePropValue{.prop = OBD2_FREEZE_FRAME_INFO});
+    ASSERT_TRUE(result.ok());
+    EXPECT_LE(result.value().value.int64Values.size(), 50u);
+}
+
 TEST_F(FakeVehicleHardwareTest, testDumpInvalidOptions) {
     std::vector<std::string> options;
     options.push_back("--invalid");
@@ -3919,6 +3931,13 @@ TEST_F(FakeVehicleHardwareTest, testOverrideApPowerStateReqConfig) {
         ASSERT_EQ(config.configArray[0], 0x5);
         break;
     }
+}
+
+TEST_F(FakeVehicleHardwareTest, testSetObd2FreezeFrame_AccessDenied) {
+    VehiclePropValue obd2FreezeFrame = {.prop = OBD2_FREEZE_FRAME};
+    StatusCode status = setValue(obd2FreezeFrame);
+
+    ASSERT_EQ(status, StatusCode::ACCESS_DENIED);
 }
 
 }  // namespace fake

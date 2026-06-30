@@ -2876,6 +2876,18 @@ TEST_F(FakeVehicleHardwareTest, testDumpInjectEvent) {
     ASSERT_EQ(event.value.int32Values, std::vector<int32_t>({1234}));
 }
 
+TEST_F(FakeVehicleHardwareTest, testObd2FreezeFrame_MaxCapacityEviction) {
+    std::string propIdStr = std::to_string(OBD2_FREEZE_FRAME);
+    for (int i = 0; i < 60; i++) {
+        int64_t timestamp = 1000 + i;
+        getHardware()->dump({"--inject-event", propIdStr, "-t", std::to_string(timestamp)});
+    }
+
+    auto result = getValue(VehiclePropValue{.prop = OBD2_FREEZE_FRAME_INFO});
+    ASSERT_TRUE(result.ok());
+    EXPECT_LE(result.value().value.int64Values.size(), 50u);
+}
+
 TEST_F(FakeVehicleHardwareTest, testDumpInjectEventStatusCode) {
     int32_t prop = toInt(VehicleProperty::ENGINE_OIL_LEVEL);
     std::string propIdStr = std::to_string(prop);
@@ -4434,6 +4446,13 @@ TEST_F(FakeVehicleHardwareTest, testGetSupportedValuesLists_populateFromSupporte
     EXPECT_EQ(results[0].status, StatusCode::OK);
     ASSERT_NE(results[0].supportedValuesList, std::nullopt);
     ASSERT_THAT(results[0].supportedValuesList.value(), ::testing::Not(::testing::IsEmpty()));
+}
+
+TEST_F(FakeVehicleHardwareTest, testSetObd2FreezeFrame_AccessDenied) {
+    VehiclePropValue obd2FreezeFrame = {.prop = OBD2_FREEZE_FRAME};
+    StatusCode status = setValue(obd2FreezeFrame);
+
+    ASSERT_EQ(status, StatusCode::ACCESS_DENIED);
 }
 
 }  // namespace fake

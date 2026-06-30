@@ -528,7 +528,9 @@ void FakeVehicleHardware::init(int32_t s2rS2dConfig) {
                 };
             }
 
-            mServerSidePropStore->registerProperty(cfg, tokenFunction);
+            constexpr size_t MAX_OBD2_FREEZE_FRAMES = 50;
+            size_t maxCapacity = (cfg.prop == OBD2_FREEZE_FRAME) ? MAX_OBD2_FREEZE_FRAMES : 0;
+            mServerSidePropStore->registerProperty(cfg, tokenFunction, maxCapacity);
             if (obd2frame::FakeObd2Frame::isDiagnosticProperty(cfg)) {
                 // Ignore storing default value for diagnostic property. They have special get/set
                 // logic.
@@ -1373,6 +1375,9 @@ VhalResult<void> FakeVehicleHardware::maybeSetSpecialValue(const VehiclePropValu
             // now, just returns OK; otherwise, hal clients crash with property not supported.
             *isSpecialValue = true;
             return {};
+        case OBD2_FREEZE_FRAME:
+            *isSpecialValue = true;
+            return StatusError(StatusCode::ACCESS_DENIED) << "OBD2_FREEZE_FRAME is read-only";
         case OBD2_FREEZE_FRAME_CLEAR:
             *isSpecialValue = true;
             return mFakeObd2Frame->clearObd2FreezeFrames(value);
