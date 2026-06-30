@@ -18,6 +18,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <thread>
 
@@ -441,6 +442,64 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringHighToggleCount) {
 
     // timesync events for each callback.
     ccc_handler_->OnPacketCallback(timesync_event);
+}
+
+TEST_F(BluetoothCccHandlerTest, RegisterLmpEventsNoDeadlockWithCallback) {
+    EnableBluetooth();
+    std::vector<CccLmpEventId> lmp_ids = {CccLmpEventId::kConnectInd};
+    auto mock_callback = std::make_shared<MockCallbackVerifier>();
+
+    std::mutex mock_agent_mutex;
+    std::promise<void> thread_1_in_send;
+    std::promise<void> thread_2_holds_lock;
+    std::promise<void> resume_thread_2;
+
+    // Thread 1 (Client Thread): RegisterForLmpEvents -> SendCommand.
+    // It will try to lock mock_agent_mutex (simulating Agent Mutex).
+    EXPECT_CALL(mock_hci_router_, SendCommand(_, _))
+            .WillOnce(Invoke([&](const HalPacket&, const auto&) {
+                thread_1_in_send.set_value();
+                std::unique_lock<std::mutex> lock(mock_agent_mutex);
+                return true;
+            }));
+
+    // Thread 2 (Callback Thread): Holds mock_agent_mutex and calls OnMonitorPacketCallback
+    // (which tries to lock CCC Mutex).
+    auto future_2 = std::async(std::launch::async, [&]() {
+        std::unique_lock<std::mutex> lock(mock_agent_mutex);
+        thread_2_holds_lock.set_value();
+
+        resume_thread_2.get_future().wait();
+
+        auto event = CreateTimesyncEvent(address_);
+        ccc_handler_->OnPacketCallback(event);
+    });
+
+    // Start Thread 1
+    auto future_1 = std::async(std::launch::async, [&]() {
+        return ccc_handler_->RegisterForLmpEvents(std::make_unique<MockBluetoothCccHandlerCallback>(
+                address_, lmp_ids, mock_callback));
+    });
+
+    // Wait until Thread 2 holds the Agent lock, and Thread 1 is in SendCommand
+    ASSERT_EQ(thread_2_holds_lock.get_future().wait_for(std::chrono::milliseconds(100)),
+              std::future_status::ready);
+    ASSERT_EQ(thread_1_in_send.get_future().wait_for(std::chrono::milliseconds(100)),
+              std::future_status::ready);
+
+    // Release Thread 2 to call the callback.
+    // If the lock-order inversion is fixed, Thread 2 will successfully acquire CCC Mutex
+    // (since Thread 1 released it before calling SendCommand) and complete.
+    // Thread 1 will then acquire mock_agent_mutex and complete.
+    resume_thread_2.set_value();
+
+    // Verify no deadlock occurs (both threads finish within timeout)
+    ASSERT_EQ(future_2.wait_for(std::chrono::milliseconds(200)), std::future_status::ready)
+            << "Deadlock detected in callback thread!";
+    ASSERT_EQ(future_1.wait_for(std::chrono::milliseconds(200)), std::future_status::ready)
+            << "Deadlock detected in client thread!";
+
+    EXPECT_TRUE(future_1.get());
 }
 
 }  // namespace
