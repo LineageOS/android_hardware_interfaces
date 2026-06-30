@@ -35,3 +35,10 @@ flag {
     description: "Support evict mode for vendor snoop logger"
     bug: "513873495"
 }
+
+flag {
+    name: "bluetooth_hal_support_closing_state"
+    namespace: "pixel_bluetooth"
+    description: "Support closing state in Bluetooth HAL"
+    bug: "497794431"
+}

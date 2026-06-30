@@ -72,13 +72,13 @@ using ::bluetooth_hal::util::power::WakeSource;
  *
  *                         ╔═══╗
  *                         ║   v
- *          ╔═══════════ kShutdown <═══════════╦══════════════════╗
- *          ║               ^                  ║                  ║
- *          v               ║                  ║                  ║
- *        kInit ════════════╣             kBtChipReady <════> kRunning
- *          ║               ║                  ^
- *          v               ║                  ║
- *  kPreFirmwareDownload════║                  ║
+ *          ╔═══════════ kShutdown <═════════════╦═════════════╦══════════╗
+ *          ║               ^                    ║             ║          ║
+ *          v               ║                    ║             ║          ║
+ *        kInit ════════════╣             kBtChipReady <══ kClosing <══ kRunning
+ *          ║               ║                  ^ ║                        ^
+ *          v               ║                  ║ ║                        ║
+ *  kPreFirmwareDownload════║                  ║ ╚════════════════════════╝
  *          ║               ║                  ║
  *          v               ║                  ║
  *  kFirmwareDownloading════╬══════════ kFirmwareReady
@@ -89,6 +89,19 @@ using ::bluetooth_hal::util::power::WakeSource;
  * Format of the map: {CurrentState, {ValidNextState1, ValidNextState2, ...}}
  */
 static const std::unordered_map<HalState, std::unordered_set<HalState>> kHalStateMachine = {
+        {HalState::kShutdown, {HalState::kShutdown, HalState::kInit}},
+        {HalState::kInit, {HalState::kShutdown, HalState::kPreFirmwareDownload}},
+        {HalState::kPreFirmwareDownload, {HalState::kShutdown, HalState::kFirmwareDownloading}},
+        {HalState::kFirmwareDownloading,
+         {HalState::kShutdown, HalState::kFirmwareDownloadCompleted}},
+        {HalState::kFirmwareDownloadCompleted, {HalState::kShutdown, HalState::kFirmwareReady}},
+        {HalState::kFirmwareReady, {HalState::kShutdown, HalState::kBtChipReady}},
+        {HalState::kBtChipReady, {HalState::kShutdown, HalState::kRunning}},
+        {HalState::kRunning, {HalState::kShutdown, HalState::kClosing}},
+        {HalState::kClosing, {HalState::kBtChipReady, HalState::kShutdown}},
+};
+
+static const std::unordered_map<HalState, std::unordered_set<HalState>> kHalStateMachineOld = {
         {HalState::kShutdown, {HalState::kShutdown, HalState::kInit}},
         {HalState::kInit, {HalState::kShutdown, HalState::kPreFirmwareDownload}},
         {HalState::kPreFirmwareDownload, {HalState::kShutdown, HalState::kFirmwareDownloading}},
@@ -169,8 +182,16 @@ bool HciRouterAsync::Initialize(const std::shared_ptr<HciRouterCallback>& callba
 }
 
 bool HciRouterAsync::InitializeModules(TransportInstanceCallback* transport_callback) {
-    transport_callback_ = transport_callback;
     switch (hal_state_) {
+        case HalState::kClosing:
+            if (IS_FLAG_ENABLED(bluetooth_hal_support_closing_state)) {
+                // Retry initialization if Bluetooth is requested to turn ON
+                // while the HAL is still closing.
+                return RetryInitializeModules(transport_callback);
+            }
+            // If the flag is disabled, fall through to the kRunning case
+            // (legacy behavior where kClosing was not a distinct state).
+            [[fallthrough]];
         case HalState::kRunning:
             LOG(WARNING) << "HciRouter has already initialized!";
             return false;
@@ -178,6 +199,8 @@ bool HciRouterAsync::InitializeModules(TransportInstanceCallback* transport_call
             break;
         case HalState::kBtChipReady:
             if (HalConfigLoader::GetLoader().IsAcceleratedBtOnSupported()) {
+                transport_callback_ = transport_callback;
+                initialize_retry_count_ = 0;
                 AsyncChipProvisioner::GetProvisioner().PostResetFirmware();
                 return true;
             }
@@ -187,6 +210,8 @@ bool HciRouterAsync::InitializeModules(TransportInstanceCallback* transport_call
             return true;
     }
 
+    transport_callback_ = transport_callback;
+    initialize_retry_count_ = 0;
     HciRouterAsync::UpdateHalState(HalState::kInit);
 
     if (!InitializeTransport()) {
@@ -204,11 +229,38 @@ bool HciRouterAsync::InitializeModules(TransportInstanceCallback* transport_call
     return true;
 }
 
+bool HciRouterAsync::RetryInitializeModules(TransportInstanceCallback* transport_callback) {
+    constexpr int kInitializeRetryDelayMs = 500;
+    constexpr int kMaxInitializeRetries = 4;
+
+    if (initialize_retry_count_ < kMaxInitializeRetries) {
+        initialize_retry_count_++;
+        LOG(INFO) << "HAL is closing, retry initialization. Attempt " << initialize_retry_count_
+                  << " of " << kMaxInitializeRetries;
+        initialize_timer_.Schedule(
+                [this, transport_callback]() {
+                    DoInRouterThread([this, transport_callback]() {
+                        InitializeModules(transport_callback);
+                    });
+                },
+                std::chrono::milliseconds(kInitializeRetryDelayMs));
+        return true;
+    } else {
+        LOG(ERROR) << "Maximum initialization retries reached while closing.";
+        initialize_retry_count_ = 0;
+        return false;
+    }
+}
+
 void HciRouterAsync::Close() {
-    if (hal_state_ == HalState::kRunning &&
-        HalConfigLoader::GetLoader().IsAcceleratedBtOnSupported()) {
-        AsyncChipProvisioner::GetProvisioner().PostResetFirmware();
-        return;
+    if (hal_state_ == HalState::kRunning) {
+        if (IS_FLAG_ENABLED(bluetooth_hal_support_closing_state)) {
+            HciRouterAsync::UpdateHalState(HalState::kClosing);
+        }
+        if (HalConfigLoader::GetLoader().IsAcceleratedBtOnSupported()) {
+            AsyncChipProvisioner::GetProvisioner().PostResetFirmware();
+            return;
+        }
     }
     HciRouterAsync::Cleanup();
 }
@@ -221,8 +273,8 @@ void HciRouterAsync::Cleanup() {
         return;
     }
 
+    initialize_timer_.Cancel();
     AsyncChipProvisioner::GetProvisioner().Stop();
-
     SetBusy(false);
     std::queue<QueuedHciCommand> empty;
     std::swap(hci_cmd_queue_, empty);
@@ -511,7 +563,11 @@ bool HciRouterAsync::InitializeTransport() {
 }
 
 bool HciRouterAsync::IsHalStateValid(HalState new_state) {
-    return kHalStateMachine.at(hal_state_).count(new_state) > 0;
+    if (IS_FLAG_ENABLED(bluetooth_hal_support_closing_state)) {
+        return kHalStateMachine.at(hal_state_).count(new_state) > 0;
+    } else {
+        return kHalStateMachineOld.at(hal_state_).count(new_state) > 0;
+    }
 }
 
 void HciRouterAsync::SetBusy(bool busy) {

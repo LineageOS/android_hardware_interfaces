@@ -41,6 +41,7 @@
 #include "bluetooth_hal/hal_packet.h"
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/hci_router.h"
+#include "bluetooth_hal/util/flags.h"
 
 namespace bluetooth_hal::chip {
 namespace {
@@ -147,6 +148,14 @@ bool ChipProvisioner::ResetFirmware() {
             UpdateHalState(HalState::kRunning);
             break;
         case HalState::kRunning:
+            // TODO(b/497794431): Remove the kRunning case when the flag is archived.
+            if (IS_FLAG_ENABLED(bluetooth_hal_support_closing_state)) {
+                // If the flag is enabled, do nothing. Otherwise, fall through
+                // to execute the legacy teardown sequence.
+                break;
+            }
+            [[fallthrough]];
+        case HalState::kClosing:
             // Turning OFF Bluetooth, steps are in reverse order. HAL state updated
             // before controller reset to prevent delay on HAL state change.
 
