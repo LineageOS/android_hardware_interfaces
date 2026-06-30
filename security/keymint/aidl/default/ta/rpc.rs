@@ -16,8 +16,8 @@
 //! Emulated implementation of device traits for `IRemotelyProvisionedComponent`.
 
 use core::cell::RefCell;
-use kmr_common::crypto::{ec, ec::CoseKeyPurpose, Ec, KeyMaterial};
-use kmr_common::{crypto, explicit, rpc_err, vec_try, Error};
+use kmr_common::crypto::{ec, ec::CoseKeyPurpose, KeyMaterial};
+use kmr_common::{crypto, rpc_err, vec_try, Error};
 use kmr_crypto_boring::{ec::BoringEc, hmac::BoringHmac, rng::BoringRng};
 use kmr_ta::device::{
     CsrSigningAlgorithm, DiceInfo, PubDiceArtifacts, RetrieveRpcArtifacts, RpcV2Req,
@@ -29,9 +29,15 @@ use kmr_wire::{cbor::value::Value, coset::AsCborValue, rpc, CborError};
 // CBOR map keys in the DiceChainEntryPayload. See generateCertificateRequestV2.cddl.
 const ISSUER: i64 = 1;
 const SUBJECT: i64 = 2;
+const CODE_HASH: i64 = -4670545;
+const CONFIG_DESC: i64 = -4670548;
+const AUTHORITY_HASH: i64 = -4670549;
+const MODE: i64 = -4670551;
 const SUBJECT_PUBLIC_KEY: i64 = -4670552;
 const KEY_USAGE: i64 = -4670553;
 const PROFILE_NAME: i64 = -4670554;
+const COMPONENT_NAME: i64 = -70002;
+const SECURITY_VERSION: i64 = -70005;
 
 /// Trait to encapsulate deterministic derivation of secret data.
 pub trait DeriveBytes {
@@ -149,6 +155,110 @@ impl<T: DeriveBytes> Artifacts<T> {
         }
     }
 
+    /// Indicate the curve type associated with signing.
+    fn signing_curve_type(&self) -> crypto::CurveType {
+        match self.sign_algo {
+            CsrSigningAlgorithm::ES256 | CsrSigningAlgorithm::ES384 => crypto::CurveType::Nist,
+            CsrSigningAlgorithm::EdDSA => crypto::CurveType::EdDsa,
+        }
+    }
+
+    /// Generate DICE key.
+    fn generate_dice_key(&self, context: &[u8], ec: &dyn crypto::Ec) -> Result<ec::Key, Error> {
+        match self.sign_algo {
+            CsrSigningAlgorithm::EdDSA => {
+                let secret = self.derive_bytes_from_hbk(&BoringHmac, context, 32)?;
+                let key_material = ec::import_raw_ed25519_key(&secret)?;
+                match key_material {
+                    KeyMaterial::Ec(_, _, crypto::OpaqueOr::Explicit(key)) => Ok(key),
+                    _ => Err(rpc_err!(Failed, "expected explicit Ec key")),
+                }
+            }
+            // TODO(b/450960806): Implement deterministic scalar derivation via HKDF extra bits
+            // and modular reduction so ES256/ES384 DICE chains persist across reboots.
+            CsrSigningAlgorithm::ES256 => {
+                let key_material = ec.generate_nist_key(&mut BoringRng, ec::NistCurve::P256, &[])?;
+                match key_material {
+                    KeyMaterial::Ec(_, _, crypto::OpaqueOr::Explicit(key)) => Ok(key),
+                    _ => Err(rpc_err!(Failed, "expected explicit Ec key")),
+                }
+            }
+            CsrSigningAlgorithm::ES384 => {
+                let key_material = ec.generate_nist_key(&mut BoringRng, ec::NistCurve::P384, &[])?;
+                match key_material {
+                    KeyMaterial::Ec(_, _, crypto::OpaqueOr::Explicit(key)) => Ok(key),
+                    _ => Err(rpc_err!(Failed, "expected explicit Ec key")),
+                }
+            }
+        }
+    }
+
+    fn create_dice_cert(
+        &self,
+        ec: &dyn crypto::Ec,
+        issuer_key: &ec::Key,
+        subject_key: &ec::Key,
+        issuer_name: &str,
+        subject_name: &str,
+        profile: Option<String>,
+    ) -> Result<Value, Error> {
+        let curve = self.signing_curve();
+        let curve_type = self.signing_curve_type();
+        let iana_algo = self.signing_cose_algo();
+
+        let pub_cose_key = crypto::OpaqueOr::Explicit(subject_key.clone()).public_cose_key(
+            ec,
+            curve,
+            curve_type,
+            CoseKeyPurpose::Sign,
+            None,
+            rpc::TestMode(false),
+        )?;
+
+        let cose_key_cbor = pub_cose_key.to_cbor_value().map_err(CborError::from)?;
+        let cose_key_cbor_data = kmr_ta::rkp::serialize_cbor(&cose_key_cbor)?;
+
+        let mut config_desc_map = Vec::new();
+        config_desc_map.try_reserve(2).map_err(|_e| CborError::AllocationFailed)?;
+        config_desc_map.push((Value::Integer(COMPONENT_NAME.into()), Value::Text(String::from(subject_name))));
+        config_desc_map.push((Value::Integer(SECURITY_VERSION.into()), Value::Integer(1.into())));
+        let config_desc_data = kmr_ta::rkp::serialize_cbor(&Value::Map(config_desc_map))?;
+
+        let mut contents = Vec::new();
+        let contents_count = if profile.is_some() { 9 } else { 8 };
+        contents.try_reserve(contents_count).map_err(|_e| CborError::AllocationFailed)?;
+        contents.push((Value::Integer(ISSUER.into()), Value::Text(String::from(issuer_name))));
+        contents.push((Value::Integer(SUBJECT.into()), Value::Text(String::from(subject_name))));
+        contents.push((Value::Integer(SUBJECT_PUBLIC_KEY.into()), Value::Bytes(cose_key_cbor_data)));
+        // Key Usage field contains a CBOR byte string of the bits which correspond
+        // to `keyCertSign` as per RFC 5280 Section 4.2.1.3 (in little-endian byte order)
+        contents.push((Value::Integer(KEY_USAGE.into()), Value::Bytes(vec_try![0x20]?)));
+        contents.push((Value::Integer(MODE.into()), Value::Bytes(vec_try![1]?)));
+        contents.push((Value::Integer(CODE_HASH.into()), Value::Bytes(vec_try![0u8; 64]?)));
+        contents.push((Value::Integer(CONFIG_DESC.into()), Value::Bytes(config_desc_data)));
+        contents.push((Value::Integer(AUTHORITY_HASH.into()), Value::Bytes(vec_try![0u8; 64]?)));
+        if let Some(profile) = profile {
+            contents.push((Value::Integer(PROFILE_NAME.into()), Value::Text(profile)));
+        }
+        let dice_chain_entry_payload = Value::Map(contents);
+        let dice_chain_entry_payload_data = kmr_ta::rkp::serialize_cbor(&dice_chain_entry_payload)?;
+
+        let protected = HeaderBuilder::new().algorithm(iana_algo).build();
+        let digest = self.signing_digest();
+        let dice_chain_entry = CoseSign1Builder::new()
+            .protected(protected)
+            .payload(dice_chain_entry_payload_data)
+            .try_create_signature(&[], |input| {
+                let mut op = ec.begin_sign(crypto::OpaqueOr::Explicit(issuer_key.clone()), digest)?;
+                op.update(input)?;
+                let sig = op.finish()?;
+                crypto::ec::to_cose_signature(curve, sig)
+            })?
+            .build();
+
+        Ok(dice_chain_entry.to_cbor_value().map_err(CborError::from)?)
+    }
+
     fn generate_dice_artifacts(
         &self,
         profile: Option<String>,
@@ -156,75 +266,28 @@ impl<T: DeriveBytes> Artifacts<T> {
     ) -> Result<(DiceInfo, ec::Key), Error> {
         let ec = BoringEc::default();
 
-        let key_material = match self.sign_algo {
-            CsrSigningAlgorithm::EdDSA => {
-                let secret = self.derive_bytes_from_hbk(&BoringHmac, b"Device Key Seed", 32)?;
-                ec::import_raw_ed25519_key(&secret)
-            }
-            // TODO: generate the *same* key after reboot, by use of the TPM.
-            CsrSigningAlgorithm::ES256 => {
-                ec.generate_nist_key(&mut BoringRng, ec::NistCurve::P256, &[])
-            }
-            CsrSigningAlgorithm::ES384 => {
-                ec.generate_nist_key(&mut BoringRng, ec::NistCurve::P384, &[])
-            }
-        }?;
-        let (pub_cose_key, private_key) = match key_material {
-            KeyMaterial::Ec(curve, curve_type, key) => (
-                key.public_cose_key(
-                    &ec,
-                    curve,
-                    curve_type,
-                    CoseKeyPurpose::Sign,
-                    None, /* no key ID */
-                    rpc::TestMode(false),
-                )?,
-                key,
-            ),
-            _ => {
-                return Err(rpc_err!(
-                    Failed,
-                    "expected the Ec variant of KeyMaterial for the cdi leaf key."
-                ))
-            }
-        };
+        let uds_key = self.generate_dice_key(b"UDS Seed", &ec)?;
+        let stage1_key = self.generate_dice_key(b"Stage 1 Seed", &ec)?;
+        let stage2_key = self.generate_dice_key(b"Stage 2 Seed", &ec)?;
 
-        let cose_key_cbor = pub_cose_key.to_cbor_value().map_err(CborError::from)?;
-        let cose_key_cbor_data = kmr_ta::rkp::serialize_cbor(&cose_key_cbor)?;
+        let curve = self.signing_curve();
+        let curve_type = self.signing_curve_type();
 
-        // Construct `DiceChainEntryPayload`, optionally including a profile name.
-        let mut contents = Vec::new();
-        let contents_count = if profile.is_some() { 5 } else { 4 };
-        contents.try_reserve(contents_count).map_err(|_e| CborError::AllocationFailed)?;
-        contents.push((Value::Integer(ISSUER.into()), Value::Text(String::from("Issuer"))));
-        contents.push((Value::Integer(SUBJECT.into()), Value::Text(String::from("Subject"))));
-        contents
-            .push((Value::Integer(SUBJECT_PUBLIC_KEY.into()), Value::Bytes(cose_key_cbor_data)));
-        // Key Usage field contains a CBOR byte string of the bits which correspond
-        // to `keyCertSign` as per RFC 5280 Section 4.2.1.3 (in little-endian byte order)
-        contents.push((Value::Integer(KEY_USAGE.into()), Value::Bytes(vec_try![0x20]?)));
-        if let Some(profile) = profile {
-            contents.push((Value::Integer(PROFILE_NAME.into()), Value::Text(profile)));
-        }
-        let dice_chain_entry_payload = Value::Map(contents);
-        let dice_chain_entry_payload_data = kmr_ta::rkp::serialize_cbor(&dice_chain_entry_payload)?;
+        let uds_pub_cose_key = crypto::OpaqueOr::Explicit(uds_key.clone()).public_cose_key(
+            &ec,
+            curve,
+            curve_type,
+            CoseKeyPurpose::Sign,
+            None, /* no key ID */
+            rpc::TestMode(false),
+        )?;
+        let uds_cose_key_cbor = uds_pub_cose_key.to_cbor_value().map_err(CborError::from)?;
 
-        // Construct `DiceChainEntry`
-        let protected = HeaderBuilder::new().algorithm(self.signing_cose_algo()).build();
-        let dice_chain_entry = CoseSign1Builder::new()
-            .protected(protected)
-            .payload(dice_chain_entry_payload_data)
-            .try_create_signature(&[], |input| {
-                let mut op = ec.begin_sign(private_key.clone(), self.signing_digest())?;
-                op.update(input)?;
-                let sig = op.finish()?;
-                crypto::ec::to_cose_signature(self.signing_curve(), sig)
-            })?
-            .build();
-        let dice_chain_entry_cbor = dice_chain_entry.to_cbor_value().map_err(CborError::from)?;
+        let cert1 = self.create_dice_cert(&ec, &uds_key, &stage1_key, "UDS", "Stage 1", None)?;
+        let cert2 = self.create_dice_cert(&ec, &stage1_key, &stage2_key, "Stage 1", "Stage 2 (KeyMint)", profile)?;
 
         // Construct `DiceCertChain`
-        let dice_cert_chain = Value::Array(vec_try![cose_key_cbor, dice_chain_entry_cbor]?);
+        let dice_cert_chain = Value::Array(vec_try![uds_cose_key_cbor, cert1, cert2]?);
         let dice_cert_chain_data = kmr_ta::rkp::serialize_cbor(&dice_cert_chain)?;
 
         // Construct `UdsCerts` as an empty CBOR map
@@ -239,6 +302,6 @@ impl<T: DeriveBytes> Artifacts<T> {
             rpc_v2_test_cdi_priv: None,
         };
 
-        Ok((dice_info, explicit!(private_key)?))
+        Ok((dice_info, stage2_key))
     }
 }
