@@ -16,6 +16,7 @@
 
 #include <sys/types.h>
 
+#include <bitset>
 #include <cstdint>
 #include <optional>
 
@@ -50,6 +51,7 @@ static constexpr int kReadPollMs = 5;              // polled non-blocking interv
 static constexpr int kFrameDurationUs = 20000;     // A2DP frame duration
 
 constexpr char kPropertySwOffload[] = "persist.vendor.audio.sw_offload";
+constexpr char kPropertyLc3SwOffload[] = "persist.bluetooth.leaudio_sw_offload.lc3.enabled";
 constexpr char kEnableA2dpCodecExtensibility[] = "persist.vendor.audio.a2dp_codec_extensibility";
 
 static std::string toString(const std::vector<LatencyMode>& latencies) {
@@ -135,8 +137,9 @@ void BluetoothAudioSession::OnSessionEnded() {
         stack_iface_ = nullptr;
         UpdateDataPath(nullptr);
         if (::android::base::GetBoolProperty(kPropertySwOffload, false)) {
-            if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
-                LeAudioSwOffloadInstance::releaseSwOffload();
+            if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH ||
+                session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_DECODING_DATAPATH) {
+                LeAudioSwOffloadInstance::releaseSwOffload(session_type_);
             }
             if (session_type_ == SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
                 A2dpSwOffloadInstance::releaseSwOffload();
@@ -156,8 +159,9 @@ void BluetoothAudioSession::OnSessionEnded() {
         stack_iface_ = nullptr;
         UpdateDataPath(nullptr);
         if (::android::base::GetBoolProperty(kPropertySwOffload, false)) {
-            if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
-                LeAudioSwOffloadInstance::releaseSwOffload();
+            if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH ||
+                session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_DECODING_DATAPATH) {
+                LeAudioSwOffloadInstance::releaseSwOffload(session_type_);
             }
             if (session_type_ == SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
                 A2dpSwOffloadInstance::releaseSwOffload();
@@ -215,7 +219,41 @@ std::vector<CodecSpecificConfigurationLtv> getCodecConfigFromVendorCodecConfigur
     return codec_config;
 }
 
-OpusConfiguration getOpusConfigFromCodecConfig(
+struct ParsedCodecParameters {
+    int sample_rate = 0;
+    int frame_duration_us = 0;
+    int octets_per_frame = 0;
+    int blocks_per_sdu = 0;
+};
+
+ParsedCodecParameters parseCodecSpecificConfiguration(
+        const std::vector<CodecSpecificConfigurationLtv>& codecConfiguration) {
+    ParsedCodecParameters params;
+    for (const auto& ltv : codecConfiguration) {
+        if (ltv.getTag() == CodecSpecificConfigurationLtv::samplingFrequency) {
+            auto p = sampling_rate_ltv_map.find(
+                    ltv.get<CodecSpecificConfigurationLtv::samplingFrequency>());
+            if (p != sampling_rate_ltv_map.end()) {
+                params.sample_rate = p->second;
+            }
+        } else if (ltv.getTag() == CodecSpecificConfigurationLtv::frameDuration) {
+            auto p = frame_duration_ltv_map.find(
+                    ltv.get<CodecSpecificConfigurationLtv::frameDuration>());
+            if (p != frame_duration_ltv_map.end()) {
+                params.frame_duration_us = p->second;
+            }
+        } else if (ltv.getTag() == CodecSpecificConfigurationLtv::octetsPerCodecFrame) {
+            params.octets_per_frame =
+                    ltv.get<CodecSpecificConfigurationLtv::octetsPerCodecFrame>().value;
+        } else if (ltv.getTag() == CodecSpecificConfigurationLtv::codecFrameBlocksPerSDU) {
+            params.blocks_per_sdu =
+                    ltv.get<CodecSpecificConfigurationLtv::codecFrameBlocksPerSDU>().value;
+        }
+    }
+    return params;
+}
+
+OpusConfiguration getOpusConfigFromCodecConfig_Legacy(
         std::vector<CodecSpecificConfigurationLtv> codecConfiguration) {
     OpusConfiguration opus_config;
     opus_config.pcmBitDepth = 16;
@@ -249,7 +287,7 @@ bool isA2dpSwOffloadAvailable() {
            ::android::base::GetBoolProperty(kPropertySwOffload, false);
 }
 
-std::optional<AudioConfiguration> convertToOpusAudioConfiguration(
+std::optional<AudioConfiguration> convertToOpusAudioConfiguration_Legacy(
         const AudioConfiguration& audio_config_, std::optional<bool>& is_stream_active) {
     if (audio_config_.getTag() == AudioConfiguration::leAudioConfig) {
         is_stream_active = false;
@@ -268,7 +306,7 @@ std::optional<AudioConfiguration> convertToOpusAudioConfiguration(
                 if (codec_id.has_value() && codec_id.value().getTag() == CodecId::vendor) {
                     auto cid = codec_id.value().get<CodecId::vendor>();
                     if (cid == opus_codec && ase_config.vendorCodecConfiguration.has_value()) {
-                        OpusConfiguration opus_config = getOpusConfigFromCodecConfig(
+                        OpusConfiguration opus_config = getOpusConfigFromCodecConfig_Legacy(
                                 getCodecConfigFromVendorCodecConfiguration(
                                         ase_config.vendorCodecConfiguration.value()));
                         LOG(DEBUG)
@@ -289,15 +327,14 @@ std::optional<AudioConfiguration> convertToOpusAudioConfiguration(
                                                               kOpusHiresVbr, kOpusHiresComplexity}};
 
                                 std::vector<swoff::IsoStream> iso_streams = {
-                                        {info.streamHandle,
+                                        {static_cast<uint16_t>(info.streamHandle),
                                          static_cast<uint32_t>(info.audioChannelAllocation)}};
 
-                                LeAudioSwOffloadInstance::sw_offload_cbacks_ =
-                                        std::make_shared<LeAudioSwOffloadCallbacks>();
-                                LeAudioSwOffloadInstance::sw_offload_streams_ =
+                                auto cbacks = std::make_shared<LeAudioSwOffloadCallbacks>(
+                                        swoff::SwoffDirection::INPUT);
+                                LeAudioSwOffloadInstance::sw_offload_tx_streams_ =
                                         std::make_shared<swoff::LeAudioStream>(
-                                                iso_streams, audio_config_sw_off,
-                                                LeAudioSwOffloadInstance::sw_offload_cbacks_,
+                                                iso_streams, audio_config_sw_off, cbacks,
                                                 swoff::SwoffDirection::INPUT);
                             } else {
                                 LOG(WARNING) << __func__
@@ -311,7 +348,7 @@ std::optional<AudioConfiguration> convertToOpusAudioConfiguration(
                                     .bitsPerSample = kOpusHiresBitPerSample,
                                     .dataIntervalUs = opus_config.frameDurationUs};
 
-                            LeAudioSwOffloadInstance::is_using_swoffload_ = true;
+                            LeAudioSwOffloadInstance::is_using_tx_swoffload_ = true;
                             return pcm_config;
                         } else {
                             LeAudioConfiguration audio_config;
@@ -328,6 +365,197 @@ std::optional<AudioConfiguration> convertToOpusAudioConfiguration(
             }
         }
     }
+    return std::nullopt;
+}
+
+std::optional<AudioConfiguration> resolveOffloadAudioConfiguration(
+        const AudioConfiguration& audio_config_, std::optional<bool>& is_stream_active,
+        SessionType session_type) {
+    if (!com::android::btaudio::hal::flags::leaudio_bidirectional_sw_offload()) {
+        return convertToOpusAudioConfiguration_Legacy(audio_config_, is_stream_active);
+    }
+    if (audio_config_.getTag() != AudioConfiguration::leAudioConfig) {
+        return std::nullopt;
+    }
+
+    is_stream_active = false;
+    auto le_audio_config = audio_config_.get<AudioConfiguration::leAudioConfig>();
+    LOG(DEBUG) << __func__
+               << ": leAudioConfig detected, len = " << le_audio_config.streamMap.size();
+
+    std::vector<swoff::IsoStream> swoff_iso_streams;
+    int channels_per_stream = 0;
+    uint32_t session_channel_allocation = 0;
+    bool is_sw_offload_configured = false;
+
+    swoff::CodecType codec_type = swoff::OPUS;
+    int sample_rate = 48000;
+    int frame_duration_us = 10000;
+    int octets_per_frame = 0;
+
+    for (auto info : le_audio_config.streamMap) {
+        LOG(DEBUG) << __func__ << ": info is " << info.toString();
+        if (info.streamHandle != 0) {
+            is_stream_active = true;
+        }
+        session_channel_allocation |= info.audioChannelAllocation;
+        if (!info.aseConfiguration.has_value()) {
+            continue;
+        }
+
+        auto ase_config = info.aseConfiguration.value();
+        auto codec_id = ase_config.codecId;
+        if (!codec_id.has_value()) {
+            continue;
+        }
+
+        if (codec_id.value().getTag() == CodecId::vendor) {
+            auto cid = codec_id.value().get<CodecId::vendor>();
+            if (cid == opus_codec && ase_config.vendorCodecConfiguration.has_value()) {
+                auto ltv_vector = getCodecConfigFromVendorCodecConfiguration(
+                        ase_config.vendorCodecConfiguration.value());
+                auto parsed_params = parseCodecSpecificConfiguration(ltv_vector);
+
+                OpusConfiguration opus_config;
+                opus_config.samplingFrequencyHz = parsed_params.sample_rate;
+                opus_config.frameDurationUs = parsed_params.frame_duration_us;
+                opus_config.octetsPerFrame = parsed_params.octets_per_frame;
+                opus_config.blocksPerSdu = parsed_params.blocks_per_sdu;
+                opus_config.pcmBitDepth = 16;
+                opus_config.channelMode = ChannelMode::STEREO;
+                LOG(DEBUG) << __func__
+                           << ": converted and set to OPUS config: " << opus_config.toString();
+
+                if (::android::base::GetBoolProperty(kPropertySwOffload, false) &&
+                    opus_config.samplingFrequencyHz == kOpusHiresSamplingFrequency) {
+                    LOG(INFO) << __func__ << ": Detect premium audio, use software offload path.";
+
+                    is_sw_offload_configured = true;
+                    codec_type = swoff::OPUS;
+                    sample_rate = kOpusHiresSamplingFrequency;
+                    frame_duration_us = opus_config.frameDurationUs;
+                    octets_per_frame = opus_config.octetsPerFrame;
+
+                    if (info.streamHandle != 0) {
+                        swoff_iso_streams.push_back(
+                                {static_cast<uint16_t>(info.streamHandle),
+                                 static_cast<uint32_t>(info.audioChannelAllocation)});
+                    } else {
+                        LOG(WARNING) << __func__
+                                     << ": ISO stream handle is 0, do not initialte "
+                                        "stream in software offload library.";
+                    }
+                } else {
+                    LeAudioConfiguration audio_config;
+                    audio_config.leAudioCodecConfig = opus_config;
+                    audio_config.codecType = CodecType::OPUS;
+                    audio_config.streamMap = le_audio_config.streamMap;
+                    audio_config.peerDelayUs = le_audio_config.peerDelayUs;
+                    audio_config.vendorSpecificMetadata = le_audio_config.vendorSpecificMetadata;
+                    return audio_config;
+                }
+            }
+        } else if (codec_id.value().getTag() == CodecId::core) {
+            auto cid = codec_id.value().get<CodecId::core>();
+            if (cid == CodecId::Core::LC3 &&
+                ::android::base::GetBoolProperty(kPropertyLc3SwOffload, false)) {
+                LOG(INFO) << __func__ << ": Use software offload path for LC3";
+
+                is_sw_offload_configured = true;
+                auto parsed_params = parseCodecSpecificConfiguration(ase_config.codecConfiguration);
+
+                codec_type = swoff::LC3;
+                sample_rate = parsed_params.sample_rate;
+                frame_duration_us = parsed_params.frame_duration_us;
+                octets_per_frame = parsed_params.octets_per_frame;
+
+                int channel_count = std::bitset<32>(info.audioChannelAllocation).count();
+                if (channel_count == 0) {
+                    channel_count = 1;
+                }
+                channels_per_stream = std::max(channels_per_stream, channel_count);
+                LOG(DEBUG) << __func__ << ": LC3 SWOFF config: sample_rate=" << sample_rate
+                           << ", frame_duration_us=" << frame_duration_us
+                           << ", octets_per_frame=" << octets_per_frame
+                           << ", channel_count=" << channel_count
+                           << ", total_octets_per_frame=" << octets_per_frame * channel_count;
+
+                if (info.streamHandle != 0) {
+                    swoff_iso_streams.push_back(
+                            {static_cast<uint16_t>(info.streamHandle),
+                             static_cast<uint32_t>(info.audioChannelAllocation)});
+                } else {
+                    LOG(WARNING) << __func__
+                                 << ": ISO stream handle is 0, do not initialte "
+                                    "stream in software offload library.";
+                }
+            }
+        }
+    }
+
+    if (is_sw_offload_configured) {
+        swoff::AudioConfig final_audio_config_sw_off;
+        int8_t bits_per_sample = 16;
+
+        if (codec_type == swoff::OPUS) {
+            bits_per_sample = kOpusHiresBitPerSample;
+            final_audio_config_sw_off = {
+                    .bitdepth = kOpusHiresBitPerSample,
+                    .sample_rate = sample_rate,
+                    .frame_duration_us = frame_duration_us,
+                    .codec_type = swoff::OPUS,
+                    .codec_config.opus = {octets_per_frame, kOpusHiresVbr, kOpusHiresComplexity}};
+        } else {
+            int total_block_bytes = octets_per_frame * channels_per_stream;
+
+            final_audio_config_sw_off = {.bitdepth = 16,
+                                         .sample_rate = sample_rate,
+                                         .frame_duration_us = frame_duration_us,
+                                         .codec_type = swoff::LC3,
+                                         .codec_config.lc3 = {false, total_block_bytes}};
+        }
+
+        swoff::SwoffDirection dir =
+                (session_type == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH ||
+                 session_type == SessionType::LE_AUDIO_PERIPHERAL_OFFLOAD_ENCODING_DATAPATH)
+                        ? swoff::SwoffDirection::INPUT
+                        : swoff::SwoffDirection::OUTPUT;
+
+        if (!swoff_iso_streams.empty()) {
+            auto cbacks = std::make_shared<LeAudioSwOffloadCallbacks>(dir);
+            auto new_stream = std::make_shared<swoff::LeAudioStream>(
+                    swoff_iso_streams, final_audio_config_sw_off, cbacks, dir);
+
+            if (dir == swoff::SwoffDirection::INPUT) {
+                LeAudioSwOffloadInstance::sw_offload_tx_streams_ = new_stream;
+            } else {
+                LeAudioSwOffloadInstance::sw_offload_rx_streams_ = new_stream;
+            }
+        }
+
+        if (dir == swoff::SwoffDirection::INPUT) {
+            LeAudioSwOffloadInstance::is_using_tx_swoffload_ = true;
+        } else {
+            LeAudioSwOffloadInstance::is_using_rx_swoffload_ = true;
+        }
+
+        ChannelMode channel_mode = ChannelMode::STEREO;
+        if (codec_type == swoff::LC3) {
+            if (session_channel_allocation == 0) {
+                channel_mode = ChannelMode::MONO;
+            } else {
+                channel_mode = ChannelMode::STEREO;
+            }
+        }
+
+        PcmConfiguration pcm_config{.sampleRateHz = final_audio_config_sw_off.sample_rate,
+                                    .channelMode = channel_mode,
+                                    .bitsPerSample = bits_per_sample,
+                                    .dataIntervalUs = final_audio_config_sw_off.frame_duration_us};
+        LOG(INFO) << __func__ << ": pcm_config: " << pcm_config.toString();
+        return pcm_config;
+    }
+
     return std::nullopt;
 }
 
@@ -458,10 +686,10 @@ void BluetoothAudioSession::ReportAudioConfigChanged(const AudioConfiguration& a
         return;
     }
 
-    if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
-        // reset swoffload when new config is coming with offload session
-        // type
-        LeAudioSwOffloadInstance::releaseSwOffload();
+    if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH ||
+        session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_DECODING_DATAPATH) {
+        // reset swoffload when new config is coming with offload session type
+        LeAudioSwOffloadInstance::releaseSwOffload(session_type_);
     }
 
     if (A2dpSwOffloadInstance::is_using_swoffload_ &&
@@ -472,7 +700,8 @@ void BluetoothAudioSession::ReportAudioConfigChanged(const AudioConfiguration& a
     audio_config_ = std::make_unique<AudioConfiguration>(audio_config);
 
     std::optional<bool> is_stream_active;
-    auto opus_audio_config = convertToOpusAudioConfiguration(audio_config, is_stream_active);
+    auto opus_audio_config =
+            resolveOffloadAudioConfiguration(audio_config, is_stream_active, session_type_);
 
     if (opus_audio_config.has_value()) {
         audio_config_ = std::make_unique<AudioConfiguration>(opus_audio_config.value());
@@ -545,7 +774,13 @@ bool BluetoothAudioSession::IsSessionReady(bool is_primary_hal) {
         if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH ||
             session_type_ == SessionType::LE_AUDIO_PERIPHERAL_OFFLOAD_ENCODING_DATAPATH) {
             if (!is_primary_hal) {
-                is_mq_valid &= LeAudioSwOffloadInstance::is_using_swoffload_.load();
+                is_mq_valid &= LeAudioSwOffloadInstance::is_using_tx_swoffload_.load();
+            }
+        } else if (com::android::btaudio::hal::flags::leaudio_bidirectional_sw_offload() &&
+                   (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_DECODING_DATAPATH ||
+                    session_type_ == SessionType::LE_AUDIO_PERIPHERAL_OFFLOAD_DECODING_DATAPATH)) {
+            if (!is_primary_hal) {
+                is_mq_valid &= LeAudioSwOffloadInstance::is_using_rx_swoffload_.load();
             }
         } else if (session_type_ == SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
             if (!is_primary_hal) {
@@ -725,10 +960,10 @@ bool BluetoothAudioSession::UpdateAudioConfig(const AudioConfiguration& audio_co
     }
 
     if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH ||
-        session_type_ == SessionType::LE_AUDIO_PERIPHERAL_OFFLOAD_ENCODING_DATAPATH) {
+        session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_DECODING_DATAPATH) {
         // reset swoffload when new config is coming with offload session
         // type
-        LeAudioSwOffloadInstance::releaseSwOffload();
+        LeAudioSwOffloadInstance::releaseSwOffload(session_type_);
     }
 
     if (A2dpSwOffloadInstance::is_using_swoffload_ &&
@@ -739,7 +974,8 @@ bool BluetoothAudioSession::UpdateAudioConfig(const AudioConfiguration& audio_co
     audio_config_ = std::make_unique<AudioConfiguration>(audio_config);
 
     std::optional<bool> is_stream_active;
-    auto opus_audio_config = convertToOpusAudioConfiguration(audio_config, is_stream_active);
+    auto opus_audio_config =
+            resolveOffloadAudioConfiguration(audio_config, is_stream_active, session_type_);
     if (opus_audio_config.has_value()) {
         audio_config_ = std::make_unique<AudioConfiguration>(opus_audio_config.value());
     } else if (isA2dpSwOffloadAvailable() &&
@@ -803,12 +1039,15 @@ size_t BluetoothAudioSession::OutWritePcmData(const void* buffer, size_t bytes) 
 
     if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
         std::unique_lock<std::recursive_mutex> lock(mutex_);
-        if (LeAudioSwOffloadInstance::is_using_swoffload_) {
-            if (!LeAudioSwOffloadInstance::is_swoff_stream_running_) {
+        if (LeAudioSwOffloadInstance::is_using_tx_swoffload_) {
+            if (!LeAudioSwOffloadInstance::is_tx_swoff_stream_running_) {
+                return 0;
+            }
+            if (LeAudioSwOffloadInstance::sw_offload_tx_streams_ == nullptr) {
                 return 0;
             }
             size_t total_written =
-                    LeAudioSwOffloadInstance::sw_offload_streams_->write(buffer, bytes);
+                    LeAudioSwOffloadInstance::sw_offload_tx_streams_->write(buffer, bytes);
 
             if (total_written != bytes) {
                 LOG(WARNING) << "Software offload write not complete.";
@@ -861,37 +1100,63 @@ size_t BluetoothAudioSession::InReadPcmData(void* buffer, size_t bytes) {
     if (buffer == nullptr || bytes <= 0) {
         return 0;
     }
-    size_t total_read = 0;
-    int initial_timeout_ms = fmq_read_timeout_ms_;
-    int timeout_ms = initial_timeout_ms;
-    int poll_ms = kReadPollMs;
-    do {
-        std::unique_lock<std::recursive_mutex> lock(mutex_);
-        if (!IsSessionReadyInternal()) {
-            break;
+    if (session_type_ == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_DECODING_DATAPATH) {
+        if (!com::android::btaudio::hal::flags::leaudio_bidirectional_sw_offload()) {
+            return 0;
         }
-        size_t num_bytes_to_read = data_mq_->availableToRead();
-        if (num_bytes_to_read) {
-            if (num_bytes_to_read > (bytes - total_read)) {
-                num_bytes_to_read = bytes - total_read;
+        std::unique_lock<std::recursive_mutex> lock(mutex_);
+        if (LeAudioSwOffloadInstance::is_using_rx_swoffload_) {
+            if (!LeAudioSwOffloadInstance::is_rx_swoff_stream_running_) {
+                return 0;
             }
-            if (!data_mq_->read(static_cast<MQDataType*>(buffer) + total_read, num_bytes_to_read)) {
-                LOG(ERROR) << "FMQ datapath reading " << total_read << "/" << bytes << " failed";
+            if (LeAudioSwOffloadInstance::sw_offload_rx_streams_ == nullptr) {
+                return 0;
+            }
+            size_t total_read =
+                    LeAudioSwOffloadInstance::sw_offload_rx_streams_->read(buffer, bytes);
+
+            if (total_read != bytes) {
+                LOG(WARNING) << "Software offload read not complete.";
+            }
+            return total_read;
+        } else {
+            return 0;
+        }
+    } else {
+        size_t total_read = 0;
+        int initial_timeout_ms = fmq_read_timeout_ms_;
+        int timeout_ms = initial_timeout_ms;
+        int poll_ms = kReadPollMs;
+        do {
+            std::unique_lock<std::recursive_mutex> lock(mutex_);
+            if (!IsSessionReadyInternal()) {
+                break;
+            }
+            size_t num_bytes_to_read = data_mq_->availableToRead();
+            if (num_bytes_to_read) {
+                if (num_bytes_to_read > (bytes - total_read)) {
+                    num_bytes_to_read = bytes - total_read;
+                }
+                if (!data_mq_->read(static_cast<MQDataType*>(buffer) + total_read,
+                                    num_bytes_to_read)) {
+                    LOG(ERROR) << "FMQ datapath reading " << total_read << "/" << bytes
+                               << " failed";
+                    return total_read;
+                }
+                total_read += num_bytes_to_read;
+            } else if (timeout_ms >= poll_ms) {
+                lock.unlock();
+                usleep(poll_ms * 1000);
+                timeout_ms -= poll_ms;
+                continue;
+            } else {
+                LOG(DEBUG) << "Data " << total_read << "/" << bytes << " overflow "
+                           << (initial_timeout_ms - timeout_ms) << " ms";
                 return total_read;
             }
-            total_read += num_bytes_to_read;
-        } else if (timeout_ms >= poll_ms) {
-            lock.unlock();
-            usleep(poll_ms * 1000);
-            timeout_ms -= poll_ms;
-            continue;
-        } else {
-            LOG(DEBUG) << "Data " << total_read << "/" << bytes << " overflow "
-                       << (initial_timeout_ms - timeout_ms) << " ms";
-            return total_read;
-        }
-    } while (total_read < bytes);
-    return total_read;
+        } while (total_read < bytes);
+        return total_read;
+    }
 }
 
 /***
@@ -1175,31 +1440,52 @@ std::shared_ptr<BluetoothAudioSession> BluetoothAudioSessionInstance::GetSession
  * LeAudioSwOffload
  *
  ***/
-std::shared_ptr<LeAudioSwOffloadCallbacks> LeAudioSwOffloadInstance::sw_offload_cbacks_;
-std::shared_ptr<swoff::LeAudioStream> LeAudioSwOffloadInstance::sw_offload_streams_;
-std::atomic<bool> LeAudioSwOffloadInstance::is_swoff_stream_running_ = false;
-std::atomic<bool> LeAudioSwOffloadInstance::is_using_swoffload_ = false;
+std::shared_ptr<swoff::LeAudioStream> LeAudioSwOffloadInstance::sw_offload_tx_streams_;
+std::shared_ptr<swoff::LeAudioStream> LeAudioSwOffloadInstance::sw_offload_rx_streams_;
+std::atomic<bool> LeAudioSwOffloadInstance::is_using_tx_swoffload_ = false;
+std::atomic<bool> LeAudioSwOffloadInstance::is_using_rx_swoffload_ = false;
+std::atomic<bool> LeAudioSwOffloadInstance::is_tx_swoff_stream_running_ = false;
+std::atomic<bool> LeAudioSwOffloadInstance::is_rx_swoff_stream_running_ = false;
 
-void LeAudioSwOffloadInstance::releaseSwOffload() {
+void LeAudioSwOffloadInstance::releaseSwOffload(SessionType session_type) {
     if (::android::base::GetBoolProperty(kPropertySwOffload, false)) {
-        if (LeAudioSwOffloadInstance::sw_offload_streams_) {
-            LeAudioSwOffloadInstance::is_using_swoffload_ = false;
-            LeAudioSwOffloadInstance::is_swoff_stream_running_ = false;
-            LeAudioSwOffloadInstance::sw_offload_streams_ = nullptr;
-            LeAudioSwOffloadInstance::sw_offload_cbacks_ = nullptr;
+        if (session_type == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH ||
+            session_type == SessionType::LE_AUDIO_PERIPHERAL_OFFLOAD_ENCODING_DATAPATH) {
+            if (LeAudioSwOffloadInstance::sw_offload_tx_streams_) {
+                LeAudioSwOffloadInstance::is_using_tx_swoffload_ = false;
+                LeAudioSwOffloadInstance::is_tx_swoff_stream_running_ = false;
+                LeAudioSwOffloadInstance::sw_offload_tx_streams_ = nullptr;
+            }
+        } else if (com::android::btaudio::hal::flags::leaudio_bidirectional_sw_offload() &&
+                   (session_type == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_DECODING_DATAPATH ||
+                    session_type == SessionType::LE_AUDIO_PERIPHERAL_OFFLOAD_DECODING_DATAPATH)) {
+            if (LeAudioSwOffloadInstance::sw_offload_rx_streams_) {
+                LeAudioSwOffloadInstance::is_using_rx_swoffload_ = false;
+                LeAudioSwOffloadInstance::is_rx_swoff_stream_running_ = false;
+                LeAudioSwOffloadInstance::sw_offload_rx_streams_ = nullptr;
+            }
         }
     }
 }
 
-LeAudioSwOffloadCallbacks::LeAudioSwOffloadCallbacks() {}
+LeAudioSwOffloadCallbacks::LeAudioSwOffloadCallbacks(swoff::SwoffDirection direction)
+    : direction_(direction) {}
 
 void LeAudioSwOffloadCallbacks::start() {
-    LOG(INFO) << __func__ << "Stream started";
-    LeAudioSwOffloadInstance::is_swoff_stream_running_ = true;
+    LOG(INFO) << __func__ << ": Stream started";
+    if (direction_ == swoff::SwoffDirection::INPUT) {
+        LeAudioSwOffloadInstance::is_tx_swoff_stream_running_ = true;
+    } else {
+        LeAudioSwOffloadInstance::is_rx_swoff_stream_running_ = true;
+    }
 }
 void LeAudioSwOffloadCallbacks::stop() {
-    LOG(INFO) << __func__ << "Stream stopped";
-    LeAudioSwOffloadInstance::is_swoff_stream_running_ = false;
+    LOG(INFO) << __func__ << ": Stream stopped";
+    if (direction_ == swoff::SwoffDirection::INPUT) {
+        LeAudioSwOffloadInstance::is_tx_swoff_stream_running_ = false;
+    } else {
+        LeAudioSwOffloadInstance::is_rx_swoff_stream_running_ = false;
+    }
 }
 
 /***

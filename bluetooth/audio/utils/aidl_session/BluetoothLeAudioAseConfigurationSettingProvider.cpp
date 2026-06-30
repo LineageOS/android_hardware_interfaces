@@ -33,6 +33,7 @@
 #include <aidl/android/hardware/bluetooth/audio/LeAudioAseConfiguration.h>
 #include <aidl/android/hardware/bluetooth/audio/Phy.h>
 #include <android-base/logging.h>
+#include <android-base/properties.h>
 #include <com_android_btaudio_hal_flags.h>
 
 #include "BluetoothAudioType.h"
@@ -55,6 +56,8 @@
                  ((((uint32_t)(*((p) + 2)))) << 16) + ((((uint32_t)(*((p) + 3)))) << 24)); \
         (p) += 4;                                                                          \
     }
+
+constexpr char kPropertyLc3SwOffload[] = "persist.bluetooth.leaudio_sw_offload.lc3.enabled";
 
 namespace aidl {
 namespace android {
@@ -712,7 +715,14 @@ LeAudioDataPathConfiguration AudioSetConfigurationProviderJson::PopulateDatapath
     switch (location) {
         case CodecLocation::ADSP:
             path.isoDataPathConfiguration.isTransparent = true;
-            path.dataPathId = kIsoDataPathPlatformDefault;
+            if (com::android::btaudio::hal::flags::leaudio_bidirectional_sw_offload() &&
+                ::android::base::GetBoolProperty(kPropertyLc3SwOffload, false) &&
+                ase.codecId.has_value() && ase.codecId.value().getTag() == CodecId::core &&
+                ase.codecId.value().get<CodecId::core>() == CodecId::Core::LC3) {
+                path.dataPathId = kIsoDataPathHciLinkFeedback;
+            } else {
+                path.dataPathId = kIsoDataPathPlatformDefault;
+            }
             break;
         case CodecLocation::HOST:
             path.isoDataPathConfiguration.isTransparent = true;
