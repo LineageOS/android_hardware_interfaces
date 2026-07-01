@@ -52,8 +52,8 @@ bool InferenceRunner::runInference(const InferenceOptions& options) {
 
     if (pid == 0) {
         if (options.uid.has_value()) {
-            if (seteuid(options.uid.value()) != 0) {
-                PLOG(ERROR) << "seteuid failed to " << options.uid.value();
+            if (setuid(options.uid.value()) != 0) {
+                PLOG(ERROR) << "setuid failed to " << options.uid.value();
                 _exit(127);
             }
         }

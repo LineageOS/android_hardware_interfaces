@@ -295,11 +295,6 @@ TEST(NonParameterizedTests, verifyDiceIsImplementedWhenRequired) {
         GTEST_SKIP() << "DICE not required on essential tier chipsets.";
     }
 
-    // DICE doesn't have value on emulators, so do not require it.
-    if (::android::base::GetBoolProperty("ro.hardware.virtual_device", false)) {
-        GTEST_SKIP() << "DICE not required on emulators.";
-    }
-
     // Skip on auto due to GAS requirement G-SH-917.
     if (check_feature(FEATURE_AUTOMOTIVE)) {
         GTEST_SKIP() << "DICE is not required on automotive devices.";

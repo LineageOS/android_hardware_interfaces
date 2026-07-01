@@ -81,15 +81,19 @@ void EvsGlDisplay::forceShutdown() {
     {
         std::lock_guard lock(mLock);
 
+        // If the rendering thread is running, we should stop it.
+        if (mState == RUN) {
+            mState = STOPPING;
+        }
+
         // If the buffer isn't being held by a remote client, release it now as an
         // optimization to release the resources more quickly than the destructor might
         // get called.
         if (mBuffer.handle != nullptr) {
             // Report if we're going away while a buffer is outstanding
-            if (mBufferBusy || mState == RUN) {
+            if (mBufferBusy) {
                 LOG(ERROR) << "EvsGlDisplay going down while client is holding a buffer";
             }
-            mState = STOPPING;
         }
 
         // Put this object into an unrecoverable error state since somebody else
@@ -97,6 +101,7 @@ void EvsGlDisplay::forceShutdown() {
         mRequestedState = DisplayState::DEAD;
     }
     mBufferReadyToRender.notify_all();
+    mBufferReadyToUse.notify_all();
 
     if (mRenderThread.joinable()) {
         mRenderThread.join();
@@ -145,7 +150,6 @@ bool EvsGlDisplay::initializeGlContextLocked() {
                            static_cast<uint64_t>(mBuffer.description.usage), &handle, &stride,
                            /* requestorName= */ "EvsGlDisplay");
     mBuffer.description.stride = stride;
-    mBuffer.fingerprint = generateFingerPrint(mBuffer.handle);
     if (result != ::android::NO_ERROR) {
         LOG(ERROR) << "Error " << result << " allocating " << mBuffer.description.width << " x "
                    << mBuffer.description.height << " graphics buffer.";
@@ -159,6 +163,7 @@ bool EvsGlDisplay::initializeGlContextLocked() {
         mGlWrapper.shutdown();
         return false;
     }
+    mBuffer.fingerprint = generateFingerPrint(mBuffer.handle);
 
     LOG(DEBUG) << "Allocated new buffer " << mBuffer.handle << " with stride "
                << mBuffer.description.stride;
@@ -174,6 +179,8 @@ void EvsGlDisplay::renderFrames() {
 
         if (!initializeGlContextLocked()) {
             LOG(ERROR) << "Failed to initialize GL context";
+            mRequestedState = DisplayState::DEAD;
+            mBufferReadyToUse.notify_all();
             return;
         }
 
@@ -322,18 +329,20 @@ ScopedAStatus EvsGlDisplay::getTargetBuffer(BufferDesc* _aidl_return) {
     LOG(DEBUG) << __FUNCTION__;
     std::unique_lock lock(mLock);
     ScopedLockAssertion lock_assertion(mLock);
+
+    // If we don't already have a buffer, wait until it's available
+    mBufferReadyToUse.wait(lock, [this]() REQUIRES(mLock) {
+        return (!mBufferBusy && mBuffer.handle != nullptr) ||
+               mRequestedState == DisplayState::DEAD;
+    });
+
     if (mRequestedState == DisplayState::DEAD) {
         LOG(ERROR) << "Rejecting buffer request from object that lost ownership of the display.";
         return ScopedAStatus::fromServiceSpecificError(static_cast<int>(EvsResult::OWNERSHIP_LOST));
     }
 
-    // If we don't already have a buffer, allocate one now
-    // mBuffer.memHandle is a type of buffer_handle_t, which is equal to
-    // native_handle_t*.
-    mBufferReadyToUse.wait(lock, [this]() REQUIRES(mLock) { return !mBufferBusy; });
-
     // Do we have a frame available?
-    if (mBufferBusy) {
+    if (mBufferBusy || mBuffer.handle == nullptr) {
         // This means either we have a 2nd client trying to compete for buffers
         // (an unsupported mode of operation) or else the client hasn't returned
         // a previously issued buffer yet (they're behaving badly).
