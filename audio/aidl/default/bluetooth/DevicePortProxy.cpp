@@ -569,60 +569,85 @@ bool BluetoothAudioPortAidl::start() {
         return false;
     }
 
-    bool retval = false;
+    std::optional<bool> supports_low_latency;
+    bool already_started = false;
+    // 1. Check current state and wait for transient states to settle
     {
         std::unique_lock lock(mCvMutex);
         base::ScopedLockAssertion lock_assertion(mCvMutex);
         LOG(VERBOSE) << __func__ << debugMessage() << ", state=" << mState
                      << ", mono=" << (mIsStereoToMono ? "true" : "false") << " request";
-        if (mState == BluetoothStreamState::STARTED) {
-            return true;  // nop, return
-        } else if (mState == BluetoothStreamState::DISABLED) {
-            return false;  // avoid logspam when called from `transfer`
-        } else if (mState == BluetoothStreamState::SUSPENDING ||
-                   mState == BluetoothStreamState::STARTING) {
-            /* If port is in transient state, give some time to respond */
-            if (!condWaitState(&lock)) {
-                LOG(ERROR) << __func__ << debugMessage() << ", state=" << mState << " failure";
-                return false;
+        if (mState == BluetoothStreamState::DISABLED) return false;
+        if (mState == BluetoothStreamState::STARTED) return true;
+        if (mState == BluetoothStreamState::SUSPENDING ||
+            mState == BluetoothStreamState::STARTING) {
+            if (!condWaitState(&lock)) return false;
+            if (mState == BluetoothStreamState::STARTED) {
+                already_started = true;
             }
         }
-        if (mState == BluetoothStreamState::STARTED) {
-            retval = true;
-        } else if (mState == BluetoothStreamState::STANDBY) {
-            if (!mSupportsLowLatency.has_value()) {
-                std::vector<LatencyMode> latency_modes;
-                getRecommendedLatencyModes(&latency_modes, &mSupportsLowLatency);
-            }
-            const bool low_latency = mSupportsLowLatency.value_or(false);
-            mState = BluetoothStreamState::STARTING;
-            lock.unlock();
-            const bool startSuccess = mSession->startStream(low_latency);
-            lock.lock();
-            if (startSuccess && mState == BluetoothStreamState::STARTING) {
-                retval = condWaitState(&lock);
-            } else if (startSuccess && mState == BluetoothStreamState::STARTED) {
-                retval = true;
-            } else {
-                // !startSuccess => no session instance
-                const BluetoothStreamState newState = startSuccess ? BluetoothStreamState::STANDBY
-                                                                   : BluetoothStreamState::DISABLED;
-                LOG(ERROR) << __func__ << debugMessage() << ", startSuccess=" << startSuccess
-                           << ", state=" << mState << " -> " << newState;
-                mState = newState;
-            }
-        }
-        if (retval) {
-            LOG(INFO) << __func__ << debugMessage() << ", state=" << mState
-                      << ", mono=" << (mIsStereoToMono ? "true" : "false") << " done";
-            // Reload audio config.
-            PcmConfiguration pcm_config;
-            loadAudioConfig(pcm_config);
-        } else {
-            LOG(ERROR) << __func__ << debugMessage() << ", state=" << mState << " failure";
+        if (!already_started) {
+            if (mState != BluetoothStreamState::STANDBY) return false;
+            supports_low_latency = mSupportsLowLatency;
         }
     }
-    return retval;  // false if any failure like timeout
+    // If waiting for transient state resulted in STARTED, reload config and exit.
+    if (already_started) {
+        LOG(INFO) << __func__ << debugMessage() << ", state=" << getState()
+                  << ", mono=" << (mIsStereoToMono ? "true" : "false") << " done";
+        PcmConfiguration pcm_config;
+        loadAudioConfig(pcm_config);
+        return true;
+    }
+    // 2. Fetch latency modes (IPC, requires lock to be dropped)
+    if (!supports_low_latency.has_value()) {
+        std::vector<LatencyMode> dummy_modes;
+        getRecommendedLatencyModes(&dummy_modes, &supports_low_latency);
+    }
+    // 3. Commit to STARTING state
+    {
+        std::unique_lock lock(mCvMutex);
+        base::ScopedLockAssertion lock_assertion(mCvMutex);
+        if (mState != BluetoothStreamState::STANDBY) {
+            LOG(ERROR) << __func__ << " state changed from STANDBY to " << mState
+                       << " during latency query";
+            return false;
+        }
+        mSupportsLowLatency = supports_low_latency;
+        mState = BluetoothStreamState::STARTING;
+    }
+    // 4. Send start command (IPC, requires lock to be dropped)
+    if (!getSession()->startStream(supports_low_latency.value_or(false))) {
+        std::unique_lock lock(mCvMutex);
+        base::ScopedLockAssertion lock_assertion(mCvMutex);
+        mState = BluetoothStreamState::DISABLED;
+        LOG(ERROR) << __func__ << debugMessage() << " session->startStream() failed";
+        return false;
+    }
+    // 5. Await acknowledgment and finalize
+    bool started = false;
+    {
+        std::unique_lock lock(mCvMutex);
+        base::ScopedLockAssertion lock_assertion(mCvMutex);
+        if (mState == BluetoothStreamState::STARTING) {
+            started = condWaitState(&lock);
+        } else if (mState == BluetoothStreamState::STARTED) {
+            started = true;
+        } else {
+            // Callback arrived concurrently and reset state
+            mState = BluetoothStreamState::STANDBY;
+        }
+    }
+    // 6. Reload configuration upon success
+    if (started) {
+        LOG(INFO) << __func__ << debugMessage() << ", state=" << getState()
+                  << ", mono=" << (mIsStereoToMono ? "true" : "false") << " done";
+        PcmConfiguration pcm_config;
+        loadAudioConfig(pcm_config);
+    } else {
+        LOG(ERROR) << __func__ << debugMessage() << ", state=" << getState() << " failure";
+    }
+    return started;
 }
 
 bool BluetoothAudioPortAidl::suspend() {
