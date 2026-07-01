@@ -93,6 +93,7 @@ cc_library {
         "stub/StreamOffloadStub.cpp",
         "stub/StreamStub.cpp",
         "usb/ModuleUsb.cpp",
+        "usb/ModuleUsbBase.cpp",
         "usb/StreamUsb.cpp",
         "usb/UsbAlsaMixerControl.cpp",
         // go/keep-sorted end

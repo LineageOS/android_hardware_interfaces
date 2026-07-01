@@ -75,15 +75,17 @@ class ModuleBluetoothBase : public Module {
 
     binder_status_t dump(int fd, const char** args, uint32_t numArgs) override;
 
-    // Must be implemented by derived classes.
-    virtual std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort>
-    createProxyInstance(bool isInput) = 0;
-
-  private:
     struct CachedProxy {
         std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort> ptr;
         ::aidl::android::hardware::bluetooth::audio::PcmConfiguration pcmConfig;
     };
+
+    // Must be implemented by derived classes.
+    virtual std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort>
+    createProxyInstance(bool isInput) = 0;
+
+    virtual ndk::ScopedAStatus registerAndLoadProxy(
+            const ::aidl::android::media::audio::common::AudioPort& audioPort, CachedProxy& proxy);
 
     ndk::ScopedAStatus createProxy(
             const ::aidl::android::media::audio::common::AudioPort& audioPort,
@@ -95,7 +97,9 @@ class ModuleBluetoothBase : public Module {
     ChildInterface<BluetoothLe>& getBtLe();
     ChildInterface<Bluetooth>& getBt();
     BtProfileHandles getBtProfileManagerHandles();
+    bool isScoManagedByAudio() const { return mIsScoManagedByAudio; }
 
+  private:
     static constexpr int kCreateProxyRetries = 5;
     static constexpr int kCreateProxyRetrySleepMs = 75;
     ChildInterface<BluetoothA2dp> mBluetoothA2dp;
