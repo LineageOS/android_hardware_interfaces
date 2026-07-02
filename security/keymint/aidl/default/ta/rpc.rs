@@ -283,7 +283,7 @@ impl<T: DeriveBytes> Artifacts<T> {
         )?;
         let uds_cose_key_cbor = uds_pub_cose_key.to_cbor_value().map_err(CborError::from)?;
 
-        let cert1 = self.create_dice_cert(&ec, &uds_key, &stage1_key, "UDS", "Stage 1", None)?;
+        let cert1 = self.create_dice_cert(&ec, &uds_key, &stage1_key, "UDS", "Stage 1", profile.clone())?;
         let cert2 = self.create_dice_cert(&ec, &stage1_key, &stage2_key, "Stage 1", "Stage 2 (KeyMint)", profile)?;
 
         // Construct `DiceCertChain`
