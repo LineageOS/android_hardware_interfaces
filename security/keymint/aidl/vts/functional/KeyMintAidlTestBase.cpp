@@ -372,12 +372,12 @@ bool KeyMintAidlTestBase::isDeviceIdAttestationRequired() {
 }
 
 /**
- * An API to determine second IMEI ID attestation is required or not,
- * which is supported for KeyMint version 3 or first_api_level greater than 33.
+ * Returns whether support for second IMEI ID attestation is required, which is the case if the
+ * KeyMint version is >=3 and the device's first vendor API level is >= 34.
  */
 bool KeyMintAidlTestBase::isSecondImeiIdAttestationRequired() {
-    return AidlVersion() >= 3 &&
-           ::android::base::GetIntProperty("ro.vendor.api_level", 0) > __ANDROID_API_T__;
+    return AidlVersion() >= 3 && AVendorSupport_getFirstVendorApiLevel() >=
+                                         AVendorSupport_getVendorApiLevelOf(__ANDROID_API_U__);
 }
 
 std::optional<bool> KeyMintAidlTestBase::isRkpOnly() {
