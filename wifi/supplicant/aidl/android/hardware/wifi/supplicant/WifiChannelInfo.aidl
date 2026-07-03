@@ -48,4 +48,9 @@ parcelable WifiChannelInfo {
      * For contiguous channel widths, this field is set to 0.
      */
     int centerFreq1Mhz;
+
+    /**
+     * Number of spatial streams used in the channel.
+     */
+    int numSpatialStreams;
 }

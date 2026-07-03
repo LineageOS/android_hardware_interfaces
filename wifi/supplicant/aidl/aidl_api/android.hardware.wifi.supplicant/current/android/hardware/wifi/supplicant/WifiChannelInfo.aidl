@@ -38,4 +38,5 @@ parcelable WifiChannelInfo {
   int centerFreqMhz;
   int centerFreq0Mhz;
   int centerFreq1Mhz;
+  int numSpatialStreams;
 }
