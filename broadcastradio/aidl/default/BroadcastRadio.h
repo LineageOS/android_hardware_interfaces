@@ -75,10 +75,6 @@ class BroadcastRadio final : public BnBroadcastRadio {
     std::mutex mMutex;
     VirtualRadio mVirtualRadio GUARDED_BY(mMutex);
     AmFmRegionConfig mAmFmConfig GUARDED_BY(mMutex);
-    std::unique_ptr<::android::WorkerThread> mTuningThread GUARDED_BY(mMutex) =
-            std::unique_ptr<::android::WorkerThread>(new ::android::WorkerThread());
-    std::unique_ptr<::android::WorkerThread> mProgramListThread GUARDED_BY(mMutex) =
-            std::unique_ptr<::android::WorkerThread>(new ::android::WorkerThread());
     bool mIsTuneCompleted GUARDED_BY(mMutex) = true;
     Properties mProperties GUARDED_BY(mMutex);
     ProgramSelector mCurrentProgramSelector GUARDED_BY(mMutex) = {};
@@ -88,12 +84,16 @@ class BroadcastRadio final : public BnBroadcastRadio {
     std::shared_ptr<ITunerCallback> mCallback GUARDED_BY(mMutex);
     bool mProgramListUpdatesStarted GUARDED_BY(mMutex) = false;
     ProgramFilter mProgramListFilter GUARDED_BY(mMutex) = {};
+    const std::unique_ptr<::android::WorkerThread> mTuningThread =
+            std::unique_ptr<::android::WorkerThread>(new ::android::WorkerThread());
+    const std::unique_ptr<::android::WorkerThread> mProgramListThread =
+            std::unique_ptr<::android::WorkerThread>(new ::android::WorkerThread());
 
     // Bitmap for all ConfigFlag values
     int mConfigFlagValues GUARDED_BY(mMutex) = 0;
 
     bool adjustAmFmRangeLocked() REQUIRES(mMutex);
-    void cancelLocked() REQUIRES(mMutex);
+    void cancelLocked(std::vector<std::function<void()>>& cancelTasks) REQUIRES(mMutex);
     ProgramInfo tuneInternalLocked(const ProgramSelector& sel) REQUIRES(mMutex);
     void startProgramListUpdatesLocked(const ProgramFilter& filter) REQUIRES(mMutex);
     void cancelProgramListUpdateLocked() REQUIRES(mMutex);
