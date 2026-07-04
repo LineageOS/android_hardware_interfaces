@@ -59,12 +59,23 @@ void WorkerThread::schedule(function<void()> task, function<void()> cancelTask,
     mCond.notify_one();
 }
 
-void WorkerThread::cancelAll() {
+std::vector<std::function<void()>> WorkerThread::cancelAndReturnAll() {
+    std::vector<std::function<void()>> canceledTasks;
     lock_guard<mutex> lk(mMut);
     while (!mTasks.empty()) {
         auto task = mTasks.top();
-        task.onCanceled();
+        if (task.onCanceled) {
+            canceledTasks.push_back(std::move(task.onCanceled));
+        }
         mTasks.pop();
+    }
+    return canceledTasks;
+}
+
+void WorkerThread::cancelAll() {
+    auto tasks = cancelAndReturnAll();
+    for (const auto& task : tasks) {
+        task();
     }
 }
 

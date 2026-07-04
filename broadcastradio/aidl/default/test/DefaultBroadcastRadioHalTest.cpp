@@ -24,6 +24,7 @@
 
 #include <android-base/logging.h>
 #include <gtest/gtest.h>
+#include <future>
 
 namespace aidl::android::hardware::broadcastradio {
 
@@ -661,6 +662,58 @@ TEST_F(DefaultBroadcastRadioHalTest, StartProgramListUpdatesWhenHdIsDisabled) {
         EXPECT_FALSE(utils::hasId(it->selector, IdentifierType::HD_STATION_ID_EXT));
         EXPECT_EQ(utils::getBand(utils::getAmFmFrequency(it->selector)), utils::FrequencyBand::FM);
     }
+}
+
+class DeadlockCallback final : public BnTunerCallback {
+  public:
+    explicit DeadlockCallback(std::shared_ptr<BroadcastRadio> hal) : mHal(hal) {}
+    ScopedAStatus onTuneFailed([[maybe_unused]] Result result,
+                               [[maybe_unused]] const ProgramSelector& selector) override {
+        LOG(INFO) << "DeadlockCallback::onTuneFailed: calling mHal->cancel() synchronously!";
+        // This will try to lock mMutex recursively on the same thread, causing a deadlock!
+        auto status = mHal->cancel();
+        LOG(INFO) << "DeadlockCallback::onTuneFailed: mHal->cancel() returned status: "
+                  << status.getMessage();
+        return ScopedAStatus::ok();
+    }
+    ScopedAStatus onCurrentProgramInfoChanged(const ProgramInfo&) override {
+        return ScopedAStatus::ok();
+    }
+    ScopedAStatus onProgramListUpdated(const ProgramListChunk&) override {
+        return ScopedAStatus::ok();
+    }
+    ScopedAStatus onParametersUpdated(const std::vector<VendorKeyValue>&) override {
+        return ScopedAStatus::ok();
+    }
+    ScopedAStatus onAntennaStateChange(bool) override { return ScopedAStatus::ok(); }
+    ScopedAStatus onConfigFlagUpdated(ConfigFlag, bool) override { return ScopedAStatus::ok(); }
+
+  private:
+    std::shared_ptr<BroadcastRadio> mHal;
+};
+
+TEST_F(DefaultBroadcastRadioHalTest, TriggerDeadlockTest) {
+    auto deadlockCallback = ndk::SharedRefBase::make<DeadlockCallback>(mBroadcastRadioHal);
+    ASSERT_TRUE(mBroadcastRadioHal->setTunerCallback(deadlockCallback).isOk());
+
+    // 1. Start a tune operation (schedules task1 on the worker thread)
+    ASSERT_TRUE(mBroadcastRadioHal->tune(kFmSel1).isOk());
+
+    // 2. Start the second tune asynchronously on a separate thread
+    LOG(INFO) << "Triggering second tune to trigger deadlock...";
+    auto future =
+            std::async(std::launch::async, [this]() { return mBroadcastRadioHal->tune(kFmSel2); });
+
+    // 3. Wait for the operation to complete, with a 2-second timeout
+    auto status = future.wait_for(std::chrono::seconds(2));
+
+    // 4. Assert that it completed (if it deadlocked, it would timeout)
+    ASSERT_EQ(status, std::future_status::ready)
+            << "Test deadlocked! tune(kFmSel2) did not complete within the 2-second timeout.";
+
+    // 5. Verify the return status of the second tune
+    auto res = future.get();
+    EXPECT_TRUE(res.isOk());
 }
 
 }  // namespace aidl::android::hardware::broadcastradio
