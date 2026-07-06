@@ -831,5 +831,20 @@ TEST_F(HciRouterAsyncTest, InitializeWhileClosingMaxRetries) {
     set_com_android_bluetooth_bluetooth_hal_flags_bluetooth_hal_support_closing_state(false);
 }
 
+TEST_F(HciRouterAsyncTest, IgnoreStateUpdateAfterShutdownNoCrash) {
+    router_->Close();
+    ASSERT_EQ(router_->GetHalState(), HalState::kShutdown);
+
+    EXPECT_NO_FATAL_FAILURE({
+        router_->SynchronousDoInRouterThread([this]() {
+            router_->UpdateHalState(HalState::kFirmwareDownloading);
+            router_->UpdateHalState(HalState::kFirmwareDownloadCompleted);
+            router_->UpdateHalState(HalState::kFirmwareReady);
+        });
+    });
+
+    EXPECT_EQ(router_->GetHalState(), HalState::kShutdown);
+}
+
 }  // namespace
 }  // namespace bluetooth_hal::hci

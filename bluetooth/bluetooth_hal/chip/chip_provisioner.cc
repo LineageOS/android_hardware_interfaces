@@ -322,6 +322,11 @@ bool ChipProvisioner::SendBluetoothAddressPacket() {
 }
 
 void ChipProvisioner::UpdateHalState(HalState status) {
+    if (stop_requested_.load()) {
+        LOG(WARNING) << __func__ << ": Provisioning stopped, ignoring state update: "
+                     << HalStateToString(status);
+        return;
+    }
     // Check if a callback is present.
     if (on_hal_state_update_.has_value()) {
         on_hal_state_update_.value()(status);
