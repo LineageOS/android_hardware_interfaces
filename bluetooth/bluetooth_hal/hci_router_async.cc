@@ -350,6 +350,14 @@ HalState HciRouterAsync::GetHalState() {
 }
 
 void HciRouterAsync::UpdateHalState(HalState state) {
+    if (hal_state_ == HalState::kShutdown && state != HalState::kInit &&
+        state != HalState::kShutdown) {
+        // This can happen when a HAL state update (e.g., from the background firmware
+        // downloader) was queued right before or during an immediate HAL shutdown.
+        LOG(WARNING) << "Ignoring state update " << HalStateToString(state)
+                     << " while HAL is in Shutdown state.";
+        return;
+    }
     std::stringstream ss;
     ss << HalStateToString(hal_state_) << " (" << static_cast<int>(hal_state_) << ") -> "
        << HalStateToString(state) << " (" << static_cast<int>(state) << ")";
