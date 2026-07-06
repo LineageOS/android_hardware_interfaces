@@ -15,6 +15,8 @@
  */
 #include "service.hpp"
 
+#include <sys/time.h>
+
 #include <android-base/logging.h>
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
@@ -43,7 +45,8 @@ void Service::Process(const otSysMainloopContext& context) {
 }
 
 void Service::startLoop(void) {
-    const struct timeval kPollTimeout = {1, 0};
+    const struct timeval kPollTimeout = {INT32_MAX, 0};
+    struct timeval *timeout = nullptr;
     otSysMainloopContext context;
     int rval;
 
@@ -59,8 +62,9 @@ void Service::startLoop(void) {
 
         ot::Posix::Mainloop::Manager::Get().Update(context);
 
+        timeout = timercmp(&context.mTimeout, &kPollTimeout, ==)? nullptr: &context.mTimeout;
         rval = select(context.mMaxFd + 1, &context.mReadFdSet, &context.mWriteFdSet,
-                      &context.mErrorFdSet, &context.mTimeout);
+                      &context.mErrorFdSet, timeout);
 
         if (rval >= 0) {
             ot::Posix::Mainloop::Manager::Get().Process(context);
