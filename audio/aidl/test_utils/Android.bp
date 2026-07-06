@@ -10,7 +10,6 @@ package {
 
 cc_library_static {
     name: "libaudioaidltestutils",
-    vendor_available: true,
     defaults: [
         "latest_android_media_audio_common_types_ndk_static",
         "latest_android_hardware_audio_core_ndk_static",
@@ -22,8 +21,11 @@ cc_library_static {
     ],
     shared_libs: [
         "libaudioaidlcommon",
+        "libbinder",
         "libbinder_ndk",
         "liblog",
+        "libmediautils",
+        "libutils",
     ],
     static_libs: [
         "libgtest",
@@ -31,6 +33,7 @@ cc_library_static {
     srcs: [
         "TestUtils.cpp",
         "ModuleConfig.cpp",
+        "TimeCheckUtil.cpp",
     ],
     export_include_dirs: [
         "include",
