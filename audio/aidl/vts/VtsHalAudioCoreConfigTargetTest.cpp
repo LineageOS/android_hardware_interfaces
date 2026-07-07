@@ -63,7 +63,12 @@ using aidl::android::media::audio::common::PcmType;
 
 class AudioCoreConfig : public testing::TestWithParam<std::string> {
   public:
-    void SetUp() override { ASSERT_NO_FATAL_FAILURE(ConnectToService()); }
+    void SetUp() override {
+        if (android::hardware::audio::common::testing::HalDeathRecipient::hasHalCrashed()) {
+            FAIL() << "Skipping test because HAL crashed in a previous test";
+        }
+        ASSERT_NO_FATAL_FAILURE(ConnectToService());
+    }
     void ConnectToService() {
         mConfig = IConfig::fromBinder(mBinderUtil.connectToService(GetParam()));
         ASSERT_NE(mConfig, nullptr);

@@ -14,13 +14,50 @@
  * limitations under the License.
  */
 
-#include <TestUtils.h>
-
 #define LOG_TAG "TestUtils"
-
 #include <android-base/logging.h>
 
+#include "TestUtils.h"
+
 namespace android::hardware::audio::common::testing {
+
+HalDeathRecipient::HalDeathRecipient(const ::ndk::SpAIBinder& binder)
+    : mBinder(binder), mRecipient(AIBinder_DeathRecipient_new(&binderDiedCallback)) {}
+
+HalDeathRecipient::~HalDeathRecipient() {
+    if (mBinder.get() != nullptr && mRecipient.get() != nullptr) {
+        AIBinder_unlinkToDeath(mBinder.get(), mRecipient.get(), this);
+    }
+}
+
+binder_status_t HalDeathRecipient::linkToDeath() {
+    return AIBinder_linkToDeath(mBinder.get(), mRecipient.get(), this);
+}
+
+void HalDeathRecipient::setIgnore(bool ignore) {
+    mIgnore = ignore;
+}
+
+bool HalDeathRecipient::hasDied() const {
+    return mHasDied;
+}
+
+void HalDeathRecipient::binderDiedCallback(void* cookie) {
+    HalDeathRecipient* self = static_cast<HalDeathRecipient*>(cookie);
+    self->binderDied();
+}
+
+void HalDeathRecipient::binderDied() {
+    LOG(INFO) << "HalDeathRecipient::binderDied entering";
+    if (!mIgnore) {
+        LOG(ERROR) << "HAL service died unexpectedly (detected by death recipient)";
+        mHasDied = true;
+        sHalCrashed = true;
+        ADD_FAILURE() << "HAL service died unexpectedly";
+    } else {
+        LOG(INFO) << "HAL service died, but ignoring (expected)";
+    }
+}
 
 namespace detail {
 void TestExecutionTracer::OnTestStart(const ::testing::TestInfo& test_info) {

@@ -17,6 +17,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <initializer_list>
 
 #include <android/binder_auto_utils.h>
@@ -24,6 +25,36 @@
 #include <system/audio_aidl_utils.h>
 
 namespace android::hardware::audio::common::testing {
+
+class HalDeathRecipient {
+  public:
+    /**
+     * Returns true if any HAL instance monitored by a HalDeathRecipient has crashed.
+     * This flag is set to true when binderDied is called on an unexpected death.
+     * Test fixtures should check this flag in SetUp to skip execution if the HAL
+     * has already crashed.
+     */
+    static bool hasHalCrashed() { return sHalCrashed.load(); }
+
+    explicit HalDeathRecipient(const ::ndk::SpAIBinder& binder);
+    ~HalDeathRecipient();
+
+    binder_status_t linkToDeath();
+    void setIgnore(bool ignore);
+    bool hasDied() const;
+
+  private:
+    // Global flag indicating if any monitored HAL process has crashed.
+    inline static std::atomic<bool> sHalCrashed = false;
+
+    const ::ndk::SpAIBinder mBinder;
+    const ::ndk::ScopedAIBinder_DeathRecipient mRecipient;
+    std::atomic<bool> mIgnore = false;
+    std::atomic<bool> mHasDied = false;
+
+    static void binderDiedCallback(void* cookie);
+    void binderDied();
+};
 
 namespace detail {
 

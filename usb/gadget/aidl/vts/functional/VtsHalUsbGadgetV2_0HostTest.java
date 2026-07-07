@@ -33,6 +33,7 @@ import com.android.tradefed.device.ITestDevice;
 import com.android.tradefed.invoker.TestInformation;
 import com.android.tradefed.log.LogUtil.CLog;
 import com.android.tradefed.testtype.DeviceJUnit4ClassRunner;
+import com.android.tradefed.testtype.junit4.AfterClassWithInfo;
 import com.android.tradefed.testtype.junit4.BaseHostJUnit4Test;
 import com.android.tradefed.testtype.junit4.BeforeClassWithInfo;
 import com.android.tradefed.util.RunInterruptedException;
@@ -100,6 +101,31 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
                         .executeShellCommand(String.format("dumpsys -l | grep \"%s\"", HAL_SERVICE))
                         .trim();
         mHasService = !Strings.isNullOrEmpty(serviceFound) && serviceFound.contains(HAL_SERVICE);
+    }
+
+    @AfterClassWithInfo
+    public static void afterClassWithDevice(TestInformation testInfo) throws Exception {
+        if (mHasService && testInfo.getDevice() != null) {
+            Thread waiter = new Thread(() -> {
+                try {
+                    testInfo.getDevice().waitForDeviceNotAvailable(CONN_TIMEOUT);
+                    RunUtil.getDefault().sleep(300);
+                    testInfo.getDevice().waitForDeviceAvailable(CONN_TIMEOUT);
+                } catch (Exception e) {
+                    CLog.w("Waiter thread encountered an exception: " + e.getMessage());
+                }
+            });
+            waiter.start();
+
+            RunUtil.getDefault().sleep(100);
+            // Reset the USB gadget to default state; leaving it in MTP mode causes the
+            // device to brick when TradeFed stops the framework for the next test module.
+            testInfo.getDevice().executeShellCommand("svc usb resetUsbGadget");
+
+            waiter.join(CONN_TIMEOUT);
+            testInfo.getDevice().waitForDeviceAvailable(CONN_TIMEOUT);
+            CLog.i("USB gadget teardown complete. Device is ready for the next test module.");
+        }
     }
 
     @After

@@ -19,8 +19,11 @@ cc_defaults {
         "VtsHalTargetTestDefaults",
     ],
     shared_libs: [
+        "libaudioutils",
+        "libbinder",
         "libbinder_ndk",
         "libfmq",
+        "libutils",
     ],
     static_libs: [
         "android.hardware.common-V2-ndk",
@@ -28,6 +31,7 @@ cc_defaults {
         "libaudioaidlcommon",
         "libaudioaidltestutils",
         "libaidlcommonsupport",
+        "libmediautils",
         "libpffft",
     ],
     header_libs: [

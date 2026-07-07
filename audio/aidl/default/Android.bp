@@ -93,6 +93,7 @@ cc_library {
         "stub/StreamOffloadStub.cpp",
         "stub/StreamStub.cpp",
         "usb/ModuleUsb.cpp",
+        "usb/ModuleUsbBase.cpp",
         "usb/StreamUsb.cpp",
         "usb/UsbAlsaMixerControl.cpp",
         // go/keep-sorted end
@@ -308,7 +309,6 @@ cc_test {
 
 cc_test {
     name: "audio_module_bluetooth_tests",
-    vendor_available: true,
     defaults: [
         "latest_android_hardware_audio_common_ndk_static",
         "latest_android_hardware_audio_core_ndk_static",

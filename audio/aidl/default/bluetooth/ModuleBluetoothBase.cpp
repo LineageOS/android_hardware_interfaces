@@ -380,8 +380,15 @@ binder_status_t ModuleBluetoothBase::dump(int fd, const char** args, uint32_t nu
 ndk::ScopedAStatus ModuleBluetoothBase::createProxy(const AudioPort& audioPort,
                                                     int32_t instancePortId, CachedProxy& proxy) {
     proxy.ptr = createProxyInstance(audioPort.flags.getTag() == AudioIoFlags::input);
-    const auto& devicePort = audioPort.ext.get<AudioPortExt::device>();
-    const auto device = devicePort.device.type;
+    RETURN_STATUS_IF_ERROR(registerAndLoadProxy(audioPort, proxy));
+    mProxies.insert(std::pair(instancePortId, proxy));
+    mProxiesWeak[audioPort.ext.get<AudioPortExt::device>().device.type] = proxy.ptr;
+    return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus ModuleBluetoothBase::registerAndLoadProxy(const AudioPort& audioPort,
+                                                             CachedProxy& proxy) {
+    const auto device = audioPort.ext.get<AudioPortExt::device>().device.type;
     bool registrationSuccess = false;
     for (int i = 0; i < kCreateProxyRetries && !registrationSuccess; ++i) {
         registrationSuccess = proxy.ptr->registerPort(device);
@@ -396,8 +403,6 @@ ndk::ScopedAStatus ModuleBluetoothBase::createProxy(const AudioPort& audioPort,
                    << ", failed to load audio config";
         return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
     }
-    mProxies.insert(std::pair(instancePortId, proxy));
-    mProxiesWeak[device] = proxy.ptr;
     return ndk::ScopedAStatus::ok();
 }
 

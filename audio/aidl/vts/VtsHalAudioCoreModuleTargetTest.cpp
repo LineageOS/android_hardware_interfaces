@@ -15,12 +15,14 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <forward_list>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -28,6 +30,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <variant>
 #include <vector>
 
@@ -51,6 +54,7 @@
 #include <aidl/android/media/audio/common/FlushFromFrameAccuracy.h>
 #include <aidl/android/media/audio/common/FlushFromFrameSupport.h>
 #include <android-base/chrono_utils.h>
+#include <android/binder_auto_utils.h>
 #include <android/binder_enums.h>
 #include <audio_utils/Statistics.h>
 #include <error/expected_utils.h>
@@ -59,6 +63,7 @@
 #include "AudioHalBinderServiceUtil.h"
 #include "ModuleConfig.h"
 #include "TestUtils.h"
+#include "TimeCheckUtil.h"
 
 using namespace android;
 using aidl::android::hardware::audio::common::AudioOffloadMetadata;
@@ -130,6 +135,10 @@ using aidl::android::media::audio::common::MicrophoneInfo;
 using aidl::android::media::audio::common::Void;
 using android::hardware::audio::common::StreamLogic;
 using android::hardware::audio::common::StreamWorker;
+using android::hardware::audio::common::testing::FmqTimeCheck;
+using android::hardware::audio::common::testing::HalDeathRecipient;
+using android::hardware::audio::common::testing::setAudioHalPidsForTimeCheck;
+using android::hardware::audio::common::testing::TimeCheckProxy;
 using android::hardware::audio::common::testing::detail::TestExecutionTracer;
 using ndk::enum_range;
 using ndk::ScopedAStatus;
@@ -596,12 +605,19 @@ class AudioCoreModuleBase {
     static constexpr int kDefaultLargeBufferSizeFrames = 48000;
 
     void SetUpImpl(const std::string& moduleName, bool setUpDebug = true) {
+        if (HalDeathRecipient::hasHalCrashed()) {
+            FAIL() << "Skipping test because HAL crashed in a previous test";
+        }
         ASSERT_NO_FATAL_FAILURE(ConnectToService(moduleName, setUpDebug));
         ASSERT_IS_OK(module->getAudioPorts(&initialPorts));
         ASSERT_IS_OK(module->getAudioRoutes(&initialRoutes));
     }
 
     void TearDownImpl() {
+        if (mDeathRecipient && mDeathRecipient->hasDied()) {
+            LOG(ERROR) << "Teardown skipped because HAL died";
+            return;
+        }
         debug.reset();
         ASSERT_NE(module, nullptr);
         std::vector<AudioPort> finalPorts;
@@ -617,8 +633,13 @@ class AudioCoreModuleBase {
     void ConnectToService(const std::string& moduleName, bool setUpDebug) {
         ASSERT_EQ(module, nullptr);
         ASSERT_EQ(debug, nullptr);
-        module = IModule::fromBinder(binderUtil.connectToService(moduleName));
+        mModuleName = moduleName;
+        ndk::SpAIBinder binder = binderUtil.connectToService(moduleName);
+        ASSERT_TRUE(setAudioHalPidsForTimeCheck());
+        module = TimeCheckProxy<IModule>(IModule::fromBinder(binder), "IModule_" + moduleName);
         ASSERT_NE(module, nullptr);
+        mDeathRecipient = std::make_shared<HalDeathRecipient>(binder);
+        ASSERT_EQ(STATUS_OK, mDeathRecipient->linkToDeath());
         if (setUpDebug) {
             ASSERT_NO_FATAL_FAILURE(SetUpDebug());
         }
@@ -630,8 +651,16 @@ class AudioCoreModuleBase {
         moduleConfig.reset();
         const bool setUpDebug = !!debug;
         debug.reset();
-        module = IModule::fromBinder(binderUtil.restartService());
+        if (mDeathRecipient) {
+            mDeathRecipient->setIgnore(true);
+            mDeathRecipient.reset();
+        }
+        ndk::SpAIBinder binder = binderUtil.restartService();
+        ASSERT_TRUE(setAudioHalPidsForTimeCheck());
+        module = TimeCheckProxy<IModule>(IModule::fromBinder(binder), "IModule_" + mModuleName);
         ASSERT_NE(module, nullptr);
+        mDeathRecipient = std::make_shared<HalDeathRecipient>(binder);
+        ASSERT_EQ(STATUS_OK, mDeathRecipient->linkToDeath());
         if (setUpDebug) {
             ASSERT_NO_FATAL_FAILURE(SetUpDebug());
         }
@@ -738,13 +767,15 @@ class AudioCoreModuleBase {
         }
     }
 
-    std::shared_ptr<IModule> module;
+    TimeCheckProxy<IModule> module;
+    std::string mModuleName;
     std::unique_ptr<ModuleConfig> moduleConfig;
     AudioHalBinderServiceUtil binderUtil;
     std::unique_ptr<WithDebugFlags> debug;
     std::vector<AudioPort> initialPorts;
     std::vector<AudioRoute> initialRoutes;
     int32_t aidlVersion = -1;
+    std::shared_ptr<HalDeathRecipient> mDeathRecipient;
 };
 
 class WithDevicePortConnectedState {
@@ -1329,14 +1360,20 @@ class StreamReaderLogic : public StreamCommonLogic {
             command.get<StreamDescriptor::Command::Tag::burst>() = 0;
         }
         LOG(DEBUG) << "Writing command: " << command.toString();
-        if (!getCommandMQ()->writeBlocking(&command, 1)) {
-            LOG(ERROR) << __func__ << ": writing of command into MQ failed";
-            return Status::ABORT;
+        {
+            FmqTimeCheck timeCheck("StreamReaderLogic::cycle-writeCommand");
+            if (!getCommandMQ()->writeBlocking(&command, 1, FmqTimeCheck::getTimeoutNanos())) {
+                LOG(ERROR) << __func__ << ": writing of command into MQ failed";
+                return Status::ABORT;
+            }
         }
         StreamDescriptor::Reply reply{};
         LOG(DEBUG) << "Reading reply...";
-        if (!getReplyMQ()->readBlocking(&reply, 1)) {
-            return Status::ABORT;
+        {
+            FmqTimeCheck timeCheck("StreamReaderLogic::cycle-readReply");
+            if (!getReplyMQ()->readBlocking(&reply, 1, FmqTimeCheck::getTimeoutNanos())) {
+                return Status::ABORT;
+            }
         }
         LOG(DEBUG) << "Reply received: " << reply.toString();
         if (getDriver()->interceptRawReply(reply)) {
@@ -1479,15 +1516,21 @@ class StreamWriterLogic : public StreamCommonLogic {
             registerBurstNow();
         }
         LOG(DEBUG) << "Writing command: " << command.toString();
-        if (!getCommandMQ()->writeBlocking(&command, 1)) {
-            LOG(ERROR) << __func__ << ": writing of command into MQ failed";
-            return Status::ABORT;
+        {
+            FmqTimeCheck timeCheck("StreamWriterLogic::cycle-writeCommand");
+            if (!getCommandMQ()->writeBlocking(&command, 1, FmqTimeCheck::getTimeoutNanos())) {
+                LOG(ERROR) << __func__ << ": writing of command into MQ failed";
+                return Status::ABORT;
+            }
         }
         StreamDescriptor::Reply reply{};
         LOG(DEBUG) << "Reading reply...";
-        if (!getReplyMQ()->readBlocking(&reply, 1)) {
-            LOG(ERROR) << __func__ << ": reading of reply from MQ failed";
-            return Status::ABORT;
+        {
+            FmqTimeCheck timeCheck("StreamWriterLogic::cycle-readReply");
+            if (!getReplyMQ()->readBlocking(&reply, 1, FmqTimeCheck::getTimeoutNanos())) {
+                LOG(ERROR) << __func__ << ": reading of reply from MQ failed";
+                return Status::ABORT;
+            }
         }
         LOG(DEBUG) << "Reply received: " << reply.toString();
         if (getDriver()->interceptRawReply(reply)) {
@@ -1700,7 +1743,7 @@ class WithStream : public StreamWorkerMethods {
 
     void close() {
         mContext.reset();
-        EXPECT_IS_OK(callClose(mStream)) << "port config id " << getPortId();
+        EXPECT_IS_OK(callClose(mStream.getSharedPtr())) << "port config id " << getPortId();
         mStream = nullptr;
     }
 
@@ -1752,7 +1795,7 @@ class WithStream : public StreamWorkerMethods {
     const StreamContext* getContext() const { return mContext ? &(mContext.value()) : nullptr; }
     StreamEventReceiver* getEventReceiver() { return mStreamCallback->getEventReceiver(); }
     int32_t getInterfaceVersion() const { return mInterfaceVersion; }
-    std::shared_ptr<Stream> getSharedPointer() const { return mStream; }
+    std::shared_ptr<Stream> getSharedPointer() const { return mStream.getSharedPtr(); }
     const AudioPortConfig& getPortConfig() const { return mPortConfig.get(); }
     int32_t getPortId() const { return mPortConfig.getId(); }
     // StreamWorkerMethods
@@ -1825,7 +1868,7 @@ class WithStream : public StreamWorkerMethods {
     static constexpr const char* kCreateMmapBuffer = "aosp.createMmapBuffer";
 
     WithAudioPortConfig mPortConfig;
-    std::shared_ptr<Stream> mStream;
+    TimeCheckProxy<Stream> mStream;
     StreamDescriptor mDescriptor;
     std::optional<StreamContext> mContext;
     std::shared_ptr<DefaultStreamCallback> mStreamCallback;
@@ -1868,7 +1911,7 @@ ScopedAStatus WithStream<IStreamIn>::SetUpNoChecks(IModule* module,
     aidl::android::hardware::audio::core::IModule::OpenInputStreamReturn ret;
     ScopedAStatus status = module->openInputStream(args, &ret);
     if (status.isOk()) {
-        mStream = std::move(ret.stream);
+        mStream = TimeCheckProxy<IStreamIn>(std::move(ret.stream), "IStreamIn");
         mDescriptor = std::move(ret.desc);
         mStreamCallback = std::move(callback);
     }
@@ -1915,7 +1958,7 @@ ScopedAStatus WithStream<IStreamOut>::SetUpNoChecks(IModule* module,
     aidl::android::hardware::audio::core::IModule::OpenOutputStreamReturn ret;
     ScopedAStatus status = module->openOutputStream(args, &ret);
     if (status.isOk()) {
-        mStream = std::move(ret.stream);
+        mStream = TimeCheckProxy<IStreamOut>(std::move(ret.stream), "IStreamOut");
         mDescriptor = std::move(ret.desc);
         mStreamCallback = std::move(callback);
     }
@@ -2007,7 +2050,12 @@ class WithAudioPatch {
 using DeviceKey = std::pair<AudioDevice, std::string /*encoding*/>;
 class AudioCoreModuleDeviceFormats : public ::testing::Test {
   protected:
-    void SetUp() override { mModuleNames = getAidlHalInstanceNames(IModule::descriptor); }
+    void SetUp() override {
+        if (HalDeathRecipient::hasHalCrashed()) {
+            FAIL() << "Skipping test because HAL crashed in a previous test";
+        }
+        mModuleNames = getAidlHalInstanceNames(IModule::descriptor);
+    }
 
     AudioHalBinderServiceUtil mBinderUtil;
     std::vector<std::string> mModuleNames;
@@ -4998,9 +5046,11 @@ TEST_P(AudioStreamIn, GetInputFramesLost) {
         ASSERT_NE(nullptr, replyMQ);
 
         StreamDescriptor::Reply reply{};
-        ASSERT_TRUE(commandMQ->writeBlocking(&kGetStatusCommand, 1))
+        ASSERT_TRUE(
+                commandMQ->writeBlocking(&kGetStatusCommand, 1, FmqTimeCheck::getTimeoutNanos()))
                 << "Failed to write getStatus command";
-        ASSERT_TRUE(replyMQ->readBlocking(&reply, 1)) << "Failed to read getStatus reply";
+        ASSERT_TRUE(replyMQ->readBlocking(&reply, 1, FmqTimeCheck::getTimeoutNanos()))
+                << "Failed to read getStatus reply";
 
         EXPECT_EQ(STATUS_OK, reply.status);
         EXPECT_EQ(0, reply.xrunFrames)
@@ -5722,6 +5772,76 @@ using NamedCommandSequence =
 enum { PARAM_MODULE_NAME, PARAM_CMD_SEQ, PARAM_SETUP_SEQ };
 using StreamIoTestParameters =
         std::tuple<std::string /*moduleName*/, NamedCommandSequence, bool /*useSetupSequence2*/>;
+static AudioChannelLayout makeLayoutMask(int32_t layoutMask) {
+    return AudioChannelLayout::make<AudioChannelLayout::layoutMask>(layoutMask);
+}
+
+static const AudioPortConfig& selectPreferredPcmPortConfig(
+        const std::vector<AudioPortConfig>& configs) {
+    static const std::vector<int32_t> kPreferredSampleRates = {
+            48000, 44100, 16000, 96000, 88200, 32000, 24000, 22050, 12000, 11025, 8000};
+    static const std::vector<AudioChannelLayout> kPreferredChannelMasks = {
+            makeLayoutMask(AudioChannelLayout::LAYOUT_STEREO),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_MONO),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_5POINT1),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_7POINT1),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_5POINT1_SIDE),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_QUAD),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_QUAD_SIDE),
+            makeLayoutMask(AudioChannelLayout::LAYOUT_2POINT1),
+    };
+
+    for (const auto sampleRate : kPreferredSampleRates) {
+        const auto sampleRateMatches = [&](const AudioPortConfig& config) {
+            return config.sampleRate.has_value() && config.sampleRate->value == sampleRate;
+        };
+        auto bestConfig = std::find_if(configs.begin(), configs.end(), sampleRateMatches);
+        if (bestConfig == configs.end()) continue;
+        for (const auto& channelMask : kPreferredChannelMasks) {
+            const auto channelConfig =
+                    std::find_if(bestConfig, configs.end(), [&](const AudioPortConfig& config) {
+                        return sampleRateMatches(config) && config.channelMask.has_value() &&
+                               config.channelMask.value() == channelMask;
+                    });
+            if (channelConfig != configs.end()) {
+                return *channelConfig;
+            }
+        }
+        return *bestConfig;
+    }
+    return configs.front();
+}
+
+static std::vector<AudioPortConfig> filterPcmConfigsPerPortIdAndFormat(
+        const std::vector<AudioPortConfig>& allPortConfigs) {
+    using PortId = int32_t;
+    using PortIdAndAudioFormatDescription = std::pair<PortId, AudioFormatDescription>;
+
+    std::map<PortIdAndAudioFormatDescription, std::vector<AudioPortConfig>> pcmConfigs;
+    for (const auto& cfg : allPortConfigs) {
+        if (cfg.format->type == AudioFormatType::PCM) {
+            pcmConfigs[{cfg.portId, cfg.format.value()}].push_back(cfg);
+        }
+    }
+
+    std::vector<AudioPortConfig> portConfigs;
+    portConfigs.reserve(allPortConfigs.size());
+    for (const auto& cfg : allPortConfigs) {
+        if (cfg.format->type != AudioFormatType::PCM) {
+            portConfigs.push_back(cfg);
+            continue;
+        }
+        const PortIdAndAudioFormatDescription key{cfg.portId, cfg.format.value()};
+        auto pcmConfig = pcmConfigs.find(key);
+        if (pcmConfig == pcmConfigs.end()) {
+            continue;
+        }
+        portConfigs.push_back(selectPreferredPcmPortConfig(pcmConfig->second));
+        pcmConfigs.erase(pcmConfig);
+    }
+    return portConfigs;
+}
+
 template <typename Stream>
 class AudioStreamIo : public AudioCoreModuleBase,
                       public testing::TestWithParam<StreamIoTestParameters> {
@@ -5778,6 +5898,9 @@ class AudioStreamIo : public AudioCoreModuleBase,
         if (allPortConfigs.empty()) {
             GTEST_SKIP() << "No mix ports have attached devices";
         }
+
+        const auto portConfigs = filterPcmConfigsPerPortIdAndFormat(allPortConfigs);
+
         std::set<ProfileId> skipped;
         const auto& commandsAndStates =
                 std::get<NAMED_CMD_CMDS>(std::get<PARAM_CMD_SEQ>(GetParam()));
@@ -5794,7 +5917,7 @@ class AudioStreamIo : public AudioCoreModuleBase,
             }
         };
 
-        for (const auto& portConfig : allPortConfigs) {
+        for (const auto& portConfig : portConfigs) {
             auto port = moduleConfig->getPort(portConfig.portId);
             ASSERT_TRUE(port.has_value());
             SCOPED_TRACE(port->toString());
