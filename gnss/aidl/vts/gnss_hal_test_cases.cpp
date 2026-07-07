@@ -31,7 +31,6 @@
 #include <cutils/properties.h>
 #include <utils/SystemClock.h>
 #include <cmath>
-#include <utility>
 #include "AGnssCallbackAidl.h"
 #include "AGnssRilCallbackAidl.h"
 #include "GnssAntennaInfoCallbackAidl.h"
@@ -74,6 +73,7 @@ using android::hardware::gnss::IGnssPowerIndication;
 using android::hardware::gnss::IGnssPsds;
 using android::hardware::gnss::PsdsType;
 using android::hardware::gnss::SatellitePvt;
+using android::hardware::gnss::common::ThresholdRange;
 using android::hardware::gnss::common::Utils;
 using android::hardware::gnss::gnss_assistance::AuxiliaryInformation;
 using android::hardware::gnss::gnss_assistance::GnssAssistance;
@@ -370,14 +370,14 @@ TEST_P(GnssHalTest, TestPsdsExtension) {
     }
 }
 
-void CheckSatellitePvt(const SatellitePvt& satellitePvt, const int interfaceVersion) {
+void CheckSatellitePvt(const SatellitePvt& satellitePvt, const GnssSignalType& signalType,
+                       const int interfaceVersion) {
     const double kMaxOrbitRadiusMeters = 43000000.0;
     const double kMaxVelocityMps = 4000.0;
-    // The below values are determined using GPS ICD Table 20-1
-    const double kMinHardwareCodeBiasMeters = -17.869;
-    const double kMaxHardwareCodeBiasMeters = 17.729;
+    const ThresholdRange kHardwareCodeBiasMetersRange =
+            Utils::getHardwareCodeBiasMetersRange(signalType);
     const double kMaxTimeCorrelationMeters = 3e6;
-    const double kMaxSatClkDriftMps = 1.117;
+    const ThresholdRange kSatClkDriftMpsRange = Utils::getClockDriftMpsRange(signalType);
 
     ASSERT_TRUE(satellitePvt.flags & SatellitePvt::HAS_POSITION_VELOCITY_CLOCK_INFO ||
                 satellitePvt.flags & SatellitePvt::HAS_IONO ||
@@ -398,14 +398,12 @@ void CheckSatellitePvt(const SatellitePvt& satellitePvt, const int interfaceVers
         ASSERT_TRUE(satellitePvt.satVelEcef.velZMps >= -kMaxVelocityMps &&
                     satellitePvt.satVelEcef.velZMps <= kMaxVelocityMps);
         ASSERT_TRUE(satellitePvt.satVelEcef.ureRateMps > 0);
-        ASSERT_TRUE(
-                satellitePvt.satClockInfo.satHardwareCodeBiasMeters > kMinHardwareCodeBiasMeters &&
-                satellitePvt.satClockInfo.satHardwareCodeBiasMeters < kMaxHardwareCodeBiasMeters);
+        ASSERT_TRUE(kHardwareCodeBiasMetersRange.contains(
+                satellitePvt.satClockInfo.satHardwareCodeBiasMeters));
         ASSERT_TRUE(satellitePvt.satClockInfo.satTimeCorrectionMeters >
                             -kMaxTimeCorrelationMeters &&
                     satellitePvt.satClockInfo.satTimeCorrectionMeters < kMaxTimeCorrelationMeters);
-        ASSERT_TRUE(satellitePvt.satClockInfo.satClkDriftMps > -kMaxSatClkDriftMps &&
-                    satellitePvt.satClockInfo.satClkDriftMps < kMaxSatClkDriftMps);
+        ASSERT_TRUE(kSatClkDriftMpsRange.contains(satellitePvt.satClockInfo.satClkDriftMps));
     }
     if (satellitePvt.flags & SatellitePvt::HAS_IONO) {
         ALOGD("Found HAS_IONO");
@@ -475,7 +473,8 @@ TEST_P(GnssHalTest, TestGnssMeasurementExtensionAndSatellitePvt) {
                 kIsSatellitePvtSupported == true) {
                 ALOGD("Found a measurement with SatellitePvt");
                 satellitePvtFound = true;
-                CheckSatellitePvt(measurement.satellitePvt, aidl_gnss_hal_->getInterfaceVersion());
+                CheckSatellitePvt(measurement.satellitePvt, measurement.signalType,
+                                  aidl_gnss_hal_->getInterfaceVersion());
             }
         }
     }
