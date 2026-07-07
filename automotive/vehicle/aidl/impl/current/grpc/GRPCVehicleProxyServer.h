@@ -120,7 +120,7 @@ class GrpcVehicleProxyServer : public proto::VehicleServer::Service {
 
         bool Write(const ValueType& values);
 
-        void Wait();
+        void Wait(::grpc::ServerContext* context);
 
         void Shutdown();
 
