@@ -98,6 +98,9 @@ class MockSystemCallWrapper : public SystemCallWrapper {
     MOCK_METHOD(int, PthreadSetschedparam,
                 (pthread_t thread, int policy, const struct sched_param* param), (override));
 
+    MOCK_METHOD(bool, WriteStringToFile, (const std::string& content, const std::string& path),
+                (override));
+
     static void SetMockWrapper(MockSystemCallWrapper* wrapper);
 
     static inline MockSystemCallWrapper* mock_system_call_wrapper_{nullptr};
