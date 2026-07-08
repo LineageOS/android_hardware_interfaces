@@ -85,6 +85,7 @@ using ::android::contexthub::data_flow::ConsumerManager;
 using ::android::contexthub::data_flow::ConsumerPolicyBuilder;
 using ::android::contexthub::data_flow::DataNotifier;
 using ::android::contexthub::data_flow::NotificationManager;
+using ::android::contexthub::data_flow::PoolRegion;
 using ::android::contexthub::data_flow::Producer;
 using ::android::contexthub::data_flow::Region;
 using ::android::contexthub::data_flow::RegionManager;
@@ -1297,18 +1298,17 @@ class ContextHubDataFlowEchoTest : public ContextHubEndpointAidlWithTestMode {
 
 class RegisterOffloadSinkCallback : public IEndpointCommunication::BnRegisterOffloadSinkCallback {
   public:
-    explicit RegisterOffloadSinkCallback(AllocatorRegion& hostRegion, RegionManager* regionManager,
-                                         EndpointId halEndpointId, int32_t flowId,
-                                         Producer<uint8_t>* producer)
-        : mHostRegion(&hostRegion),
-          mRegionManager(regionManager),
+    explicit RegisterOffloadSinkCallback(RegionManager* regionManager, EndpointId halEndpointId,
+                                         int32_t flowId, Producer<uint8_t>* producer)
+        : mRegionManager(regionManager),
           mHalEndpointId(halEndpointId),
           mFlowId(flowId),
           mProducer(producer) {}
 
     ScopedAStatus addSinkInRegion(const std::optional<SharedDataRegion>& region,
                                   int64_t* _aidl_return) override {
-        AllocatorRegion* sinkRegion = mHostRegion;
+        std::optional<PoolRegion> metadataRegion;
+        PoolRegion* sinkRegion = nullptr;
         if (region.has_value()) {
             auto metadataRegionRes = mRegionManager->mapOffloadConsumerRegion(
                     region.value(), mHalEndpointId, mFlowId);
@@ -1317,7 +1317,8 @@ class RegisterOffloadSinkCallback : public IEndpointCommunication::BnRegisterOff
                       metadataRegionRes.status().str());
                 return ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
             }
-            sinkRegion = &metadataRegionRes.value();
+            metadataRegion = metadataRegionRes.value();
+            sinkRegion = &metadataRegion.value();
         }
 
         ConsumerPolicyBuilder policy;
@@ -1339,7 +1340,6 @@ class RegisterOffloadSinkCallback : public IEndpointCommunication::BnRegisterOff
     }
 
   private:
-    AllocatorRegion* mHostRegion;
     RegionManager* mRegionManager;
     EndpointId mHalEndpointId;
     int32_t mFlowId;
@@ -1457,7 +1457,7 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
 
     mEndpointCb->resetWasOnDataFlowHostSinkRegisteredCalled();
     auto callback = SharedRefBase::make<RegisterOffloadSinkCallback>(
-            hostRegion, mRegionManager.get(), halEndpointId, flowIdVal, &producerOpt.value());
+            mRegionManager.get(), halEndpointId, flowIdVal, &producerOpt.value());
     DataFlowSinkRegistrationParams params;
     params.context = std::move(halSinkContextRes).value();
     params.sinkId = halEndpointId;

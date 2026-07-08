@@ -1038,7 +1038,7 @@ void ContextHub::HubInterface::createEchoDataFlow(
             .aidlId{.hubId = hostSourceId.hubId, .endpointId = hostSourceId.id}};
     pw::Result<uint32_t> consDescOffsetRes = std::visit(
             [&](auto&& producer) {
-                return producer.getConsumerManager().addConsumer(consumerId, policy, &hostRegion);
+                return producer.getConsumerManager().addConsumer(consumerId, policy);
             },
             *producerOpt);
     if (!consDescOffsetRes.ok()) {
