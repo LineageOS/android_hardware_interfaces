@@ -42,7 +42,7 @@ struct SecureClock {
 impl SecureClock {
     fn try_new(instance_name: &str) -> Result<Self, String> {
         let fullname = format!("{SECURE_CLOCK_INTERFACE_NAME}/{instance_name}");
-        let aidl = binder::get_interface(&fullname)
+        let aidl = binder::wait_for_interface(&fullname)
             .map_err(|e| format!("Failed to connect to {fullname}: {e:?}"))?;
         Ok(Self {
             aidl,
