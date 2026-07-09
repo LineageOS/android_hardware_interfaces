@@ -78,7 +78,6 @@ struct NfcHalConfig {
 }
 
 struct NfcServiceStatus {
-    writer: File,
     session: NfcSession,
 }
 
@@ -93,16 +92,6 @@ impl NfcServiceStatus {
     fn ensure_opened(&self) -> binder::Result<&NfcClient> {
         match self.session {
             NfcSession::Opened(ref client) => Ok(client),
-            _ => {
-                error!("NFC isn't opened");
-                Err(binder::Status::new_service_specific_error(NfcStatus::FAILED.0, None))
-            }
-        }
-    }
-
-    fn ensure_opened_mut(&mut self) -> binder::Result<(&mut File, &mut NfcClient)> {
-        match self.session {
-            NfcSession::Opened(ref mut client) => Ok((&mut self.writer, client)),
             _ => {
                 error!("NFC isn't opened");
                 Err(binder::Status::new_service_specific_error(NfcStatus::FAILED.0, None))
@@ -126,6 +115,7 @@ impl NfcServiceStatus {
 pub struct NfcService {
     _tasks: JoinSet<()>,
     status: Arc<Mutex<NfcServiceStatus>>,
+    writer: Arc<Mutex<File>>,
     config: Arc<Mutex<NfcHalConfig>>,
 }
 
@@ -160,8 +150,9 @@ impl NfcService {
         let mut reader =
             writer.try_clone().await.expect("Failed to prepare virtio-console device for reading");
         let mut tasks = JoinSet::new();
-        let status = Arc::new(Mutex::new(NfcServiceStatus { writer, session: Default::default() }));
+        let status = Arc::new(Mutex::new(NfcServiceStatus { session: Default::default() }));
         let status_clone = status.clone();
+        let writer = Arc::new(Mutex::new(writer));
 
         // Keep this task running forever to prevent packet loss. read_exact() may partially read
         // packets and dropped if cancelled.
@@ -198,7 +189,7 @@ impl NfcService {
             }
         });
 
-        NfcService { _tasks: tasks, status, config: Default::default() }
+        NfcService { _tasks: tasks, status, writer, config: Default::default() }
     }
 }
 
@@ -321,10 +312,22 @@ impl INfcAsyncServer for NfcService {
 
     async fn write(&self, data: &[u8]) -> binder::Result<i32> {
         info!("write, sz={}", data.len());
-        let mut status = self.status.lock().await;
-        let (writer, _) = status.ensure_opened_mut()?;
-
-        writer.write_all(data).await.expect("Failed to write virtio-console device");
+        {
+            let status = self.status.lock().await;
+            status.ensure_opened()?;
+        }
+        let mut writer = self.writer.lock().await;
+        match tokio::time::timeout(std::time::Duration::from_millis(500), writer.write_all(data)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                error!("Failed to write to device: {e}");
+                return Err(binder::Status::new_service_specific_error(NfcStatus::FAILED.0, None));
+            }
+            Err(_) => {
+                error!("Write timeout");
+                return Err(binder::Status::new_service_specific_error(NfcStatus::FAILED.0, None));
+            }
+        }
 
         if let Err(e) = log_packet(data) {
             debug!("+ Unidentified packet ({e:?}): bytes={data:?}");
