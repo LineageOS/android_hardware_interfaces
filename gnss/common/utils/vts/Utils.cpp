@@ -29,7 +29,9 @@ namespace gnss {
 namespace common {
 
 using android::hardware::gnss::ElapsedRealtime;
+using android::hardware::gnss::GnssConstellationType;
 using android::hardware::gnss::GnssLocation;
+using android::hardware::gnss::GnssSignalType;
 
 using namespace measurement_corrections::V1_0;
 using V1_0::GnssLocationFlags;
@@ -340,6 +342,69 @@ bool Utils::deviceSupportsFeature(const char* feature) {
         pclose(p);
     }
     return device_supports_feature;
+}
+
+const ThresholdRange kGpsL1QzssJ1FreqRangeHz = {1.563e9, 1.587e9};
+const ThresholdRange kGpsL5QzssJ5FreqRangeHz = {1.164e9, 1.189e9};
+const ThresholdRange kBdsB1FreqRangeHz = {1.559e9, 1.591e9};
+const ThresholdRange kBdsB2aFreqRangeHz = {1.166e9, 1.186e9};
+const ThresholdRange kGalE1FreqRangeHz = {1.563e9, 1.587e9};
+const ThresholdRange kGalE5aFreqRangeHz = {1.166e9, 1.186e9};
+const ThresholdRange kGalE5bFreqRangeHz = {1.196e9, 1.217e9};
+
+ThresholdRange Utils::getHardwareCodeBiasMetersRange(const GnssSignalType& signalType) {
+    double frequency = signalType.carrierFrequencyHz;
+    switch (signalType.constellation) {
+        case GnssConstellationType::GPS:
+        case GnssConstellationType::SBAS:
+        case GnssConstellationType::QZSS:
+            if (kGpsL1QzssJ1FreqRangeHz.contains(frequency)) {
+                return {-17.869, 17.729};
+            } else if (kGpsL5QzssJ5FreqRangeHz.contains(frequency)) {
+                return {-71.484, 71.485};
+            }
+            break;
+        case GnssConstellationType::GALILEO:
+            if (kGalE1FreqRangeHz.contains(frequency)) {
+                return {-35.738, 35.668};
+            } else if (kGalE5aFreqRangeHz.contains(frequency) ||
+                       kGalE5bFreqRangeHz.contains(frequency)) {
+                return {-71.467, 71.406};
+            }
+            break;
+        case GnssConstellationType::BEIDOU:
+            if (kBdsB1FreqRangeHz.contains(frequency)) {
+                if (signalType.codeType == "D" || signalType.codeType == "X") {
+                    return {-71.476, 71.441};
+                } else {
+                    return {-35.738, 35.721};
+                }
+            } else if (kBdsB2aFreqRangeHz.contains(frequency)) {
+                return {-71.476, 71.441};
+            }
+            break;
+        default:
+            break;
+    }
+    // Return maximum range for not listed signal types.
+    return {-71.484, 71.485};
+}
+
+ThresholdRange Utils::getClockDriftMpsRange(const GnssSignalType& signalType) {
+    switch (signalType.constellation) {
+        case GnssConstellationType::GPS:
+        case GnssConstellationType::SBAS:
+        case GnssConstellationType::QZSS:
+            return {-1.117, 1.117};
+        case GnssConstellationType::GALILEO:
+            return {-4.467, 4.467};
+        case GnssConstellationType::BEIDOU:
+            return {-0.5584, 0.5584};
+        default:
+            break;
+    }
+    // Return maximum range for not listed signal types.
+    return {-4.467, 4.467};
 }
 
 }  // namespace common
