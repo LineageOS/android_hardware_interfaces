@@ -273,7 +273,7 @@ prebuilt_etc {
 prebuilt_etc {
     name: "hfp_codec_capabilities_xml",
     src: "hfp_codec_capabilities/hfp_codec_capabilities.xml",
-    filename: "hfp_codec_capabilities.xml",
+    filename: "hfp_default_codec_capabilities.xml",
     sub_dir: "aidl/hfp",
     vendor: true,
 }
