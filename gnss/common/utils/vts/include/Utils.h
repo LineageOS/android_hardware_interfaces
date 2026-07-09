@@ -32,6 +32,12 @@ namespace hardware {
 namespace gnss {
 namespace common {
 
+struct ThresholdRange {
+    double min;
+    double max;
+    bool contains(double val) const { return val >= min && val <= max; }
+};
+
 struct Utils {
   public:
     static const int64_t kMockTimestamp = 1519930775453L;
@@ -57,6 +63,11 @@ struct Utils {
 
     static V1_0::GnssConstellationType mapConstellationType(
             V2_0::GnssConstellationType constellation);
+
+    static ThresholdRange getHardwareCodeBiasMetersRange(
+            const android::hardware::gnss::GnssSignalType& signalType);
+    static ThresholdRange getClockDriftMpsRange(
+            const android::hardware::gnss::GnssSignalType& signalType);
 
     static bool isAutomotiveDevice();
     static double distanceMeters(double lat1, double lon1, double lat2, double lon2);
