@@ -538,6 +538,8 @@ bool BluetoothAudioPortAidl::standby() {
         mState = BluetoothStreamState::STANDBY;
         LOG(INFO) << __func__ << debugMessage() << ", " << previous_state << " -> " << mState;
         return true;
+    } else if (mState == BluetoothStreamState::STANDBY) {
+        return true;
     }
     return false;
 }
@@ -707,12 +709,14 @@ void BluetoothAudioPortAidl::stop() {
     base::ScopedLockAssertion lock_assertion(mCvMutex);
     BluetoothStreamState previous_state = mState;
     LOG(VERBOSE) << __func__ << debugMessage() << ", state=" << mState << " request";
-    if (mState != BluetoothStreamState::DISABLED) {
+    if (mState != BluetoothStreamState::DISABLED && mState != BluetoothStreamState::STANDBY) {
         lock.unlock();
         mSession->stopStream();
         lock.lock();
-        mState = BluetoothStreamState::DISABLED;
+        mState = BluetoothStreamState::STANDBY;
         LOG(INFO) << __func__ << debugMessage() << ", " << previous_state << " -> " << mState;
+    } else {
+        LOG(INFO) << __func__ << debugMessage() << ": already in " << mState;
     }
 }
 
