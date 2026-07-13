@@ -24,7 +24,7 @@ cc_test {
         "android.hardware.vibrator-V5-ndk",
         "android.hardware.common-V2-ndk",
         "android.hardware.common.fmq-V1-ndk",
-        "android.media.audio.common.types-V5-ndk",
+        "android.media.audio.common.types-V6-ndk",
     ],
     test_suites: [
         "general-tests",
@@ -47,7 +47,7 @@ cc_test {
         "android.hardware.vibrator-V5-ndk",
         "android.hardware.common-V2-ndk",
         "android.hardware.common.fmq-V1-ndk",
-        "android.media.audio.common.types-V5-ndk",
+        "android.media.audio.common.types-V6-ndk",
     ],
     test_suites: [
         "general-tests",
