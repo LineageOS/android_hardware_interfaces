@@ -154,20 +154,37 @@ aidl_interface_defaults {
 }
 
 vendor_audio_hal_version_defaults {
+    name: "latest_android_hardware_audio_common_cflags_defaults",
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                cflags: ["-D" + system_android_hardware_audio_common_symbol],
+            },
+            FCM_202704: {
+                cflags: ["-DANDROID_HARDWARE_AUDIO_COMMON_V6"],
+            },
+            conditions_default: {
+                cflags: ["-DANDROID_HARDWARE_AUDIO_COMMON_V5"],
+            },
+        },
+    },
+}
+
+vendor_audio_hal_version_defaults {
     name: "latest_android_hardware_audio_common_cpp_static",
+    defaults: [
+        "latest_android_hardware_audio_common_cflags_defaults",
+    ],
     soong_config_variables: {
         fcm_version: {
             SYSTEM: {
                 static_libs: [system_android_hardware_audio_common + "-cpp"],
-                cflags: ["-D" + system_android_hardware_audio_common_symbol],
             },
             FCM_202704: {
                 static_libs: ["android.hardware.audio.common-V6-cpp"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_COMMON_V6"],
             },
             conditions_default: {
                 static_libs: ["android.hardware.audio.common-V5-cpp"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_COMMON_V5"],
             },
         },
     },
@@ -175,19 +192,19 @@ vendor_audio_hal_version_defaults {
 
 vendor_audio_hal_version_defaults {
     name: "latest_android_hardware_audio_common_ndk_static",
+    defaults: [
+        "latest_android_hardware_audio_common_cflags_defaults",
+    ],
     soong_config_variables: {
         fcm_version: {
             SYSTEM: {
                 static_libs: [system_android_hardware_audio_common + "-ndk"],
-                cflags: ["-D" + system_android_hardware_audio_common_symbol],
             },
             FCM_202704: {
                 static_libs: ["android.hardware.audio.common-V6-ndk"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_COMMON_V6"],
             },
             conditions_default: {
                 static_libs: ["android.hardware.audio.common-V5-ndk"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_COMMON_V5"],
             },
         },
     },
@@ -195,19 +212,19 @@ vendor_audio_hal_version_defaults {
 
 vendor_audio_hal_version_defaults {
     name: "latest_android_hardware_audio_common_ndk_shared",
+    defaults: [
+        "latest_android_hardware_audio_common_cflags_defaults",
+    ],
     soong_config_variables: {
         fcm_version: {
             SYSTEM: {
                 shared_libs: [system_android_hardware_audio_common + "-ndk"],
-                cflags: ["-D" + system_android_hardware_audio_common_symbol],
             },
             FCM_202704: {
                 shared_libs: ["android.hardware.audio.common-V6-ndk"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_COMMON_V6"],
             },
             conditions_default: {
                 shared_libs: ["android.hardware.audio.common-V5-ndk"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_COMMON_V5"],
             },
         },
     },
@@ -382,19 +399,16 @@ rust_defaults {
 }
 
 vendor_audio_hal_version_defaults {
-    name: "latest_android_hardware_audio_core_ndk_shared",
+    name: "latest_android_hardware_audio_core_cflags_defaults",
     soong_config_variables: {
         fcm_version: {
             SYSTEM: {
-                shared_libs: [system_android_hardware_audio_core + "-ndk"],
                 cflags: ["-D" + system_android_hardware_audio_core_symbol],
             },
             FCM_202704: {
-                shared_libs: ["android.hardware.audio.core-V5-ndk"],
                 cflags: ["-DANDROID_HARDWARE_AUDIO_CORE_V5"],
             },
             conditions_default: {
-                shared_libs: ["android.hardware.audio.core-V4-ndk"],
                 cflags: ["-DANDROID_HARDWARE_AUDIO_CORE_V4"],
             },
         },
@@ -402,20 +416,40 @@ vendor_audio_hal_version_defaults {
 }
 
 vendor_audio_hal_version_defaults {
+    name: "latest_android_hardware_audio_core_ndk_shared",
+    defaults: [
+        "latest_android_hardware_audio_core_cflags_defaults",
+    ],
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                shared_libs: [system_android_hardware_audio_core + "-ndk"],
+            },
+            FCM_202704: {
+                shared_libs: ["android.hardware.audio.core-V5-ndk"],
+            },
+            conditions_default: {
+                shared_libs: ["android.hardware.audio.core-V4-ndk"],
+            },
+        },
+    },
+}
+
+vendor_audio_hal_version_defaults {
     name: "latest_android_hardware_audio_core_ndk_static",
+    defaults: [
+        "latest_android_hardware_audio_core_cflags_defaults",
+    ],
     soong_config_variables: {
         fcm_version: {
             SYSTEM: {
                 static_libs: [system_android_hardware_audio_core + "-ndk"],
-                cflags: ["-D" + system_android_hardware_audio_core_symbol],
             },
             FCM_202704: {
                 static_libs: ["android.hardware.audio.core-V5-ndk"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_CORE_V5"],
             },
             conditions_default: {
                 static_libs: ["android.hardware.audio.core-V4-ndk"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_CORE_V4"],
             },
         },
     },
@@ -546,20 +580,37 @@ rust_defaults {
 }
 
 vendor_audio_hal_version_defaults {
+    name: "latest_android_hardware_audio_core_sounddose_cflags_defaults",
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                cflags: ["-D" + system_android_hardware_audio_core_sounddose_symbol],
+            },
+            FCM_202704: {
+                cflags: ["-DANDROID_HARDWARE_AUDIO_CORE_SOUNDDOSE_V5"],
+            },
+            conditions_default: {
+                cflags: ["-DANDROID_HARDWARE_AUDIO_CORE_SOUNDDOSE_V4"],
+            },
+        },
+    },
+}
+
+vendor_audio_hal_version_defaults {
     name: "latest_android_hardware_audio_core_sounddose_ndk_shared",
+    defaults: [
+        "latest_android_hardware_audio_core_sounddose_cflags_defaults",
+    ],
     soong_config_variables: {
         fcm_version: {
             SYSTEM: {
                 shared_libs: [system_android_hardware_audio_core_sounddose + "-ndk"],
-                cflags: ["-D" + system_android_hardware_audio_core_sounddose_symbol],
             },
             FCM_202704: {
                 shared_libs: ["android.hardware.audio.core.sounddose-V5-ndk"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_CORE_SOUNDDOSE_V5"],
             },
             conditions_default: {
                 shared_libs: ["android.hardware.audio.core.sounddose-V4-ndk"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_CORE_SOUNDDOSE_V4"],
             },
         },
     },
@@ -587,19 +638,19 @@ vendor_audio_hal_version_cc_export_defaults {
 
 vendor_audio_hal_version_defaults {
     name: "latest_android_hardware_audio_core_sounddose_ndk_static",
+    defaults: [
+        "latest_android_hardware_audio_core_sounddose_cflags_defaults",
+    ],
     soong_config_variables: {
         fcm_version: {
             SYSTEM: {
                 static_libs: [system_android_hardware_audio_core_sounddose + "-ndk"],
-                cflags: ["-D" + system_android_hardware_audio_core_sounddose_symbol],
             },
             FCM_202704: {
                 static_libs: ["android.hardware.audio.core.sounddose-V5-ndk"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_CORE_SOUNDDOSE_V5"],
             },
             conditions_default: {
                 static_libs: ["android.hardware.audio.core.sounddose-V4-ndk"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_CORE_SOUNDDOSE_V4"],
             },
         },
     },
@@ -769,19 +820,16 @@ rust_defaults {
 }
 
 vendor_audio_hal_version_defaults {
-    name: "latest_android_hardware_audio_effect_ndk_shared",
+    name: "latest_android_hardware_audio_effect_cflags_defaults",
     soong_config_variables: {
         fcm_version: {
             SYSTEM: {
-                shared_libs: [system_android_hardware_audio_effect + "-ndk"],
                 cflags: ["-D" + system_android_hardware_audio_effect_symbol],
             },
             FCM_202704: {
-                shared_libs: ["android.hardware.audio.effect-V5-ndk"],
                 cflags: ["-DANDROID_HARDWARE_AUDIO_EFFECT_V5"],
             },
             conditions_default: {
-                shared_libs: ["android.hardware.audio.effect-V4-ndk"],
                 cflags: ["-DANDROID_HARDWARE_AUDIO_EFFECT_V4"],
             },
         },
@@ -789,20 +837,40 @@ vendor_audio_hal_version_defaults {
 }
 
 vendor_audio_hal_version_defaults {
+    name: "latest_android_hardware_audio_effect_ndk_shared",
+    defaults: [
+        "latest_android_hardware_audio_effect_cflags_defaults",
+    ],
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                shared_libs: [system_android_hardware_audio_effect + "-ndk"],
+            },
+            FCM_202704: {
+                shared_libs: ["android.hardware.audio.effect-V5-ndk"],
+            },
+            conditions_default: {
+                shared_libs: ["android.hardware.audio.effect-V4-ndk"],
+            },
+        },
+    },
+}
+
+vendor_audio_hal_version_defaults {
     name: "latest_android_hardware_audio_effect_ndk_static",
+    defaults: [
+        "latest_android_hardware_audio_effect_cflags_defaults",
+    ],
     soong_config_variables: {
         fcm_version: {
             SYSTEM: {
                 static_libs: [system_android_hardware_audio_effect + "-ndk"],
-                cflags: ["-D" + system_android_hardware_audio_effect_symbol],
             },
             FCM_202704: {
                 static_libs: ["android.hardware.audio.effect-V5-ndk"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_EFFECT_V5"],
             },
             conditions_default: {
                 static_libs: ["android.hardware.audio.effect-V4-ndk"],
-                cflags: ["-DANDROID_HARDWARE_AUDIO_EFFECT_V4"],
             },
         },
     },
