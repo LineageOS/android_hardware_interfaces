@@ -9252,10 +9252,12 @@ TEST_P(VsrRequirementTest, Vsr14Test) {
 
 // @VsrTest = GMS-VSR-3.10-019
 TEST_P(VsrRequirementTest, Vsr16Test) {
-    int vendor_api_level = get_vendor_api_level();
-    if (vendor_api_level <= AVendorSupport_getVendorApiLevelOf(__ANDROID_API_V__)) {
-        GTEST_SKIP() << "Applies only to vendor API level > 202404, but this device is: "
-                     << vendor_api_level;
+    int board_api_level = get_board_api_level_or_fail();
+    int board_first_api_level = get_board_first_api_level_if_available();
+    bool gms_vsr_condition = board_api_level >= 202504 || board_first_api_level >= 202504;
+    if (!gms_vsr_condition) {
+        GTEST_SKIP() << "Applies only if board API level (" << board_api_level
+                     << ") or board first API level (" << board_first_api_level << ") is >= 202504";
     }
     if (SecLevel() == SecurityLevel::STRONGBOX) {
         GTEST_SKIP() << "Applies only to TEE KeyMint, not StrongBox KeyMint";
