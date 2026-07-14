@@ -17,6 +17,8 @@
 #define LOG_TAG "AHAL_DownmixContext"
 
 #include <android-base/logging.h>
+#include <media/AidlConversionCppNdk.h>
+#include <system/audio.h>
 
 #include "DownmixContext.h"
 
@@ -30,17 +32,27 @@ namespace aidl::android::hardware::audio::effect {
 namespace {
 
 inline bool isChannelMaskValid(const AudioChannelLayout& channelMask) {
-    if (channelMask.getTag() != AudioChannelLayout::layoutMask) return false;
-    int chMask = channelMask.get<AudioChannelLayout::layoutMask>();
-    // check against unsupported channels (up to FCC_26)
-    constexpr uint32_t MAXIMUM_CHANNEL_MASK = AudioChannelLayout::LAYOUT_22POINT2 |
-                                              AudioChannelLayout::CHANNEL_FRONT_WIDE_LEFT |
-                                              AudioChannelLayout::CHANNEL_FRONT_WIDE_RIGHT;
-    if (chMask & ~MAXIMUM_CHANNEL_MASK) {
-        LOG(ERROR) << "Unsupported channels in " << (chMask & ~MAXIMUM_CHANNEL_MASK);
-        return false;
+    if (channelMask.getTag() == AudioChannelLayout::layoutMask) {
+        int chMask = channelMask.get<AudioChannelLayout::layoutMask>();
+        // check against unsupported channels (up to FCC_26)
+        constexpr uint32_t MAXIMUM_CHANNEL_MASK = AudioChannelLayout::LAYOUT_22POINT2 |
+                                                  AudioChannelLayout::CHANNEL_FRONT_WIDE_LEFT |
+                                                  AudioChannelLayout::CHANNEL_FRONT_WIDE_RIGHT;
+        if (chMask & ~MAXIMUM_CHANNEL_MASK) {
+            LOG(ERROR) << "Unsupported channels in " << (chMask & ~MAXIMUM_CHANNEL_MASK);
+            return false;
+        }
+        return true;
+    } else if (channelMask.getTag() == AudioChannelLayout::acnMask) {
+        auto legacyMask = ::aidl::android::aidl2legacy_AudioChannelLayout_audio_channel_mask_t(
+                channelMask, false /* isInput */);
+        if (!legacyMask.ok()) {
+            LOG(ERROR) << "Invalid ACN channel mask " << channelMask.toString();
+            return false;
+        }
+        return audio_acn_channel_mask_is_supported(legacyMask.value());
     }
-    return true;
+    return false;
 }
 
 inline bool isStereoChannelMask(const AudioChannelLayout& channelMask) {
@@ -51,6 +63,7 @@ inline bool isStereoChannelMask(const AudioChannelLayout& channelMask) {
 
 }  // namespace
 
+// static
 bool DownmixContext::validateCommonConfig(const Parameter::Common& common) {
     const AudioConfig& input = common.input;
     const AudioConfig& output = common.output;
@@ -60,24 +73,38 @@ bool DownmixContext::validateCommonConfig(const Parameter::Common& common) {
         return false;
     }
 
-    if (!isStereoChannelMask(output.base.channelMask)) {
-        LOG(ERROR) << __func__ << ": output should be stereo, not "
+    const bool outputIsStereo = isStereoChannelMask(output.base.channelMask);
+    const bool outputIsAcn = output.base.channelMask.getTag() == AudioChannelLayout::acnMask;
+
+    if (!outputIsStereo && !outputIsAcn) {
+        LOG(ERROR) << __func__ << ": output should be stereo or ACN, not "
                    << output.base.channelMask.toString();
         return false;
     }
-
+    if (outputIsAcn && input.base.channelMask.getTag() != AudioChannelLayout::acnMask) {
+        LOG(ERROR) << __func__
+                   << ": output is ACN but input is not ACN: " << input.base.channelMask.toString();
+        return false;
+    }
+    if (outputIsStereo && input.base.channelMask.getTag() == AudioChannelLayout::acnMask) {
+        LOG(ERROR) << __func__ << ": ACN to Stereo downmix not supported yet";
+        return false;
+    }
     if (!isChannelMaskValid(input.base.channelMask)) {
         LOG(ERROR) << __func__ << ": invalid input channel, " << input.base.channelMask.toString();
         return false;
     }
-
+    if (outputIsAcn && !isChannelMaskValid(output.base.channelMask)) {
+        LOG(ERROR) << __func__ << ": invalid output channel, "
+                   << output.base.channelMask.toString();
+        return false;
+    }
     return true;
 }
 
 DownmixContext::DownmixContext(int statusDepth, const Parameter::Common& common)
     : EffectContext(statusDepth, common) {
     mState = DOWNMIX_STATE_UNINITIALIZED;
-    init_params(common);
 }
 
 DownmixContext::~DownmixContext() {
@@ -100,6 +127,45 @@ RetCode DownmixContext::disable() {
     return RetCode::SUCCESS;
 }
 
+RetCode DownmixContext::setCommon(const Parameter::Common& common) {
+    if (!validateCommonConfig(common)) {
+        return RetCode::ERROR_ILLEGAL_PARAMETER;
+    }
+    if (auto ret = EffectContext::setCommon(common); ret != RetCode::SUCCESS) {
+        return ret;
+    }
+
+    auto aidlInputMask = common.input.base.channelMask;
+    auto aidlOutputMask = common.output.base.channelMask;
+
+    auto legacyInputMask = ::aidl::android::aidl2legacy_AudioChannelLayout_audio_channel_mask_t(
+            aidlInputMask, false /* isInput */);
+    auto legacyOutputMask = ::aidl::android::aidl2legacy_AudioChannelLayout_audio_channel_mask_t(
+            aidlOutputMask, false /* isInput */);
+
+    if (!legacyInputMask.ok() || !legacyOutputMask.ok()) {
+        LOG(ERROR) << __func__ << ": failed to convert channel masks";
+        return RetCode::ERROR_ILLEGAL_PARAMETER;
+    }
+
+    mChannelMix = ::android::audio_utils::channels::IChannelMix::create(legacyOutputMask.value());
+    if (!mChannelMix) {
+        LOG(ERROR) << __func__ << ": failed to create ChannelMix for output "
+                   << aidlOutputMask.toString();
+        return RetCode::ERROR_ILLEGAL_PARAMETER;
+    }
+
+    if (!mChannelMix->setInputChannelMask(legacyInputMask.value())) {
+        LOG(ERROR) << __func__ << ": failed to set input channel mask " << aidlInputMask.toString();
+        return RetCode::ERROR_ILLEGAL_PARAMETER;
+    }
+
+    mChMask = aidlInputMask;
+    mState = DOWNMIX_STATE_INITIALIZED;
+
+    return RetCode::SUCCESS;
+}
+
 IEffect::Status DownmixContext::downmixProcess(float* in, float* out, int samples) {
     IEffect::Status status = {EX_ILLEGAL_ARGUMENT, 0, 0};
 
@@ -117,44 +183,45 @@ IEffect::Status DownmixContext::downmixProcess(float* in, float* out, int sample
         return status;
     }
 
-    bool accumulate = false;
-    int frames = samples * sizeof(float) / getInputFrameSize();
-    if (mType == Downmix::Type::STRIP) {
-        while (frames) {
-            if (accumulate) {
-                out[0] = std::clamp(out[0] + in[0], -1.f, 1.f);
-                out[1] = std::clamp(out[1] + in[1], -1.f, 1.f);
-            } else {
-                out[0] = in[0];
-                out[1] = in[1];
+    const int frames = samples * sizeof(float) / getInputFrameSize();
+    const bool inPlaceUpmix = (in == out) && (mInputChannelCount < mOutputChannelCount);
+
+    const bool isAcn = mChMask.getTag() == AudioChannelLayout::acnMask;
+    if (mType == Downmix::Type::STRIP && !isAcn) {
+        if (inPlaceUpmix) {
+            int activeFrames = frames;
+            size_t copyOrStripChannels = std::min(mInputChannelCount, mOutputChannelCount);
+            in += (frames - 1) * mInputChannelCount;
+            out += (frames - 1) * mOutputChannelCount;
+            while (activeFrames) {
+                for (size_t i = mOutputChannelCount; i > 0; --i) {
+                    size_t idx = i - 1;
+                    out[idx] = (idx < copyOrStripChannels) ? in[idx] : 0.f;
+                }
+                in -= mInputChannelCount;
+                out -= mOutputChannelCount;
+                activeFrames--;
             }
-            in += mInputChannelCount;
-            out += 2;
-            frames--;
+        } else {
+            int activeFrames = frames;
+            size_t copyOrStripChannels = std::min(mInputChannelCount, mOutputChannelCount);
+            while (activeFrames) {
+                for (size_t i = 0; i < mOutputChannelCount; ++i) {
+                    out[i] = (i < copyOrStripChannels) ? in[i] : 0.f;
+                }
+                in += mInputChannelCount;
+                out += mOutputChannelCount;
+                activeFrames--;
+            }
         }
     } else {
-        int chMask = mChMask.get<AudioChannelLayout::layoutMask>();
-        if (!mChannelMix.process(in, out, frames, accumulate, (audio_channel_mask_t)chMask)) {
-            LOG(ERROR) << "Multichannel configuration " << mChMask.toString()
-                       << " is not supported";
+        if (!mChannelMix->process(in, out, frames, false /* accumulate */)) {
+            LOG(ERROR) << "ChannelMix process failed";
             return status;
         }
     }
-    int producedSamples = (samples / mInputChannelCount) << 1;
+    int producedSamples = frames * mOutputChannelCount;
     return {STATUS_OK, samples, producedSamples};
-}
-
-void DownmixContext::init_params(const Parameter::Common& common) {
-    // when configuring the effect, do not allow a blank or unsupported channel mask
-    AudioChannelLayout channelMask = common.input.base.channelMask;
-    if (!isChannelMaskValid(channelMask)) {
-        LOG(ERROR) << "Downmix_Configure error: input channel mask " << channelMask.toString()
-                   << " not supported";
-    } else {
-        mType = Downmix::Type::FOLD;
-        mChMask = channelMask;
-        mState = DOWNMIX_STATE_INITIALIZED;
-    }
 }
 
 }  // namespace aidl::android::hardware::audio::effect
