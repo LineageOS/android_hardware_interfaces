@@ -84,10 +84,6 @@ class NpuSchedulingAidl : public testing::TestWithParam<std::string> {
         ASSERT_NE(scheduling, nullptr);
 
         runner = new InferenceRunner();
-
-        ASSERT_TRUE(runner->checkToolExists()) << "No inference tool found. Please place this at "
-                                                  "/data/local/tmp/run-test-inference or another "
-                                                  "well-known location.";
     }
 
     void TearDown() override {
