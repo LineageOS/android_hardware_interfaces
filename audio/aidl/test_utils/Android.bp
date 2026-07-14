@@ -11,8 +11,8 @@ package {
 cc_library_static {
     name: "libaudioaidltestutils",
     defaults: [
-        "latest_android_media_audio_common_types_ndk_static",
-        "latest_android_hardware_audio_core_ndk_static",
+        "system_android_media_audio_common_types_ndk_static",
+        "system_android_hardware_audio_core_ndk_static",
     ],
     header_libs: [
         "libaudioaidl_headers",

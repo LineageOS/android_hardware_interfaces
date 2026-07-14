@@ -17,7 +17,7 @@ vibrator_example_impl_libs = [
     "android.hardware.vibrator-V5-ndk",
     "android.hardware.common-V2-ndk",
     "android.hardware.common.fmq-V1-ndk",
-    "android.media.audio.common.types-V5-ndk",
+    "android.media.audio.common.types-V6-ndk",
 ]
 
 cc_library_static {

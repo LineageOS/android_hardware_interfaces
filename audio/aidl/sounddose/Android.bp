@@ -23,6 +23,11 @@ package {
     default_applicable_licenses: ["hardware_interfaces_license"],
 }
 
+soong_config_module_type_import {
+    from: "system/hardware/interfaces/media/Android.bp",
+    module_types: ["vendor_audio_hal_version_defaults"],
+}
+
 aidl_interface {
     name: "android.hardware.audio.sounddose",
     host_supported: true,
@@ -61,10 +66,11 @@ aidl_interface {
             imports: ["android.hardware.audio.core.sounddose-V4"],
         },
 
-        // IMPORTANT: Update latest_android_hardware_audio_sounddose every time you
-        // add the latest frozen version to versions_with_info
+        // IMPORTANT: Update system_android_hardware_audio_sounddose and
+        // add entries into 'vendor_audio_hal_version_defaults' every time
+        // you add the latest frozen version to versions_with_info
     ],
-    frozen: true,
+    frozen: false,
 }
 
 // DEPRECATED: Do not use directly. Will not be updated.
@@ -72,7 +78,8 @@ aidl_interface {
 // or latest_android_hardware_audio_sounddose_... defaults for vendor modules instead.
 latest_android_hardware_audio_sounddose = "android.hardware.audio.sounddose-V4"
 // Note: This should always be one version ahead of the last frozen version
-system_android_hardware_audio_sounddose = "android.hardware.audio.sounddose-V4"
+system_android_hardware_audio_sounddose = "android.hardware.audio.sounddose-V5"
+system_android_hardware_audio_sounddose_symbol = "ANDROID_HARDWARE_AUDIO_SOUNDDOSE_V5"
 
 // Modules that depend on android.hardware.audio.sounddose directly can include
 // the following cc_defaults to avoid explicitly managing dependency versions
@@ -91,16 +98,42 @@ cc_defaults {
     ],
 }
 
-cc_defaults {
+vendor_audio_hal_version_defaults {
     name: "latest_android_hardware_audio_sounddose_ndk_shared",
-    shared_libs: [
-        latest_android_hardware_audio_sounddose + "-ndk",
-    ],
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                shared_libs: [system_android_hardware_audio_sounddose + "-ndk"],
+                cflags: ["-D" + system_android_hardware_audio_sounddose_symbol],
+            },
+            FCM_202704: {
+                shared_libs: ["android.hardware.audio.sounddose-V5-ndk"],
+                cflags: ["-DANDROID_HARDWARE_AUDIO_SOUNDDOSE_V5"],
+            },
+            conditions_default: {
+                shared_libs: ["android.hardware.audio.sounddose-V4-ndk"],
+                cflags: ["-DANDROID_HARDWARE_AUDIO_SOUNDDOSE_V4"],
+            },
+        },
+    },
 }
 
-cc_defaults {
+vendor_audio_hal_version_defaults {
     name: "latest_android_hardware_audio_sounddose_ndk_static",
-    static_libs: [
-        latest_android_hardware_audio_sounddose + "-ndk",
-    ],
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                static_libs: [system_android_hardware_audio_sounddose + "-ndk"],
+                cflags: ["-D" + system_android_hardware_audio_sounddose_symbol],
+            },
+            FCM_202704: {
+                static_libs: ["android.hardware.audio.sounddose-V5-ndk"],
+                cflags: ["-DANDROID_HARDWARE_AUDIO_SOUNDDOSE_V5"],
+            },
+            conditions_default: {
+                static_libs: ["android.hardware.audio.sounddose-V4-ndk"],
+                cflags: ["-DANDROID_HARDWARE_AUDIO_SOUNDDOSE_V4"],
+            },
+        },
+    },
 }

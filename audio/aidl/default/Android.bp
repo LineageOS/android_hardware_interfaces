@@ -141,18 +141,13 @@ cc_library {
     }),
 }
 
-cc_library {
-    name: "libeffectconfig",
+cc_defaults {
+    name: "libeffectconfig_defaults",
     srcs: [
         "EffectConfig.cpp",
     ],
-    defaults: [
-        "latest_android_hardware_audio_effect_ndk_shared",
-        "latest_android_media_audio_common_types_ndk_shared",
-    ],
     shared_libs: [
         "libaudioutils",
-        "libaudio_aidl_conversion_common_ndk",
         "libbase",
         "libbinder_ndk",
         "liblog",
@@ -176,8 +171,6 @@ cc_library {
         "-Werror",
         "-DBACKEND_NDK",
     ],
-    vendor: true,
-    host_supported: true,
     target: {
         android: {
             shared_libs: [
@@ -185,6 +178,32 @@ cc_library {
             ],
         },
     },
+}
+
+cc_library {
+    name: "libeffectconfig",
+    defaults: [
+        "libeffectconfig_defaults",
+        "latest_android_hardware_audio_effect_ndk_shared",
+        "latest_android_media_audio_common_types_ndk_shared",
+    ],
+    shared_libs: [
+        "libaudio_aidl_conversion_common_ndk",
+    ],
+    vendor: true,
+}
+
+cc_library {
+    name: "libeffectconfig_system",
+    defaults: [
+        "libeffectconfig_defaults",
+        "system_android_hardware_audio_effect_ndk_shared",
+        "system_android_media_audio_common_types_ndk_shared",
+    ],
+    shared_libs: [
+        "libaudio_aidl_conversion_common_ndk_system",
+    ],
+    host_supported: true,
 }
 
 cc_binary {
@@ -221,13 +240,12 @@ cc_binary {
 
 cc_test {
     name: "audio_policy_config_xml_converter_tests",
-    vendor_available: true,
     defaults: [
-        "latest_android_media_audio_common_types_ndk_static",
-        "latest_android_hardware_audio_core_ndk_static",
+        "system_android_media_audio_common_types_ndk_static",
+        "system_android_hardware_audio_core_ndk_static",
     ],
     shared_libs: [
-        "libaudio_aidl_conversion_common_ndk",
+        "libaudio_aidl_conversion_common_ndk_system",
         "libaudioaidlcommon",
         "libaudioutils",
         "libbase",
@@ -268,17 +286,16 @@ cc_test {
 
 cc_test {
     name: "audio_alsa_utils_tests",
-    vendor_available: true,
     defaults: [
-        "latest_android_media_audio_common_types_ndk_static",
-        "latest_android_hardware_audio_core_ndk_static",
+        "system_android_media_audio_common_types_ndk_static",
+        "system_android_hardware_audio_core_ndk_static",
     ],
     static_libs: [
         "libalsautilsv2",
         "libtinyalsav2",
     ],
     shared_libs: [
-        "libaudio_aidl_conversion_common_ndk",
+        "libaudio_aidl_conversion_common_ndk_system",
         "libaudioaidlcommon",
         "libaudioutils",
         "libbase",
@@ -310,18 +327,18 @@ cc_test {
 cc_test {
     name: "audio_module_bluetooth_tests",
     defaults: [
-        "latest_android_hardware_audio_common_ndk_static",
-        "latest_android_hardware_audio_core_ndk_static",
-        "latest_android_hardware_audio_core_sounddose_ndk_static",
-        "latest_android_hardware_audio_effect_ndk_static",
-        "latest_android_hardware_bluetooth_audio_ndk_static",
-        "latest_android_media_audio_common_types_ndk_static",
-        "latest_android_media_audio_eraser_types_ndk_static",
+        "system_android_hardware_audio_common_ndk_static",
+        "system_android_hardware_audio_core_ndk_static",
+        "system_android_hardware_audio_core_sounddose_ndk_static",
+        "system_android_hardware_audio_effect_ndk_static",
+        "system_android_hardware_bluetooth_audio_ndk_static",
+        "system_android_media_audio_common_types_ndk_static",
+        "system_android_media_audio_eraser_types_ndk_static",
     ],
     shared_libs: [
         "android.hardware.common-V2-ndk",
         "android.hardware.common.fmq-V1-ndk",
-        "libaudio_aidl_conversion_common_ndk",
+        "libaudio_aidl_conversion_common_ndk_system",
         "libaudioaidlcommon",
         "libaudioutils",
         "libbase",
@@ -400,24 +417,17 @@ cc_defaults {
     ],
 }
 
-cc_library_static {
-    name: "libaudioeffectaidlcommon",
+cc_defaults {
+    name: "libaudioeffectaidlcommon_common_defaults",
     srcs: [
         "EffectContext.cpp",
         "EffectImpl.cpp",
         "EffectThread.cpp",
     ],
-    defaults: [
-        "latest_android_media_audio_common_types_ndk_shared",
-        "latest_android_hardware_audio_effect_ndk_shared",
-    ],
     shared_libs: [
         "libaudioaidlcommon",
         "libaudioutils",
         "libfmq",
-    ],
-    static_libs: [
-        "libaudioaidlranges",
     ],
     header_libs: [
         "libaudioaidl_headers",
@@ -430,8 +440,32 @@ cc_library_static {
         "-DBACKEND_NDK",
     ],
     export_include_dirs: ["include"],
-    host_supported: true,
+}
+
+cc_library_static {
+    name: "libaudioeffectaidlcommon",
+    defaults: [
+        "libaudioeffectaidlcommon_common_defaults",
+        "latest_android_media_audio_common_types_ndk_shared",
+        "latest_android_hardware_audio_effect_ndk_shared",
+    ],
+    static_libs: [
+        "libaudioaidlranges",
+    ],
     vendor: true,
+}
+
+cc_library_static {
+    name: "libaudioeffectaidlcommon_system",
+    host_supported: true,
+    defaults: [
+        "libaudioeffectaidlcommon_common_defaults",
+        "system_android_media_audio_common_types_ndk_shared",
+        "system_android_hardware_audio_effect_ndk_shared",
+    ],
+    static_libs: [
+        "libaudioaidlranges_system",
+    ],
 }
 
 cc_binary {

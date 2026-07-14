@@ -196,7 +196,8 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyFactoryCsr(
         const cppbor::Array& keysToSign, const std::vector<uint8_t>& csr,
         const RpcHardwareInfo& info, const std::string& instanceName,
         const std::vector<uint8_t>& challenge, bool strict = false, bool allowDegenerate = true,
-        bool requireUdsCerts = false);
+        bool requireUdsCerts = false,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors = {});
 
 /**
  * Verify the CSR as if the device is a final production sample.

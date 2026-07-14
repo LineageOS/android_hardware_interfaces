@@ -774,7 +774,8 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyCsr(
         const cppbor::Array& keysToSign, const std::vector<uint8_t>& encodedCsr,
         const RpcHardwareInfo& rpcHardwareInfo, const std::string& instanceName,
         const std::vector<uint8_t>& challenge, bool isFactory, bool allowAnyMode = false,
-        bool allowDegenerate = true, bool requireUdsCerts = false) {
+        bool allowDegenerate = true, bool requireUdsCerts = false,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors = {}) {
     if (rpcHardwareInfo.versionNumber != 3) {
         return "Remotely provisioned component version (" +
                std::to_string(rpcHardwareInfo.versionNumber) +
@@ -789,7 +790,7 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyCsr(
     allowAnyMode = maybeOverrideAllowAnyMode(allowAnyMode);
 
     auto csr = hwtrust::Csr::validate(encodedCsr, *diceChainKind, isFactory, allowAnyMode,
-                                      deviceSuffix(instanceName));
+                                      deviceSuffix(instanceName), udsTrustAnchors);
 
     if (!csr.has_value()) {
         return csr.error().message();
@@ -845,16 +846,14 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyCsr(
     return std::unique_ptr<cppbor::Array>(csrPayloadDecoded.release()->asArray());
 }
 
-ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyFactoryCsr(const cppbor::Array& keysToSign,
-                                                          const std::vector<uint8_t>& csr,
-                                                          const RpcHardwareInfo& rpcHardwareInfo,
-                                                          const std::string& instanceName,
-                                                          const std::vector<uint8_t>& challenge,
-                                                          bool strict, bool allowDegenerate,
-                                                          bool requireUdsCerts) {
+ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyFactoryCsr(
+        const cppbor::Array& keysToSign, const std::vector<uint8_t>& csr,
+        const RpcHardwareInfo& rpcHardwareInfo, const std::string& instanceName,
+        const std::vector<uint8_t>& challenge, bool strict, bool allowDegenerate,
+        bool requireUdsCerts, const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
     bool isFactory = !strict;
     return verifyCsr(keysToSign, csr, rpcHardwareInfo, instanceName, challenge, isFactory,
-                     /*allowAnyMode=*/false, allowDegenerate, requireUdsCerts);
+                     /*allowAnyMode=*/false, allowDegenerate, requireUdsCerts, udsTrustAnchors);
 }
 
 ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyProductionCsr(const cppbor::Array& keysToSign,
