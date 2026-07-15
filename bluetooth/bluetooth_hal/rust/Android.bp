@@ -19,6 +19,7 @@ rust_defaults {
     proc_macros: ["libbluetooth_hal_macros"],
     rustlibs: [
         "libnum_enum",
+        "libfutures",
         "libthiserror",
         "liblog_rust",
         "libnix",

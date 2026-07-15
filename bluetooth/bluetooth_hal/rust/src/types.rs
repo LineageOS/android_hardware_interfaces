@@ -293,23 +293,6 @@ pub mod thread {
         "/data/vendor/bluetooth/thread_dispatcher_socket";
 }
 
-pub mod transport {
-    use crate::hal_enum;
-
-    pub const MAX_TRANSPORT_TYPES: i32 = 1000;
-
-    #[hal_enum(i32)]
-    #[derive(Default)]
-    pub enum TransportType {
-        Default = 0,
-        UartH4 = 1,
-        VendorStart = 100,
-        VendorEnd = 199, // Reserve types from 100 to 199 for vendors.
-        #[default]
-        Unknown = 1000,
-    }
-}
-
 pub mod power {
     use crate::hal_enum;
 
