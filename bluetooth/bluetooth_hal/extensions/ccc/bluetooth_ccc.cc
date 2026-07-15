@@ -120,7 +120,7 @@ class BluetoothCccDeathRecipient {
 class BluetoothCccHandlerCallbackImpl : public BluetoothCccHandlerCallback {
   public:
     explicit BluetoothCccHandlerCallbackImpl(
-            const std::shared_ptr<IBluetoothCccCallback>& bluetooth_ccc_callback,
+            const std::shared_ptr<IBluetoothCccCallback> bluetooth_ccc_callback,
             const BluetoothAddress& address, const std::vector<CccLmpEventId>& lmp_event_ids,
             const std::shared_ptr<BluetoothCccDeathRecipient> death_recipient)
         : BluetoothCccHandlerCallback(address, lmp_event_ids),
@@ -151,7 +151,7 @@ class BluetoothCccHandlerCallbackImpl : public BluetoothCccHandlerCallback {
     }
 
   private:
-    const std::shared_ptr<IBluetoothCccCallback>& bluetooth_ccc_callback_;
+    const std::shared_ptr<IBluetoothCccCallback> bluetooth_ccc_callback_;
     const std::shared_ptr<BluetoothCccDeathRecipient> death_recipient_;
 };
 
