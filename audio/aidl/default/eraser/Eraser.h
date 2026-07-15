@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2024 The Android Open Source Project
+ * Copyright (C) 2025 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,38 +16,26 @@
 
 #pragma once
 
-#include "effect-impl/EffectContext.h"
-#include "effect-impl/EffectImpl.h"
+#include <string>
+#include <vector>
 
 #include <fmq/AidlMessageQueue.h>
 
-#include <unordered_map>
-#include <vector>
+#include "effect-impl/EffectContext.h"
+#include "effect-impl/EffectImpl.h"
+
+#include "EraserContext.h"
 
 namespace aidl::android::hardware::audio::effect {
 
-class EraserSwContext final : public EffectContext {
+class EraserImpl final : public EffectImpl {
   public:
-    EraserSwContext(int statusDepth, const Parameter::Common& common);
-    ~EraserSwContext() final;
+    ~EraserImpl() final;
 
-    template <typename TAG>
-    std::optional<Eraser> getParam(TAG tag);
-    template <typename TAG>
-    ndk::ScopedAStatus setParam(TAG tag, Eraser eraser);
-
-    IEffect::Status process(float* in, float* out, int samples);
-
-  private:
-    std::unordered_map<Eraser::Tag, Eraser> mParamsMap;
-};
-
-class EraserSw final : public EffectImpl {
-  public:
     static const std::string kEffectName;
-    static const Capability kCapability;
+    using EraserCapability = android::media::audio::eraser::Capability;
+    static const EraserCapability kCapability;
     static const Descriptor kDescriptor;
-    ~EraserSw() final;
 
     ndk::ScopedAStatus getDescriptor(Descriptor* _aidl_return) final;
     ndk::ScopedAStatus setParameterSpecific(const Parameter::Specific& specific)
@@ -63,11 +51,10 @@ class EraserSw final : public EffectImpl {
     IEffect::Status effectProcessImpl(float* in, float* out, int samples)
             REQUIRES(mImplMutex) final;
 
-    ndk::ScopedAStatus command(CommandId command) final;
-    void drainingComplete_l() REQUIRES(mImplMutex);
+    ndk::ScopedAStatus command(CommandId command) final EXCLUDES(mImplMutex);
 
   private:
     static const std::vector<Range::SpatializerRange> kRanges;
-    std::shared_ptr<EraserSwContext> mContext GUARDED_BY(mImplMutex);
+    std::shared_ptr<EraserContext> mContext GUARDED_BY(mImplMutex);
 };
 }  // namespace aidl::android::hardware::audio::effect
