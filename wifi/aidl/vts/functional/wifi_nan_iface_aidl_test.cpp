@@ -112,6 +112,14 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
             GTEST_SKIP() << "Skipping this test since NAN is not mandatory for non-AX device";
         }
 
+        if (::testing::checkSubstringInCommandOutput(
+                    "/system/bin/cmd overlay lookup --user current "
+                    "com.google.android.wifi.resources "
+                    "com.google.android.wifi.resources:bool/config_wifiAwareUseSupplicant",
+                    "true")) {
+            GTEST_SKIP() << "Skipping this test since Wi-Fi Aware uses supplicant";
+        }
+
         ASSERT_TRUE(is_nan_supported);
         stopWifiService(getInstanceName());
 
