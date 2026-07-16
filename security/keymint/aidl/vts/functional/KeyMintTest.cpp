@@ -617,6 +617,16 @@ std::shared_ptr<IRemotelyProvisionedComponent> matching_rp_instance(const std::s
     return nullptr;
 }
 
+vector<uint8_t> CorruptKeyBlob(const vector<uint8_t>& valid_key_blob) {
+    vector<uint8_t> corrupted_blob = valid_key_blob;
+    if (!corrupted_blob.empty()) {
+        // Flip a bit in the middle of the blob to corrupt it generically.
+        // The middle is a good place because it is unlikely to be part of a header.
+        corrupted_blob[corrupted_blob.size() / 2] ^= 0x01;
+    }
+    return corrupted_blob;
+}
+
 }  // namespace
 
 typedef KeyMintAidlTestBase NewKeyGenerationTest;
@@ -8479,6 +8489,55 @@ TEST_P(KeyDeletionTest, DeleteKey) {
                     &begin_out_params));
     AbortIfNeeded();
     key_blob_ = AidlBuf();
+}
+
+/**
+ * KeyDeletionTest.DeleteKeyForgery
+ *
+ * This test checks that attempting to delete a key using a forged key blob which fails decryption
+ * does not delete the secure deletion slot.
+ */
+TEST_P(KeyDeletionTest, DeleteKeyForgery) {
+    auto error = GenerateKey(AuthorizationSetBuilder()
+                                     .RsaSigningKey(2048, 65537)
+                                     .Digest(Digest::NONE)
+                                     .Padding(PaddingMode::NONE)
+                                     .Authorization(TAG_NO_AUTH_REQUIRED)
+                                     .Authorization(TAG_ROLLBACK_RESISTANCE)
+                                     .SetDefaultValidity());
+    if (error == ErrorCode::ROLLBACK_RESISTANCE_UNAVAILABLE) {
+        GTEST_SKIP() << "Rollback resistance not supported";
+    }
+    ASSERT_EQ(ErrorCode::OK, error);
+    AuthorizationSet hardwareEnforced(SecLevelAuthorizations());
+    ASSERT_TRUE(hardwareEnforced.Contains(TAG_ROLLBACK_RESISTANCE));
+
+    // Corrupt the keyblob
+    vector<uint8_t> valid_key_blob = key_blob_;
+    vector<uint8_t> forged_key_blob = CorruptKeyBlob(valid_key_blob);
+    ASSERT_FALSE(forged_key_blob.empty());
+
+    // Attempt to delete using the corrupt keyblob.
+    // The TA should reject this and not delete the slot.
+    // Note: The deleteKey spec requires it to always return OK even if the keyblob
+    // is invalid, decryption fails, or the key is not found.
+    EXPECT_EQ(ErrorCode::OK, DeleteKey(&forged_key_blob, /* keep_key_blob */ false));
+
+    // Verify the original key is still usable (slot was not deleted)
+    AuthorizationSet begin_out_params;
+    EXPECT_EQ(ErrorCode::OK,
+              Begin(KeyPurpose::SIGN, valid_key_blob,
+                    AuthorizationSetBuilder().Digest(Digest::NONE).Padding(PaddingMode::NONE),
+                    &begin_out_params));
+    AbortIfNeeded();
+
+    // Delete with valid blob and verify it's unusable
+    EXPECT_EQ(ErrorCode::OK, DeleteKey(&valid_key_blob, /* keep_key_blob */ true));
+    EXPECT_EQ(ErrorCode::INVALID_KEY_BLOB,
+              Begin(KeyPurpose::SIGN, valid_key_blob,
+                    AuthorizationSetBuilder().Digest(Digest::NONE).Padding(PaddingMode::NONE),
+                    &begin_out_params));
+    AbortIfNeeded();
 }
 
 /**
