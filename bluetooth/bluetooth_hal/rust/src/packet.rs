@@ -15,7 +15,7 @@
  */
 
 use crate::BluetoothAddress;
-use crate::types::transport::TransportType;
+use crate::transport::TransportType;
 use crate::types::{
     BleMetaEventSubCode, CommandOpCode, EventCode, EventResultCode, GoogleEventSubCode,
     HciConstants, HciPacketType, PacketDestination, PacketSource,
