@@ -995,19 +995,6 @@ ndk::ScopedAStatus WifiChip::removeIfaceInstanceFromBridgedApIfaceInternal(
     return ndk::ScopedAStatus::ok();
 }
 
-// Returns true if the device is identified as a desktop (PC type).
-bool isDesktopDevice() {
-    std::array<char, PROPERTY_VALUE_MAX> buffer;
-    if (property_get("ro.build.characteristics", buffer.data(), nullptr) > 0) {
-        std::string characteristics = buffer.data();
-        if (characteristics.find("desktop") != std::string::npos) {
-            LOG(INFO) << "Device identified as PC type via ro.build.characteristics.";
-            return true;
-        }
-    }
-    return false;
-}
-
 std::pair<std::shared_ptr<IWifiNanIface>, ndk::ScopedAStatus> WifiChip::createNanIfaceInternal() {
     if (!canCurrentModeSupportConcurrencyTypeWithCurrentTypes(IfaceConcurrencyType::NAN_IFACE)) {
         return {nullptr, createWifiStatus(WifiStatusCode::ERROR_NOT_AVAILABLE)};
@@ -1015,7 +1002,9 @@ std::pair<std::shared_ptr<IWifiNanIface>, ndk::ScopedAStatus> WifiChip::createNa
     bool is_dedicated_iface = true;
     std::shared_ptr<WifiNanIface> iface;
     std::string ifname = getPredefinedNanIfaceName();
-    if (isDesktopDevice()) {
+    bool use_supplicant = property_get_bool("wifi.aware.use_supplicant", false);
+    LOG(INFO) << "Using Aware supplicant solution: " << (use_supplicant ? "true" : "false");
+    if (use_supplicant) {
         if (ifname.empty()) {
             return {nullptr, createWifiStatus(WifiStatusCode::ERROR_UNKNOWN)};
         }
