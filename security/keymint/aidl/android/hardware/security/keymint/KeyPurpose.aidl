@@ -29,7 +29,7 @@ enum KeyPurpose {
     /* Usable with RSA, 3DES and AES keys. */
     DECRYPT = 1,
 
-    /* Usable with RSA, EC and HMAC keys. */
+    /* Usable with RSA, EC, Ed25519, ML-DSA, and HMAC keys. */
     SIGN = 2,
 
     /* Usable with HMAC keys. */
@@ -40,14 +40,16 @@ enum KeyPurpose {
     /* Usable with wrapping keys. */
     WRAP_KEY = 5,
 
-    /* Key Agreement, usable with EC keys. */
+    /* Key Agreement, usable with EC and X25519 keys. */
     AGREE_KEY = 6,
 
-    /* Usable as an attestation signing key.  Keys with this purpose must not have any other
-     * purpose; if they do, key generation/import must be rejected with
-     * ErrorCode::INCOMPATIBLE_PURPOSE. (Rationale: If key also included KeyPurpose::SIGN, then
-     * it could be used to sign arbitrary data, including any tbsCertificate, and so an
-     * attestation produced by the key would have no security properties.)
+    /* Usable as an attestation signing key with RSA, EC, Ed25519, and ML-DSA
+     * keys. Keys with this purpose must not have any other purpose; if they
+     * do, key generation/import must be rejected with
+     * ErrorCode::INCOMPATIBLE_PURPOSE. Rationale: If key also included
+     * KeyPurpose::SIGN, then it could be used to sign arbitrary data,
+     * including any tbsCertificate, and so an attestation produced by the key
+     * would have no security properties.
      */
     ATTEST_KEY = 7,
 }
