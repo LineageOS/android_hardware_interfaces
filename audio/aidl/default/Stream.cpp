@@ -169,6 +169,19 @@ std::string StreamWorkerCommonLogic::init() {
 void StreamWorkerCommonLogic::onBufferStateChange(size_t /*bufferFramesLeft*/) {}
 void StreamWorkerCommonLogic::onClipStateChange(size_t /*clipFramesLeft*/, bool /*hasNextClip*/) {}
 
+void StreamWorkerCommonLogic::maybeDelayTransitionFrom(StreamDescriptor::State transientState) {
+    if (mState == transientState && mTransientStateDelayMs.count() != 0) {
+        if (auto stateDurationMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - mTransientStateStart);
+            stateDurationMs < mTransientStateDelayMs) {
+            const auto delayMs = mTransientStateDelayMs - stateDurationMs;
+            LOG(DEBUG) << __func__ << ": delaying on thread " << getTid() << " for transient state "
+                       << toString(transientState) << " by " << delayMs.count() << "ms";
+            std::this_thread::sleep_for(delayMs);
+        }
+    }
+}
+
 StreamWorkerCommonLogic::Status StreamWorkerCommonLogic::maybeShutdownWorker() {
     if (mDriver->isWorkerStopIssued()) {
         mDriver->shutdown();
@@ -241,10 +254,10 @@ void StreamWorkerCommonLogic::switchFromTransientState(StreamDescriptor::State s
         if (auto stateDurationMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - mTransientStateStart);
             stateDurationMs < mTransientStateDelayMs) {
-            const auto delayMs = mTransientStateDelayMs - stateDurationMs;
-            LOG(DEBUG) << __func__ << ": inducing transient state delay when switching from "
-                       << toString(mState) << " to " << toString(state) << " of " << delayMs;
-            std::this_thread::sleep_for(delayMs);
+            LOG(WARNING) << __func__ << ": transient state delay of "
+                         << mTransientStateDelayMs.count() << "ms was not respected, only "
+                         << stateDurationMs.count() << "ms passed. State transition to "
+                         << toString(state) << " happened anyway.";
         }
     }
     mState = state;
@@ -470,6 +483,7 @@ using StreamOutWorkerLogicCall =
         ::android::hardware::audio::common::PostponedMethodCall<StreamOutWorkerLogic>;
 
 void StreamOutWorkerLogic::onBufferStateChange(size_t bufferFramesLeft) {
+    maybeDelayTransitionFrom(StreamDescriptor::State::TRANSFERRING);
     // It is assumed that all 'on...StateChange' callbacks originate from the same thread,
     // thus it is impossible to get one callback while processing another.
     if (!mCallTasks.tryObtainOrPush(StreamOutWorkerLogicCall::create(
@@ -504,6 +518,7 @@ void StreamOutWorkerLogic::onBufferStateChangeImpl(size_t bufferFramesLeft) {
 }
 
 void StreamOutWorkerLogic::onClipStateChange(size_t clipFramesLeft, bool hasNextClip) {
+    maybeDelayTransitionFrom(StreamDescriptor::State::DRAINING);
     if (!mCallTasks.tryObtainOrPush(
                 StreamOutWorkerLogicCall::create(this, &StreamOutWorkerLogic::onClipStateChangeImpl,
                                                  (size_t)clipFramesLeft, (bool)hasNextClip))) {
