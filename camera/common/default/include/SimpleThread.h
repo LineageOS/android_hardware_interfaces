@@ -17,6 +17,7 @@
 #ifndef HARDWARE_INTERFACES_CAMERA_COMMON_SIMPLETHREAD_H_
 #define HARDWARE_INTERFACES_CAMERA_COMMON_SIMPLETHREAD_H_
 
+#include <atomic>
 #include <thread>
 
 namespace android {
