@@ -32,7 +32,7 @@ use std::path::Path;
 use std::sync::Arc;
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinSet;
 const BUF_SIZE: usize = 1024;
 const NCI_HEADER_SIZE: usize = 3;
@@ -115,7 +115,7 @@ impl NfcServiceStatus {
 pub struct NfcService {
     _tasks: JoinSet<()>,
     status: Arc<Mutex<NfcServiceStatus>>,
-    writer: Arc<Mutex<File>>,
+    tx: mpsc::Sender<Vec<u8>>,
     config: Arc<Mutex<NfcHalConfig>>,
 }
 
@@ -152,7 +152,16 @@ impl NfcService {
         let mut tasks = JoinSet::new();
         let status = Arc::new(Mutex::new(NfcServiceStatus { session: Default::default() }));
         let status_clone = status.clone();
-        let writer = Arc::new(Mutex::new(writer));
+        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(100);
+        let mut writer_file = writer;
+        tasks.spawn(async move {
+            while let Some(data) = rx.recv().await {
+                if let Err(e) = writer_file.write_all(&data).await {
+                    error!("Failed to write to device: {e}");
+                    break;
+                }
+            }
+        });
 
         // Keep this task running forever to prevent packet loss. read_exact() may partially read
         // packets and dropped if cancelled.
@@ -189,7 +198,7 @@ impl NfcService {
             }
         });
 
-        NfcService { _tasks: tasks, status, writer, config: Default::default() }
+        NfcService { _tasks: tasks, status, tx, config: Default::default() }
     }
 }
 
@@ -316,15 +325,14 @@ impl INfcAsyncServer for NfcService {
             let status = self.status.lock().await;
             status.ensure_opened()?;
         }
-        let mut writer = self.writer.lock().await;
-        match tokio::time::timeout(std::time::Duration::from_millis(500), writer.write_all(data)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                error!("Failed to write to device: {e}");
+        match self.tx.try_send(data.to_vec()) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                error!("Write queue full");
                 return Err(binder::Status::new_service_specific_error(NfcStatus::FAILED.0, None));
             }
-            Err(_) => {
-                error!("Write timeout");
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                error!("Write queue closed (writer task exited)");
                 return Err(binder::Status::new_service_specific_error(NfcStatus::FAILED.0, None));
             }
         }
