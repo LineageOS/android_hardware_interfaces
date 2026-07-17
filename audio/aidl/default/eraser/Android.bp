@@ -24,16 +24,54 @@ package {
     default_applicable_licenses: ["hardware_interfaces_license"],
 }
 
+prebuilt_etc {
+    name: "audio_eraser_classifier_model",
+    src: "models/classifier.tflite",
+    sub_dir: "models",
+    filename: "classifier.tflite",
+    vendor: true,
+}
+
+prebuilt_etc {
+    name: "audio_eraser_separator_model",
+    src: "models/separator.tflite",
+    sub_dir: "models",
+    filename: "separator.tflite",
+    vendor: true,
+}
+
 cc_library_shared {
-    name: "liberasersw",
+    name: "liberaser",
+    srcs: [
+        "Classifier.cpp",
+        "Eraser.cpp",
+        "EraserContext.cpp",
+        "EraserUtils.cpp",
+        "LiteRTInstance.cpp",
+        "Remixer.cpp",
+        "Separator.cpp",
+    ],
     defaults: [
         "aidlaudioeffectservice_defaults",
+        "latest_android_media_audio_eraser_types_ndk_shared",
     ],
-    srcs: [
-        "Eraser.cpp",
+    local_include_dirs: ["."],
+    cflags: [
+        "-Wthread-safety",
     ],
-    relative_install_path: "soundfx",
+    header_libs: [
+        "flatbuffer_headers",
+        "libaudioeffects",
+        "tensorflow_headers",
+    ],
+    shared_libs: [
+        "libtflite",
+    ],
+    static_libs: [
+        "libbase",
+    ],
     visibility: [
         "//hardware/interfaces/audio/aidl/default:__subpackages__",
     ],
+    relative_install_path: "soundfx",
 }

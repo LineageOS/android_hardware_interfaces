@@ -23,7 +23,6 @@
 #include <android-base/logging.h>
 #include <android-base/parseint.h>
 #include <android-base/strings.h>
-#include <android_hardware_usb_flags.h>
 #include <cutils/uevent.h>
 #include <sys/epoll.h>
 #include <sys/timerfd.h>
@@ -36,8 +35,6 @@
 #include <chrono>
 #include <regex>
 #include <thread>
-
-namespace usb_flags = android::hardware::usb::flags;
 
 using android::base::ParseInt;
 using android::base::ReadFileToString;
@@ -762,10 +759,6 @@ bool UsbPowerProfileMonitor::isPowerProfileMonitorFd(int fd) {
  * @param currentPortStatus         The array of PortStatus objects to update
  */
 void UsbPowerProfileMonitor::queryPowerProfileStatus(std::vector<PortStatus>* currentPortStatus) {
-    if (!usb_flags::enable_power_profile_reporting()) {
-        return;
-    }
-
     for (int i = 0; i < currentPortStatus->size(); i++) {
         string portName = (*currentPortStatus)[i].portName;
         if (mUsbPortInfo.find(portName) == mUsbPortInfo.end()) {
