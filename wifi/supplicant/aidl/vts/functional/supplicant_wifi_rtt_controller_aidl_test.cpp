@@ -20,6 +20,7 @@
 #include <aidl/android/hardware/wifi/supplicant/BnSupplicant.h>
 #include <aidl/android/hardware/wifi/supplicant/BnSupplicantWifiRttController.h>
 #include <aidl/android/hardware/wifi/supplicant/BnSupplicantWifiRttControllerEventCallback.h>
+#include <aidl/android/hardware/wifi/supplicant/KeyMgmtMask.h>
 #include <android/binder_manager.h>
 #include <android/binder_status.h>
 #include <binder/IServiceManager.h>
@@ -39,6 +40,11 @@ using aidl::android::hardware::wifi::supplicant::MacAddress;
 using aidl::android::hardware::wifi::supplicant::RttCapabilities;
 using aidl::android::hardware::wifi::supplicant::RttConfig;
 using aidl::android::hardware::wifi::supplicant::RttResult;
+using aidl::android::hardware::wifi::supplicant::RttType;
+using aidl::android::hardware::wifi::supplicant::ProximityRangingConfig;
+using aidl::android::hardware::wifi::supplicant::RttSecureConfig;
+using aidl::android::hardware::wifi::supplicant::PasnConfig;
+using aidl::android::hardware::wifi::supplicant::KeyMgmtMask;
 using android::ProcessState;
 
 class SupplicantWifiRttControllerEventCallback : public BnSupplicantWifiRttControllerEventCallback {
@@ -86,6 +92,10 @@ class SupplicantRttControllerAidlTest : public testing::TestWithParam<std::strin
         ASSERT_NE(sta_iface_, nullptr);
         EXPECT_TRUE(supplicant_->createRttController(getStaIfaceName(), &rtt_controller_).isOk());
         ASSERT_NE(rtt_controller_, nullptr);
+        ASSERT_TRUE(rtt_controller_->getCapabilities(&capabilities_).isOk());
+        if (!capabilities_.prDeviceInfo.has_value()) {
+            GTEST_SKIP() << "Proximity Ranging not supported by driver";
+        }
     }
 
     void TearDown() override {
@@ -98,6 +108,7 @@ class SupplicantRttControllerAidlTest : public testing::TestWithParam<std::strin
     std::shared_ptr<ISupplicantStaIface> sta_iface_;
     std::shared_ptr<ISupplicantWifiRttController> rtt_controller_;
     int interface_version_;
+    RttCapabilities capabilities_;
 };
 
 /*
@@ -156,6 +167,24 @@ TEST_P(SupplicantRttControllerAidlTest, RangeRequest) {
     std::vector<RttConfig> rttConfigs;
     RttConfig config;
     config.addr = {0x01, 0x02, 0x03, 0x04, 0x05, 0x07};
+    config.peer = RttConfig::RttPeerType::STA;
+    config.type = RttType::TWO_SIDED_11MC;
+
+    // Proximity Ranging (PD) configuration
+    ProximityRangingConfig proximityRangingConfig;
+    proximityRangingConfig.rangingServiceRole =
+            ProximityRangingConfig::RangingServiceRole::SEEKER;
+    proximityRangingConfig.discoveryChannelFrequencyMhz = 2412;
+    proximityRangingConfig.continuousRangingIntervalMillis = 500;
+    proximityRangingConfig.continuousRangingSessionTimeMillis = 10000;
+    config.pdConfig = proximityRangingConfig;
+
+    RttSecureConfig secureConfig;
+    PasnConfig pasnConfig;
+    pasnConfig.baseAkm = static_cast<int32_t>(KeyMgmtMask::PASN);
+    secureConfig.pasnConfig = pasnConfig;
+    config.secureConfig = secureConfig;
+
     rttConfigs.push_back(config);
     auto status = rtt_controller_->rangeRequest(cmdId, rttConfigs);
     ASSERT_TRUE(status.isOk());
@@ -166,9 +195,36 @@ TEST_P(SupplicantRttControllerAidlTest, RangeRequest) {
  */
 TEST_P(SupplicantRttControllerAidlTest, RangeCancel) {
     int32_t cmdId = 123;
-    MacAddress peerAddr = {{0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc}};
+    // We must start ranging first to be able to cancel it, otherwise rangeCancel will fail
+    // because current_cmd_id_ won't match.
+    std::vector<RttConfig> rttConfigs;
+    RttConfig config;
+    config.addr = {0x01, 0x02, 0x03, 0x04, 0x05, 0x07};
+    config.peer = RttConfig::RttPeerType::STA;
+    config.type = RttType::TWO_SIDED_11MC;
+
+    // Proximity Ranging (PD) configuration
+    ProximityRangingConfig proximityRangingConfig;
+    proximityRangingConfig.rangingServiceRole =
+            ProximityRangingConfig::RangingServiceRole::SEEKER;
+    proximityRangingConfig.discoveryChannelFrequencyMhz = 2412;
+    proximityRangingConfig.continuousRangingIntervalMillis = 500;
+    proximityRangingConfig.continuousRangingSessionTimeMillis = 10000;
+    config.pdConfig = proximityRangingConfig;
+
+    RttSecureConfig secureConfig;
+    PasnConfig pasnConfig;
+    pasnConfig.baseAkm = static_cast<int32_t>(KeyMgmtMask::PASN);
+    secureConfig.pasnConfig = pasnConfig;
+    config.secureConfig = secureConfig;
+
+    rttConfigs.push_back(config);
+    auto status = rtt_controller_->rangeRequest(cmdId, rttConfigs);
+    ASSERT_TRUE(status.isOk());
+
+    MacAddress peerAddr = {{0x01, 0x02, 0x03, 0x04, 0x05, 0x07}};
     std::vector peerAddrList = {peerAddr};
-    auto status = rtt_controller_->rangeCancel(cmdId, peerAddrList);
+    status = rtt_controller_->rangeCancel(cmdId, peerAddrList);
     ASSERT_TRUE(status.isOk());
 }
 
