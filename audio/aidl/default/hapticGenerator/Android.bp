@@ -24,16 +24,44 @@ package {
     default_applicable_licenses: ["hardware_interfaces_license"],
 }
 
-cc_library_shared {
-    name: "libhapticgeneratorsw",
-    defaults: [
-        "aidlaudioeffectservice_defaults",
-    ],
+cc_defaults {
+    name: "hapticgeneratoraidl_defaults",
     srcs: [
-        "HapticGeneratorSw.cpp",
+        "Processors.cpp",
+    ],
+    shared_libs: [
+        "libaudioutils",
+        "libbase",
+        "liblog",
+        "libutils",
+        "libvibratorutils",
+    ],
+    header_libs: [
+        "libaudioeffects",
+    ],
+    cflags: [
+        "-ffast-math",
+        "-fhonor-infinities",
+        "-fhonor-nans",
     ],
     relative_install_path: "soundfx",
+}
+
+cc_library_shared {
+    name: "libhapticgeneratoraidl",
+    srcs: [
+        "EffectHapticGenerator.cpp",
+        "HapticGeneratorContext.cpp",
+    ],
+    defaults: [
+        "aidlaudioeffectservice_defaults",
+        "hapticgeneratoraidl_defaults",
+    ],
+    cflags: [
+        "-Wthread-safety",
+    ],
     visibility: [
-        "//hardware/interfaces/audio/aidl/default",
+        "//hardware/interfaces/audio/aidl/default:__subpackages__",
+        "//vendor:__subpackages__",
     ],
 }

@@ -24,16 +24,43 @@ package {
     default_applicable_licenses: ["hardware_interfaces_license"],
 }
 
-cc_library_shared {
-    name: "libdynamicsprocessingsw",
-    defaults: [
-        "aidlaudioeffectservice_defaults",
-    ],
+cc_defaults {
+    name: "dynamicsprocessingaidl_defaults",
     srcs: [
-        "DynamicsProcessingSw.cpp",
+        "dsp/DPBase.cpp",
+        "dsp/DPFrequency.cpp",
+    ],
+    shared_libs: [
+        "libaudioutils",
+        "libbase",
+        "liblog",
+        "libutils",
+    ],
+    header_libs: [
+        "libaudioeffects",
+        "libeigen",
+    ],
+    cflags: [
+        "-Wthread-safety",
     ],
     relative_install_path: "soundfx",
+}
+
+cc_library_shared {
+    name: "libdynamicsprocessingaidl",
+    srcs: [
+        "DynamicsProcessing.cpp",
+        "DynamicsProcessingContext.cpp",
+    ],
+    defaults: [
+        "aidlaudioeffectservice_defaults",
+        "dynamicsprocessingaidl_defaults",
+    ],
+    static_libs: [
+        "libaudioaidlranges",
+    ],
     visibility: [
-        "//hardware/interfaces/audio/aidl/default",
+        "//hardware/interfaces/audio/aidl/default:__subpackages__",
+        "//vendor:__subpackages__",
     ],
 }

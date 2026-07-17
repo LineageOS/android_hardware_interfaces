@@ -24,16 +24,41 @@ package {
     default_applicable_licenses: ["hardware_interfaces_license"],
 }
 
+cc_defaults {
+    name: "visualizeraidl_defaults",
+    vendor: true,
+    cflags: [
+        "-DBUILD_FLOAT",
+        "-DSUPPORT_MC",
+    ],
+    shared_libs: [
+        "liblog",
+    ],
+    header_libs: [
+        "libaudioeffects",
+        "libaudioutils_headers",
+    ],
+}
+
 cc_library_shared {
-    name: "libvisualizersw",
+    name: "libvisualizeraidl",
+    srcs: [
+        "Visualizer.cpp",
+        "VisualizerContext.cpp",
+    ],
     defaults: [
         "aidlaudioeffectservice_defaults",
+        "visualizeraidl_defaults",
     ],
-    srcs: [
-        "VisualizerSw.cpp",
+    cflags: [
+        "-Wthread-safety",
+    ],
+    shared_libs: [
+        "libcutils",
     ],
     relative_install_path: "soundfx",
     visibility: [
-        "//hardware/interfaces/audio/aidl/default",
+        "//hardware/interfaces/audio/aidl/default:__subpackages__",
+        "//vendor:__subpackages__",
     ],
 }
