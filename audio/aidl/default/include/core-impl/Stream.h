@@ -293,6 +293,7 @@ class StreamWorkerCommonLogic : public ::android::hardware::audio::common::Strea
     void onBufferStateChange(size_t bufferFramesLeft) override;
     void onClipStateChange(size_t clipFramesLeft, bool hasNextClip) override;
 
+    void maybeDelayTransitionFrom(StreamDescriptor::State transientState);
     Status maybeShutdownWorker();
     void populateReply(StreamDescriptor::Reply* reply, bool isConnected) const;
     void populateReplyWrongState(StreamDescriptor::Reply* reply,
