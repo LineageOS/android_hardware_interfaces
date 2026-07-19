@@ -91,15 +91,21 @@ void GeneratorHub::run() {
         }
         // Wait until event queue is not empty or shutting down flag is set.
         // This would unlock mGeneratorsLock and reacquire later.
-        mCond.wait(lock, [this] { return !mEventQueue.empty() || mShuttingDownFlag.load(); });
+        while (mEventQueue.empty() && !mShuttingDownFlag.load()) {
+            mCond.wait(lock);
+        }
         if (mShuttingDownFlag.load()) {
             break;
         }
 
-        const VhalEvent& curEvent = mEventQueue.top();
-        long currentTime = elapsedRealtimeNano();
-        long waitTime =
-                curEvent.val.timestamp > currentTime ? curEvent.val.timestamp - currentTime : 0;
+        long waitTime = 0;
+        {
+            const VhalEvent& firstEvent = mEventQueue.top();
+            long currentTime = elapsedRealtimeNano();
+            waitTime = firstEvent.val.timestamp > currentTime
+                               ? firstEvent.val.timestamp - currentTime
+                               : 0;
+        }
         if (waitTime != 0) {
             // Wait until the soonest event happen
             if (mCond.wait_for(lock, std::chrono::nanoseconds(waitTime)) !=
@@ -110,6 +116,13 @@ void GeneratorHub::run() {
                 ALOGI("Something happened while waiting");
                 continue;
             }
+        }
+        if (mEventQueue.empty()) {
+            continue;
+        }
+        const VhalEvent& curEvent = mEventQueue.top();
+        if (mGenerators.find(curEvent.generatorId) == mGenerators.end()) {
+            continue;
         }
         // Now it's time to handle current event.
         mOnHalEvent(curEvent.val);

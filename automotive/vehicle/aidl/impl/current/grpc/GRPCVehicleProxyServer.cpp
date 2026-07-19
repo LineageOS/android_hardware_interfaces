@@ -265,8 +265,14 @@ GrpcVehicleProxyServer::GrpcVehicleProxyServer(std::vector<std::string> serverAd
         std::lock_guard lck(mConnectionMutex);
         mValueStreamingConnections.push_back(conn);
     }
-    conn->Wait();
+    conn->Wait(context);
     LOG(ERROR) << __func__ << ": Stream lost, ID : " << conn->ID();
+    {
+        std::lock_guard lck(mConnectionMutex);
+        mValueStreamingConnections.erase(std::remove(mValueStreamingConnections.begin(),
+                                                     mValueStreamingConnections.end(), conn),
+                                         mValueStreamingConnections.end());
+    }
     return ::grpc::Status(::grpc::StatusCode::ABORTED, "Connection lost.");
 }
 
@@ -298,8 +304,15 @@ GrpcVehicleProxyServer::GrpcVehicleProxyServer(std::vector<std::string> serverAd
         std::lock_guard lck(mConnectionMutex);
         mSupportedValuesChangeConnections.push_back(conn);
     }
-    conn->Wait();
+    conn->Wait(context);
     LOG(ERROR) << __func__ << ": Stream lost, ID : " << conn->ID();
+    {
+        std::lock_guard lck(mConnectionMutex);
+        mSupportedValuesChangeConnections.erase(
+                std::remove(mSupportedValuesChangeConnections.begin(),
+                            mSupportedValuesChangeConnections.end(), conn),
+                mSupportedValuesChangeConnections.end());
+    }
     return ::grpc::Status(::grpc::StatusCode::ABORTED, "Connection lost.");
 }
 
@@ -368,14 +381,17 @@ GrpcVehicleProxyServer& GrpcVehicleProxyServer::Start() {
 
 GrpcVehicleProxyServer& GrpcVehicleProxyServer::Shutdown() {
     LOG(INFO) << __func__ << ": Start shutting down GrpcVehicleProxyServer";
-    std::shared_lock read_lock(mConnectionMutex);
-    LOG(INFO) << __func__ << ": Waiting for value stream connection to shutdown";
-    for (auto& conn : mValueStreamingConnections) {
-        conn->Shutdown();
-    }
-    LOG(INFO) << __func__ << ": Waiting for supported values change stream connection to shutdown";
-    for (auto& conn : mSupportedValuesChangeConnections) {
-        conn->Shutdown();
+    {
+        std::shared_lock read_lock(mConnectionMutex);
+        LOG(INFO) << __func__ << ": Waiting for value stream connection to shutdown";
+        for (auto& conn : mValueStreamingConnections) {
+            conn->Shutdown();
+        }
+        LOG(INFO) << __func__
+                  << ": Waiting for supported values change stream connection to shutdown";
+        for (auto& conn : mSupportedValuesChangeConnections) {
+            conn->Shutdown();
+        }
     }
     LOG(INFO) << __func__ << ": Requesting server to shutdown";
     if (mServer) {
@@ -418,9 +434,15 @@ bool GrpcVehicleProxyServer::ConnectionDescriptor<ValueType>::Write(const ValueT
 }
 
 template <typename ValueType>
-void GrpcVehicleProxyServer::ConnectionDescriptor<ValueType>::Wait() {
+void GrpcVehicleProxyServer::ConnectionDescriptor<ValueType>::Wait(::grpc::ServerContext* context) {
     std::unique_lock lck(*mMtx);
-    mCV->wait(lck, [this] { return mShutdownFlag; });
+    while (!mShutdownFlag) {
+        if (context->IsCancelled()) {
+            mShutdownFlag = true;
+            break;
+        }
+        mCV->wait_for(lck, std::chrono::milliseconds(500));
+    }
 }
 
 template <typename ValueType>

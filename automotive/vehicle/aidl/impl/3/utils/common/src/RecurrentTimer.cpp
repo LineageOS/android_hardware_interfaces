@@ -67,6 +67,10 @@ int RecurrentTimer::getCallbackIdLocked(std::shared_ptr<RecurrentTimer::Callback
 
 void RecurrentTimer::registerTimerCallback(int64_t intervalInNanos,
                                            std::shared_ptr<RecurrentTimer::Callback> callback) {
+    if (intervalInNanos <= 0) {
+        ALOGE("Invalid interval: %" PRId64 " ns. Interval must be > 0.", intervalInNanos);
+        return;
+    }
     {
         std::scoped_lock<std::mutex> lockGuard(mLock);
 
