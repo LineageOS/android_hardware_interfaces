@@ -41,6 +41,8 @@ class DownmixContext final : public EffectContext {
     }
     Downmix::Type getDmType() const { return mType; }
 
+    RetCode setCommon(const Parameter::Common& common) override;
+
     RetCode setOutputDevice(
             const std::vector<::aidl::android::media::audio::common::AudioDeviceDescription>&
                     device) override {
@@ -54,13 +56,10 @@ class DownmixContext final : public EffectContext {
     static bool validateCommonConfig(const Parameter::Common& common);
 
   private:
-    DownmixState mState;
-    Downmix::Type mType;
+    DownmixState mState = DOWNMIX_STATE_UNINITIALIZED;
+    Downmix::Type mType = Downmix::Type::FOLD;
     ::aidl::android::media::audio::common::AudioChannelLayout mChMask;
-    ::android::audio_utils::channels::ChannelMix<AUDIO_CHANNEL_OUT_STEREO> mChannelMix;
-
-    // Common Params
-    void init_params(const Parameter::Common& common);
+    std::shared_ptr<::android::audio_utils::channels::IChannelMix> mChannelMix;
 };
 
 }  // namespace aidl::android::hardware::audio::effect

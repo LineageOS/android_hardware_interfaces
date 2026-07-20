@@ -34,26 +34,57 @@ using android::hardware::audio::common::testing::detail::TestExecutionTracer;
 
 // minimal HAL interface version to run downmix data path test
 constexpr int32_t kMinDataTestHalVersion = 2;
+// minimal HAL interface version to run ACN mask test
+constexpr int32_t kMinAcnTestHalVersion = 5;
 
 // Testing for enum values
 static const std::vector<Downmix::Type> kTypeValues = {ndk::enum_range<Downmix::Type>().begin(),
                                                        ndk::enum_range<Downmix::Type>().end()};
 
+// Helper to convert layout mask to AudioChannelLayout
+static inline AudioChannelLayout makeLayout(int32_t layout) {
+    return AudioChannelLayout::make<AudioChannelLayout::layoutMask>(layout);
+}
+
 // Testing for supported layouts from AudioChannelLayout.h
-static const std::vector<int32_t> kLayoutValues = {
-        AudioChannelLayout::LAYOUT_STEREO,        AudioChannelLayout::LAYOUT_2POINT1,
-        AudioChannelLayout::LAYOUT_TRI,           AudioChannelLayout::LAYOUT_TRI_BACK,
-        AudioChannelLayout::LAYOUT_3POINT1,       AudioChannelLayout::LAYOUT_2POINT0POINT2,
-        AudioChannelLayout::LAYOUT_2POINT1POINT2, AudioChannelLayout::LAYOUT_3POINT0POINT2,
-        AudioChannelLayout::LAYOUT_3POINT1POINT2, AudioChannelLayout::LAYOUT_QUAD,
-        AudioChannelLayout::LAYOUT_QUAD_SIDE,     AudioChannelLayout::LAYOUT_SURROUND,
-        AudioChannelLayout::LAYOUT_PENTA,         AudioChannelLayout::LAYOUT_5POINT1,
-        AudioChannelLayout::LAYOUT_5POINT1_SIDE,  AudioChannelLayout::LAYOUT_5POINT1POINT2,
-        AudioChannelLayout::LAYOUT_5POINT1POINT4, AudioChannelLayout::LAYOUT_6POINT1,
-        AudioChannelLayout::LAYOUT_7POINT1,       AudioChannelLayout::LAYOUT_7POINT1POINT2,
-        AudioChannelLayout::LAYOUT_7POINT1POINT4, AudioChannelLayout::LAYOUT_9POINT1POINT4,
-        AudioChannelLayout::LAYOUT_9POINT1POINT6, AudioChannelLayout::LAYOUT_13POINT0,
-        AudioChannelLayout::LAYOUT_22POINT2};
+static const std::vector<AudioChannelLayout> kLayoutValues = {
+        makeLayout(AudioChannelLayout::LAYOUT_STEREO),
+        makeLayout(AudioChannelLayout::LAYOUT_2POINT1),
+        makeLayout(AudioChannelLayout::LAYOUT_TRI),
+        makeLayout(AudioChannelLayout::LAYOUT_TRI_BACK),
+        makeLayout(AudioChannelLayout::LAYOUT_3POINT1),
+        makeLayout(AudioChannelLayout::LAYOUT_2POINT0POINT2),
+        makeLayout(AudioChannelLayout::LAYOUT_2POINT1POINT2),
+        makeLayout(AudioChannelLayout::LAYOUT_3POINT0POINT2),
+        makeLayout(AudioChannelLayout::LAYOUT_3POINT1POINT2),
+        makeLayout(AudioChannelLayout::LAYOUT_QUAD),
+        makeLayout(AudioChannelLayout::LAYOUT_QUAD_SIDE),
+        makeLayout(AudioChannelLayout::LAYOUT_SURROUND),
+        makeLayout(AudioChannelLayout::LAYOUT_PENTA),
+        makeLayout(AudioChannelLayout::LAYOUT_5POINT1),
+        makeLayout(AudioChannelLayout::LAYOUT_5POINT1_SIDE),
+        makeLayout(AudioChannelLayout::LAYOUT_5POINT1POINT2),
+        makeLayout(AudioChannelLayout::LAYOUT_5POINT1POINT4),
+        makeLayout(AudioChannelLayout::LAYOUT_6POINT1),
+        makeLayout(AudioChannelLayout::LAYOUT_7POINT1),
+        makeLayout(AudioChannelLayout::LAYOUT_7POINT1POINT2),
+        makeLayout(AudioChannelLayout::LAYOUT_7POINT1POINT4),
+        makeLayout(AudioChannelLayout::LAYOUT_9POINT1POINT4),
+        makeLayout(AudioChannelLayout::LAYOUT_9POINT1POINT6),
+        makeLayout(AudioChannelLayout::LAYOUT_13POINT0),
+        makeLayout(AudioChannelLayout::LAYOUT_22POINT2)};
+
+// Testing for supported Ambisonics layouts
+static const std::vector<AudioChannelLayout> kAcnLayoutValues = {
+        aidl::android::hardware::audio::common::makeAcnAudioChannelLayout(
+                AudioChannelLayout::Ambisonics::SourceLayout::FULL_SPHERE, 4),  // Order 1 Full
+        aidl::android::hardware::audio::common::makeAcnAudioChannelLayout(
+                AudioChannelLayout::Ambisonics::SourceLayout::HORIZONTAL, 3),  // Order 1 Hrz
+        aidl::android::hardware::audio::common::makeAcnAudioChannelLayout(
+                AudioChannelLayout::Ambisonics::SourceLayout::FULL_SPHERE, 9),  // Order 2 Full
+        aidl::android::hardware::audio::common::makeAcnAudioChannelLayout(
+                AudioChannelLayout::Ambisonics::SourceLayout::HORIZONTAL, 5),  // Order 2 Hrz
+};
 
 static const std::vector<int32_t> kChannels = {
         AudioChannelLayout::CHANNEL_FRONT_LEFT,
@@ -86,21 +117,26 @@ static const std::vector<int32_t> kChannels = {
 
 class DownmixEffectHelper : public EffectHelper {
   public:
-    void SetUpDownmix(int32_t inputBufferLayout = kDefaultChannelLayout) {
+    void SetUpDownmix(
+            AudioChannelLayout inputChannelLayout =
+                    AudioChannelLayout::make<AudioChannelLayout::layoutMask>(kDefaultChannelLayout),
+            AudioChannelLayout outputChannelLayout =
+                    AudioChannelLayout::make<AudioChannelLayout::layoutMask>(
+                            AudioChannelLayout::LAYOUT_STEREO),
+            binder_exception_t expectedException = EX_NONE) {
         ASSERT_NE(nullptr, mFactory);
         ASSERT_NO_FATAL_FAILURE(create(mFactory, mEffect, mDescriptor));
-
-        AudioChannelLayout inputChannelLayout =
-                AudioChannelLayout::make<AudioChannelLayout::layoutMask>(inputBufferLayout);
 
         Parameter::Specific specific = getDefaultParamSpecific();
         Parameter::Common common = EffectHelper::createParamCommon(
                 0 /* session */, 1 /* ioHandle */, 44100 /* iSampleRate */, 44100 /* oSampleRate */,
                 kFrameCount /* iFrameCount */, kFrameCount /* oFrameCount */, inputChannelLayout,
-                AudioChannelLayout::make<AudioChannelLayout::layoutMask>(
-                        AudioChannelLayout::LAYOUT_STEREO));
-        ASSERT_NO_FATAL_FAILURE(open(mEffect, common, specific, &mOpenEffectReturn, EX_NONE));
-        ASSERT_NE(nullptr, mEffect);
+                outputChannelLayout);
+        ASSERT_NO_FATAL_FAILURE(
+                open(mEffect, common, specific, &mOpenEffectReturn, expectedException));
+        if (expectedException == EX_NONE) {
+            ASSERT_NE(nullptr, mEffect);
+        }
     }
 
     void TearDownDownmix() {
@@ -137,28 +173,28 @@ class DownmixEffectHelper : public EffectHelper {
         return specific;
     }
 
-    void setDataTestParams(int32_t layoutType) {
-        // Get the number of channels used
-        mInputChannelCount = getChannelCount(
-                AudioChannelLayout::make<AudioChannelLayout::layoutMask>(layoutType));
+    void setDataTestParams(AudioChannelLayout inputLayout, AudioChannelLayout outputLayout) {
+        mInputChannelCount = getChannelCount(inputLayout);
         mInputBufferSize = kFrameCount * mInputChannelCount;
         mInputBuffer.resize(mInputBufferSize);
 
-        // In case of downmix, output is always configured to stereo layout.
-        mOutputBufferSize = kFrameCount * kOutputChannelCount;
+        mOutputChannelCount = getChannelCount(outputLayout);
+        mOutputBufferSize = kFrameCount * mOutputChannelCount;
         mOutputBuffer.resize(mOutputBufferSize);
     }
 
-    bool isLayoutValid(int32_t inputLayout) {
-        if (inputLayout & kMaxChannelMask) {
-            return false;
+    bool isLayoutValid(AudioChannelLayout inputLayout) {
+        if (inputLayout.getTag() == AudioChannelLayout::layoutMask) {
+            int32_t mask = inputLayout.get<AudioChannelLayout::layoutMask>();
+            if (mask & kMaxChannelMask) {
+                return false;
+            }
         }
         return true;
     }
 
     static const long kFrameCount = 256;
     static constexpr float kMaxDownmixSample = 1;
-    static constexpr int kOutputChannelCount = 2;
     // Mask for layouts greater than MAX_INPUT_CHANNELS_SUPPORTED
     static constexpr int32_t kMaxChannelMask =
             ~((1 << ChannelMix<AUDIO_CHANNEL_OUT_STEREO>::MAX_INPUT_CHANNELS_SUPPORTED) - 1);
@@ -172,6 +208,7 @@ class DownmixEffectHelper : public EffectHelper {
     size_t mInputChannelCount;
     size_t mOutputBufferSize;
     size_t mInputBufferSize;
+    size_t mOutputChannelCount = 2;
 };
 
 /**
@@ -205,7 +242,7 @@ TEST_P(DownmixParamTest, SetAndGetType) {
 enum FoldParamName { FOLD_INSTANCE_NAME, FOLD_INPUT_LAYOUT, FOLD_TEST_CHANNEL };
 
 using DownmixDataTestParamFold =
-        std::tuple<std::pair<std::shared_ptr<IFactory>, Descriptor>, int32_t>;
+        std::tuple<std::pair<std::shared_ptr<IFactory>, Descriptor>, AudioChannelLayout>;
 
 class DownmixFoldDataTest : public ::testing::TestWithParam<DownmixDataTestParamFold>,
                             public DownmixEffectHelper {
@@ -221,7 +258,9 @@ class DownmixFoldDataTest : public ::testing::TestWithParam<DownmixDataTestParam
         if (!isLayoutValid(mInputChannelLayout)) {
             GTEST_SKIP() << "Layout not supported \n";
         }
-        setDataTestParams(mInputChannelLayout);
+        setDataTestParams(mInputChannelLayout,
+                          AudioChannelLayout::make<AudioChannelLayout::layoutMask>(
+                                  AudioChannelLayout::LAYOUT_STEREO));
     }
 
     void TearDown() override {
@@ -231,7 +270,7 @@ class DownmixFoldDataTest : public ::testing::TestWithParam<DownmixDataTestParam
 
     void checkAtLeft(int32_t position) {
         for (size_t i = 0, j = position; i < mOutputBufferSize;
-             i += kOutputChannelCount, j += mInputChannelCount) {
+             i += mOutputChannelCount, j += mInputChannelCount) {
             // Validate Left channel has audio
             if (mInputBuffer[j] != 0) {
                 ASSERT_NE(mOutputBuffer[i], 0);
@@ -246,7 +285,7 @@ class DownmixFoldDataTest : public ::testing::TestWithParam<DownmixDataTestParam
 
     void checkAtRight(int32_t position) {
         for (size_t i = 0, j = position; i < mOutputBufferSize;
-             i += kOutputChannelCount, j += mInputChannelCount) {
+             i += mOutputChannelCount, j += mInputChannelCount) {
             // Validate Left channel has no audio
             ASSERT_EQ(mOutputBuffer[i], 0) << " at " << i;
             // Validate Right channel has audio
@@ -261,7 +300,7 @@ class DownmixFoldDataTest : public ::testing::TestWithParam<DownmixDataTestParam
 
     void checkAtCenter(size_t position) {
         for (size_t i = 0, j = position; i < mOutputBufferSize;
-             i += kOutputChannelCount, j += mInputChannelCount) {
+             i += mOutputChannelCount, j += mInputChannelCount) {
             // Validate both channels have audio
             if (mInputBuffer[j] != 0) {
                 ASSERT_NE(mOutputBuffer[i], 0);
@@ -313,7 +352,8 @@ class DownmixFoldDataTest : public ::testing::TestWithParam<DownmixDataTestParam
 
             case AudioChannelLayout::CHANNEL_LOW_FREQUENCY:
                 // If CHANNEL_LOW_FREQUENCY_2 is supported
-                if (mInputChannelLayout & AudioChannelLayout::CHANNEL_LOW_FREQUENCY_2) {
+                if (mInputChannelLayout.get<AudioChannelLayout::layoutMask>() &
+                    AudioChannelLayout::CHANNEL_LOW_FREQUENCY_2) {
                     // Validate that only Left channel has audio
                     ASSERT_NO_FATAL_FAILURE(checkAtLeft(position));
                 } else {
@@ -326,15 +366,16 @@ class DownmixFoldDataTest : public ::testing::TestWithParam<DownmixDataTestParam
 
     std::set<int32_t> getInputChannelLayouts() {
         std::set<int32_t> supportedChannels;
+        int32_t layoutMask = mInputChannelLayout.get<AudioChannelLayout::layoutMask>();
         for (int32_t channel : kChannels) {
-            if ((mInputChannelLayout & channel) == channel) {
+            if ((layoutMask & channel) == channel) {
                 supportedChannels.insert(channel);
             }
         }
         return supportedChannels;
     }
 
-    int32_t mInputChannelLayout;
+    AudioChannelLayout mInputChannelLayout;
 };
 
 TEST_P(DownmixFoldDataTest, DownmixProcessData) {
@@ -358,7 +399,7 @@ TEST_P(DownmixFoldDataTest, DownmixProcessData) {
 enum StripParamName { STRIP_INSTANCE_NAME, STRIP_INPUT_LAYOUT };
 
 using DownmixStripDataTestParam =
-        std::tuple<std::pair<std::shared_ptr<IFactory>, Descriptor>, int32_t>;
+        std::tuple<std::pair<std::shared_ptr<IFactory>, Descriptor>, AudioChannelLayout>;
 
 class DownmixStripDataTest : public ::testing::TestWithParam<DownmixStripDataTestParam>,
                              public DownmixEffectHelper {
@@ -373,7 +414,9 @@ class DownmixStripDataTest : public ::testing::TestWithParam<DownmixStripDataTes
         if (!isLayoutValid(mInputChannelLayout)) {
             GTEST_SKIP() << "Layout not supported \n";
         }
-        setDataTestParams(mInputChannelLayout);
+        setDataTestParams(mInputChannelLayout,
+                          AudioChannelLayout::make<AudioChannelLayout::layoutMask>(
+                                  AudioChannelLayout::LAYOUT_STEREO));
     }
 
     void TearDown() override { TearDownDownmix(); }
@@ -382,13 +425,13 @@ class DownmixStripDataTest : public ::testing::TestWithParam<DownmixStripDataTes
         ASSERT_EQ(mInputBufferSize, mInputBuffer.size());
         ASSERT_GE(mInputBufferSize, mOutputBufferSize);
         for (size_t i = 0, j = 0; i < mInputBufferSize && j < mOutputBufferSize;
-             i += mInputChannelCount, j += kOutputChannelCount) {
+             i += mInputChannelCount, j += mOutputChannelCount) {
             ASSERT_EQ(mOutputBuffer[j], mInputBuffer[i]);
             ASSERT_EQ(mOutputBuffer[j + 1], mInputBuffer[i + 1]);
         }
     }
 
-    int32_t mInputChannelLayout;
+    AudioChannelLayout mInputChannelLayout;
 };
 
 TEST_P(DownmixStripDataTest, DownmixProcessData) {
@@ -426,7 +469,7 @@ INSTANTIATE_TEST_SUITE_P(
                            testing::ValuesIn(kLayoutValues)),
         [](const testing::TestParamInfo<DownmixFoldDataTest::ParamType>& info) {
             auto descriptor = std::get<FOLD_INSTANCE_NAME>(info.param).second;
-            std::string layout = std::to_string(std::get<FOLD_INPUT_LAYOUT>(info.param));
+            std::string layout = std::get<FOLD_INPUT_LAYOUT>(info.param).toString();
             std::string name = getPrefix(descriptor) + "_fold_layout_" + layout;
             std::replace_if(
                     name.begin(), name.end(), [](const char c) { return !std::isalnum(c); }, '_');
@@ -442,8 +485,7 @@ INSTANTIATE_TEST_SUITE_P(
                            testing::ValuesIn(kLayoutValues)),
         [](const testing::TestParamInfo<DownmixStripDataTest::ParamType>& info) {
             auto descriptor = std::get<STRIP_INSTANCE_NAME>(info.param).second;
-            std::string layout =
-                    std::to_string(static_cast<int>(std::get<STRIP_INPUT_LAYOUT>(info.param)));
+            std::string layout = std::get<STRIP_INPUT_LAYOUT>(info.param).toString();
             std::string name = getPrefix(descriptor) + "_strip_layout_" + layout;
             std::replace_if(
                     name.begin(), name.end(), [](const char c) { return !std::isalnum(c); }, '_');
@@ -451,6 +493,203 @@ INSTANTIATE_TEST_SUITE_P(
         });
 
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(DownmixStripDataTest);
+
+static inline int test_acn_mask_to_channel_count(const AudioChannelLayout& layout) {
+    return layout.get<AudioChannelLayout::acnMask>() & 0xFF;
+}
+static inline bool test_acn_mask_is_horizontal(const AudioChannelLayout& layout) {
+    return ((layout.get<AudioChannelLayout::acnMask>() >> 8) & 0xF) ==
+           static_cast<int>(AudioChannelLayout::Ambisonics::SourceLayout::HORIZONTAL);
+}
+static inline int test_acn_mask_to_order(const AudioChannelLayout& layout) {
+    int count = test_acn_mask_to_channel_count(layout);
+    if (test_acn_mask_is_horizontal(layout)) {
+        return (count - 1) / 2;
+    } else {
+        return audio_acn_int_sqrt(count) - 1;
+    }
+}
+
+static const AudioChannelLayout kAcnOrder1 =
+        aidl::android::hardware::audio::common::makeAcnAudioChannelLayout(
+                AudioChannelLayout::Ambisonics::SourceLayout::FULL_SPHERE, 4);
+static const AudioChannelLayout kAcnOrder1Hrz =
+        aidl::android::hardware::audio::common::makeAcnAudioChannelLayout(
+                AudioChannelLayout::Ambisonics::SourceLayout::HORIZONTAL, 3);
+static const AudioChannelLayout kAcnOrder2 =
+        aidl::android::hardware::audio::common::makeAcnAudioChannelLayout(
+                AudioChannelLayout::Ambisonics::SourceLayout::FULL_SPHERE, 9);
+static const AudioChannelLayout kAcnOrder2Hrz =
+        aidl::android::hardware::audio::common::makeAcnAudioChannelLayout(
+                AudioChannelLayout::Ambisonics::SourceLayout::HORIZONTAL, 5);
+
+static const std::vector<std::pair<AudioChannelLayout, AudioChannelLayout>> kAcnTransitions = {
+        {kAcnOrder2, kAcnOrder2Hrz},     // Full to Hrz (downmix)
+        {kAcnOrder2Hrz, kAcnOrder2},     // Hrz to Full (upmix/padding)
+        {kAcnOrder2, kAcnOrder1},        // Order 2 to Order 1 (downmix)
+        {kAcnOrder1, kAcnOrder2},        // Order 1 to Order 2 (upmix/padding)
+        {kAcnOrder2Hrz, kAcnOrder1Hrz},  // Order 2 Hrz to Order 1 Hrz (downmix)
+        {kAcnOrder1Hrz, kAcnOrder2Hrz},  // Order 1 Hrz to Order 2 Hrz (upmix/padding)
+};
+
+using DownmixAcnDataTestParam =
+        std::tuple<std::pair<std::shared_ptr<IFactory>, Descriptor>,
+                   std::pair<AudioChannelLayout, AudioChannelLayout>, Downmix::Type>;
+
+class DownmixAcnDataTest : public ::testing::TestWithParam<DownmixAcnDataTestParam>,
+                           public DownmixEffectHelper {
+  public:
+    DownmixAcnDataTest() {
+        std::tie(mFactory, mDescriptor) = std::get<0>(GetParam());
+        mInputLayout = std::get<1>(GetParam()).first;
+        mOutputLayout = std::get<1>(GetParam()).second;
+        mType = std::get<2>(GetParam());
+    }
+
+    void SetUp() override {
+        SKIP_TEST_IF_DATA_UNSUPPORTED(mDescriptor.common.flags);
+        ASSERT_NO_FATAL_FAILURE(SetUpDownmix(mInputLayout, mOutputLayout));
+        SKIP_TEST_IF_VERSION_UNSUPPORTED(mEffect, kMinAcnTestHalVersion);
+        setDataTestParams(mInputLayout, mOutputLayout);
+    }
+
+    void TearDown() override {
+        SKIP_TEST_IF_DATA_UNSUPPORTED(mDescriptor.common.flags);
+        TearDownDownmix();
+    }
+
+    void validateOutput() {
+        const int in_order = test_acn_mask_to_order(mInputLayout);
+        const bool in_hrz = test_acn_mask_is_horizontal(mInputLayout);
+        const bool out_hrz = test_acn_mask_is_horizontal(mOutputLayout);
+
+        auto present = [](int l, int m, int order, bool hrz) {
+            if (l > order) return false;
+            if (hrz) {
+                return (l == 0 && m == 0) || (std::abs(m) == l);
+            }
+            return true;
+        };
+
+        auto test_index_to_lm = [](int idx, bool is_hrz, int& l, int& m) {
+            if (is_hrz) {
+                if (idx == 0) {
+                    l = 0;
+                    m = 0;
+                } else {
+                    l = (idx + 1) / 2;
+                    m = (idx % 2 == 1) ? -l : l;
+                }
+            } else {
+                l = audio_acn_int_sqrt(idx);
+                m = idx - l * l - l;
+            }
+        };
+
+        auto test_lm_to_index = [](int l, int m, bool is_hrz) {
+            if (is_hrz) {
+                if (l == 0) return 0;
+                return 2 * l + (m < 0 ? -1 : 0);
+            } else {
+                return l * l + l + m;
+            }
+        };
+
+        std::vector<int> mapping(mOutputChannelCount);
+        for (size_t dst_idx = 0; dst_idx < mOutputChannelCount; ++dst_idx) {
+            int l, m;
+            test_index_to_lm(dst_idx, out_hrz, l, m);
+            if (present(l, m, in_order, in_hrz)) {
+                mapping[dst_idx] = test_lm_to_index(l, m, in_hrz);
+            } else {
+                mapping[dst_idx] = -1;
+            }
+        }
+
+        for (size_t f = 0; f < kFrameCount; ++f) {
+            for (size_t c = 0; c < mOutputChannelCount; ++c) {
+                float expected = 0.f;
+                int src_idx = mapping[c];
+                if (src_idx >= 0) {
+                    expected = mInputBuffer[f * mInputChannelCount + src_idx];
+                }
+                ASSERT_NEAR(expected, mOutputBuffer[f * mOutputChannelCount + c], 0.0001)
+                        << "Mismatch at frame " << f << ", channel " << c;
+            }
+        }
+    }
+
+    AudioChannelLayout mInputLayout;
+    AudioChannelLayout mOutputLayout;
+    Downmix::Type mType;
+};
+
+TEST_P(DownmixAcnDataTest, DownmixProcessData) {
+    ASSERT_NO_FATAL_FAILURE(setParameters(mType));
+
+    for (size_t i = 0; i < mInputBufferSize; ++i) {
+        mInputBuffer[i] = (i % 10) * 0.1f;
+    }
+
+    ASSERT_NO_FATAL_FAILURE(
+            processAndWriteToOutput(mInputBuffer, mOutputBuffer, mEffect, mOpenEffectReturn));
+    ASSERT_NO_FATAL_FAILURE(validateOutput());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+        DownmixTest, DownmixAcnDataTest,
+        ::testing::Combine(testing::ValuesIn(EffectFactoryHelper::getAllEffectDescriptors(
+                                   IFactory::descriptor, getEffectTypeUuidDownmix())),
+                           testing::ValuesIn(kAcnTransitions), testing::ValuesIn(kTypeValues)),
+        [](const testing::TestParamInfo<DownmixAcnDataTest::ParamType>& info) {
+            auto descriptor = std::get<0>(info.param).second;
+            auto transition = std::get<1>(info.param);
+            Downmix::Type type = std::get<2>(info.param);
+            std::string in_layout =
+                    std::to_string(transition.first.get<AudioChannelLayout::acnMask>());
+            std::string out_layout =
+                    std::to_string(transition.second.get<AudioChannelLayout::acnMask>());
+            std::string name = getPrefix(descriptor) + "_acn_transition_" + in_layout + "_to_" +
+                               out_layout + "_type_" +
+                               aidl::android::hardware::audio::effect::toString(type);
+            std::replace_if(
+                    name.begin(), name.end(), [](const char c) { return !std::isalnum(c); }, '_');
+            return name;
+        });
+
+GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(DownmixAcnDataTest);
+
+using DownmixNegativeTestParam = std::pair<std::shared_ptr<IFactory>, Descriptor>;
+
+class DownmixNegativeTest : public ::testing::TestWithParam<DownmixNegativeTestParam>,
+                            public DownmixEffectHelper {
+  public:
+    DownmixNegativeTest() { std::tie(mFactory, mDescriptor) = GetParam(); }
+};
+
+TEST_P(DownmixNegativeTest, InvalidOutputLayout) {
+    ASSERT_NO_FATAL_FAILURE(SetUpDownmix(kAcnOrder1, makeLayout(AudioChannelLayout::LAYOUT_STEREO),
+                                         EX_NULL_POINTER));
+}
+
+TEST_P(DownmixNegativeTest, MismatchedLayouts) {
+    ASSERT_NO_FATAL_FAILURE(SetUpDownmix(makeLayout(AudioChannelLayout::LAYOUT_5POINT1), kAcnOrder1,
+                                         EX_NULL_POINTER));
+}
+
+INSTANTIATE_TEST_SUITE_P(DownmixTest, DownmixNegativeTest,
+                         testing::ValuesIn(EffectFactoryHelper::getAllEffectDescriptors(
+                                 IFactory::descriptor, getEffectTypeUuidDownmix())),
+                         [](const testing::TestParamInfo<DownmixNegativeTest::ParamType>& info) {
+                             Descriptor descriptor = info.param.second;
+                             std::string name = getPrefix(descriptor);
+                             std::replace_if(
+                                     name.begin(), name.end(),
+                                     [](const char c) { return !std::isalnum(c); }, '_');
+                             return name;
+                         });
+
+GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(DownmixNegativeTest);
 
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
