@@ -17,7 +17,7 @@ aidl_interface {
         "android.hardware.security.secureclock-V1",
     ],
     stability: "vintf",
-    frozen: false,
+    frozen: true,
     backend: {
         java: {
             platform_apis: true,
@@ -69,7 +69,7 @@ aidl_interface {
 // aidl_interface_defaults to avoid managing dependency versions explicitly.
 aidl_interface_defaults {
     name: "android.hardware.security.keymint-latest-defaults",
-    imports: ["android.hardware.security.keymint-V6"],
+    imports: ["android.hardware.security.keymint-V5"],
 }
 
 // cc_defaults that includes the latest KeyMint AIDL library.
@@ -78,28 +78,28 @@ aidl_interface_defaults {
 cc_defaults {
     name: "keymint_use_latest_hal_aidl_ndk_static",
     static_libs: [
-        "android.hardware.security.keymint-V6-ndk",
+        "android.hardware.security.keymint-V5-ndk",
     ],
 }
 
 cc_defaults {
     name: "keymint_use_latest_hal_aidl_ndk_shared",
     shared_libs: [
-        "android.hardware.security.keymint-V6-ndk",
+        "android.hardware.security.keymint-V5-ndk",
     ],
 }
 
 cc_defaults {
     name: "keymint_use_latest_hal_aidl_cpp_static",
     static_libs: [
-        "android.hardware.security.keymint-V6-cpp",
+        "android.hardware.security.keymint-V5-cpp",
     ],
 }
 
 cc_defaults {
     name: "keymint_use_latest_hal_aidl_cpp_shared",
     shared_libs: [
-        "android.hardware.security.keymint-V6-cpp",
+        "android.hardware.security.keymint-V5-cpp",
     ],
 }
 
@@ -109,7 +109,7 @@ cc_defaults {
 rust_defaults {
     name: "keymint_use_latest_hal_aidl_rust",
     rustlibs: [
-        "android.hardware.security.keymint-V6-rust",
+        "android.hardware.security.keymint-V5-rust",
     ],
 }
 
@@ -119,7 +119,7 @@ rust_defaults {
 java_defaults {
     name: "keymint_use_latest_hal_aidl_java",
     static_libs: [
-        "android.hardware.security.keymint-V6-java",
+        "android.hardware.security.keymint-V5-java",
     ],
 }
 

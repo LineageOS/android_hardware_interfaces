@@ -63,7 +63,6 @@ cc_library {
     cflags: [
         "-DKEYMINT_HAL_V4",
         "-DKEYMINT_HAL_V5",
-        "-DKEYMINT_HAL_V6",
     ],
     defaults: [
         "keymint_use_latest_hal_aidl_ndk_shared",
