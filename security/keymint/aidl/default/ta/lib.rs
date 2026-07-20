@@ -88,16 +88,5 @@ pub fn build_ta_with(rpc: Box<dyn kmr_ta::device::RetrieveRpcArtifacts>) -> kmr_
         legacy_key: None,
         rpc,
     };
-    let mut config = kmr_ta::Config::default();
-    config.allowed_aidl_versions = vec![
-        kmr_ta::KeyMintHalVersion::V5,
-        kmr_ta::KeyMintHalVersion::V6,
-    ];
-    KeyMintTa::new_with_config(
-        hw_info,
-        RpcInfo::V3(rpc_info_v3),
-        boringssl_crypto_impls(),
-        dev,
-        config,
-    )
+    KeyMintTa::new(hw_info, RpcInfo::V3(rpc_info_v3), boringssl_crypto_impls(), dev)
 }

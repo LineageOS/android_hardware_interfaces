@@ -110,19 +110,11 @@ rust_binary {
 }
 
 // The following target declares the latest version of KeyMint.
-// We use select to dynamically choose the permission XML based on RELEASE_AIDL_USE_UNFROZEN:
-// - If true (unfrozen interfaces enabled): we use the latest development version (currently V6).
-// - If false (default, unfrozen interfaces disabled): we use the latest frozen version (currently V5).
-// TODO(b/480098443): When KeyMint V6 is frozen, the default fallback below should be updated to
-// "android.hardware.hardware_keystore_V6.xml".
 prebuilt_etc {
     name: "android.hardware.hardware_keystore.xml",
     sub_dir: "permissions",
     vendor: true,
-    src: select(release_flag("RELEASE_AIDL_USE_UNFROZEN"), {
-        true: "android.hardware.hardware_keystore.xml",
-        default: "android.hardware.hardware_keystore_V5.xml",
-    }),
+    src: "android.hardware.hardware_keystore.xml",
 }
 
 // The following targets (and underlying XML files) declare specific
@@ -162,13 +154,6 @@ prebuilt_etc {
     sub_dir: "permissions",
     vendor: true,
     src: "android.hardware.hardware_keystore_V5.xml",
-}
-
-prebuilt_etc {
-    name: "android.hardware.hardware_keystore_V6.xml",
-    sub_dir: "permissions",
-    vendor: true,
-    src: "android.hardware.hardware_keystore_V6.xml",
 }
 
 // The following library includes helper code for the KeyMint HAL that is only appropriate to use

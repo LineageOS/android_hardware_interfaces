@@ -584,8 +584,6 @@ static bool isValidSBKeySize(string transform, int keySize) {
             return (keySize == 256);
         case Algorithm::ML_DSA:
             return false;
-        case Algorithm::ML_KEM:
-            return false;
     }
     return false;
 }
