@@ -21,6 +21,7 @@ pub mod hardware;
 pub mod packet;
 pub mod transport;
 pub mod types;
+pub(crate) mod util;
 
 pub use bluetooth_address::BluetoothAddress;
 pub use bluetooth_hal_macros::hal_enum;

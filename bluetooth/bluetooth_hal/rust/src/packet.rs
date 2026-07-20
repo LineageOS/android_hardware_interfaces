@@ -20,17 +20,39 @@ use crate::types::{
     BleMetaEventSubCode, CommandOpCode, EventCode, EventResultCode, GoogleEventSubCode,
     HciConstants, HciPacketType, PacketDestination, PacketSource,
 };
+use crate::util::Pooled;
 use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicU8, Ordering};
 use std::{fmt, result};
 use thiserror::Error;
 
+enum PayloadContainer {
+    Standard(Vec<u8>),
+    Pooled(Pooled<Vec<u8>>),
+}
+
+impl Deref for PayloadContainer {
+    type Target = [u8];
+    fn deref(&self) -> &Self::Target {
+        match self {
+            PayloadContainer::Standard(vec) => vec.as_slice(),
+            PayloadContainer::Pooled(pooled) => {
+                if pooled.is_empty() {
+                    &[]
+                } else {
+                    pooled.get(1..).unwrap_or(&[])
+                }
+            }
+        }
+    }
+}
+
 /// Internal data structure for HalPacket.
 /// Using Arc for cheap cloning and thread-safe sharing.
 struct PacketData {
     packet_type_byte: u8,
-    payload: Box<[u8]>,
+    payload: PayloadContainer,
     direction: AtomicU8,
     source: AtomicU8,
     transport: AtomicI32,
@@ -90,7 +112,7 @@ impl TryFrom<Vec<u8>> for Packet {
         Ok(Self {
             inner: Arc::new(PacketData {
                 packet_type_byte,
-                payload: data.into_boxed_slice(),
+                payload: PayloadContainer::Standard(data),
                 direction: AtomicU8::new(PacketDestination::None.into()),
                 source: AtomicU8::new(PacketSource::None.into()),
                 transport: AtomicI32::new(TransportType::Default.into()),
@@ -117,7 +139,20 @@ impl Packet {
         Self {
             inner: Arc::new(PacketData {
                 packet_type_byte: packet_type.into(),
-                payload: payload.into_boxed_slice(),
+                payload: PayloadContainer::Standard(payload),
+                direction: AtomicU8::new(PacketDestination::None.into()),
+                source: AtomicU8::new(PacketSource::None.into()),
+                transport: AtomicI32::new(TransportType::Default.into()),
+            }),
+        }
+    }
+
+    pub fn from_pooled(data: Pooled<Vec<u8>>) -> Self {
+        let packet_type_byte = data.get(0).copied().unwrap_or(0);
+        Self {
+            inner: Arc::new(PacketData {
+                packet_type_byte,
+                payload: PayloadContainer::Pooled(data),
                 direction: AtomicU8::new(PacketDestination::None.into()),
                 source: AtomicU8::new(PacketSource::None.into()),
                 transport: AtomicI32::new(TransportType::Default.into()),
