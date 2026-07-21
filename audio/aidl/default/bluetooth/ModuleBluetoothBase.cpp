@@ -289,13 +289,14 @@ ndk::ScopedAStatus ModuleBluetoothBase::populateConnectedDevicePort(AudioPort* a
     // If bt stack supports only 24k pcm config, audio hal will tell audio framework pcm configs
     // from stack "supports" 16k and 48k sampling frequency so that when audio framework requests
     // 16k/48k pcm config, it will not fail. The resampler will handle the 24k -> 16k/48k resampling
-    // process. Same for 8k/16k -> 32k.
+    // process. Same for 8k/16k -> 32k/48k.
     if (pcmConfig.sampleRateHz == kSamplingFrequency24000) {
         sampleRates.push_back(kSamplingFrequency16000);
         sampleRates.push_back(kSamplingFrequency48000);
     } else if (pcmConfig.sampleRateHz == kSamplingFrequency8000 ||
                pcmConfig.sampleRateHz == kSamplingFrequency16000) {
         sampleRates.push_back(kSamplingFrequency32000);
+        sampleRates.push_back(kSamplingFrequency48000);
     }
     audioPort->profiles.assign(
             {AudioProfile{.format = AudioFormatDescription{.type = AudioFormatType::PCM,
