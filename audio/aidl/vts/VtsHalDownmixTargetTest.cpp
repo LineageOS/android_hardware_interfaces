@@ -140,9 +140,12 @@ class DownmixEffectHelper : public EffectHelper {
     }
 
     void TearDownDownmix() {
-        ASSERT_NO_FATAL_FAILURE(close(mEffect));
-        ASSERT_NO_FATAL_FAILURE(destroy(mFactory, mEffect));
-        mOpenEffectReturn = IEffect::OpenEffectReturn{};
+        if (mEffect) {
+            ASSERT_NO_FATAL_FAILURE(close(mEffect));
+            ASSERT_NO_FATAL_FAILURE(destroy(mFactory, mEffect));
+            mEffect = nullptr;
+            mOpenEffectReturn = IEffect::OpenEffectReturn{};
+        }
     }
 
     Parameter createDownmixParam(Downmix::Type type) {
@@ -548,8 +551,8 @@ class DownmixAcnDataTest : public ::testing::TestWithParam<DownmixAcnDataTestPar
 
     void SetUp() override {
         SKIP_TEST_IF_DATA_UNSUPPORTED(mDescriptor.common.flags);
+        SKIP_TEST_IF_VERSION_UNSUPPORTED(mFactory, kMinAcnTestHalVersion);
         ASSERT_NO_FATAL_FAILURE(SetUpDownmix(mInputLayout, mOutputLayout));
-        SKIP_TEST_IF_VERSION_UNSUPPORTED(mEffect, kMinAcnTestHalVersion);
         setDataTestParams(mInputLayout, mOutputLayout);
     }
 
@@ -665,16 +668,18 @@ class DownmixNegativeTest : public ::testing::TestWithParam<DownmixNegativeTestP
                             public DownmixEffectHelper {
   public:
     DownmixNegativeTest() { std::tie(mFactory, mDescriptor) = GetParam(); }
+
+    void SetUp() override { SKIP_TEST_IF_VERSION_UNSUPPORTED(mFactory, kMinAcnTestHalVersion); }
 };
 
 TEST_P(DownmixNegativeTest, InvalidOutputLayout) {
     ASSERT_NO_FATAL_FAILURE(SetUpDownmix(kAcnOrder1, makeLayout(AudioChannelLayout::LAYOUT_STEREO),
-                                         EX_NULL_POINTER));
+                                         EX_ILLEGAL_ARGUMENT));
 }
 
 TEST_P(DownmixNegativeTest, MismatchedLayouts) {
     ASSERT_NO_FATAL_FAILURE(SetUpDownmix(makeLayout(AudioChannelLayout::LAYOUT_5POINT1), kAcnOrder1,
-                                         EX_NULL_POINTER));
+                                         EX_ILLEGAL_ARGUMENT));
 }
 
 INSTANTIATE_TEST_SUITE_P(DownmixTest, DownmixNegativeTest,
