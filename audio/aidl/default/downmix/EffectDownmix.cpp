@@ -139,7 +139,11 @@ std::shared_ptr<EffectContext> DownmixImpl::createContext(const Parameter::Commo
 
     if (!DownmixContext::validateCommonConfig(common)) return nullptr;
 
-    mContext = std::make_shared<DownmixContext>(1 /* statusFmqDepth */, common);
+    auto context = std::make_shared<DownmixContext>(1 /* statusFmqDepth */, common);
+    if (context->setCommon(common) != RetCode::SUCCESS) {
+        return nullptr;
+    }
+    mContext = context;
     return mContext;
 }
 
