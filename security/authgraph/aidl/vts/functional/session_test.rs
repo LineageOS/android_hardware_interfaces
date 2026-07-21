@@ -45,7 +45,7 @@ fn signing_key_from_identity(identity: &Identity) -> &[u8] {
 #[rdroidtest(get_instances())]
 fn test_mainline(instance: String) -> Result<(), String> {
     let name = format!("{}/{}", INTERFACE_NAME, instance);
-    let auth_node: Strong<dyn IAuthGraphKeyExchange> = binder::get_interface(&name)
+    let auth_node: Strong<dyn IAuthGraphKeyExchange> = binder::wait_for_interface(&name)
         .map_err(|e| format!("Failed to get binder interface: {:?}", e))?;
 
     let source = &auth_node;
@@ -157,7 +157,7 @@ fn test_mainline(instance: String) -> Result<(), String> {
 #[rdroidtest(get_instances())]
 fn test_parallel_sink(instance: String) -> Result<(), String> {
     let name = format!("{}/{}", INTERFACE_NAME, instance);
-    let auth_node: Strong<dyn IAuthGraphKeyExchange> = binder::get_interface(&name)
+    let auth_node: Strong<dyn IAuthGraphKeyExchange> = binder::wait_for_interface(&name)
         .map_err(|e| format!("Failed to get binder interface: {:?}", e))?;
 
     let source = &auth_node;
@@ -354,7 +354,7 @@ fn test_parallel_sink(instance: String) -> Result<(), String> {
 #[rdroidtest(get_instances())]
 fn test_parallel_source(instance: String) -> Result<(), String> {
     let name = format!("{}/{}", INTERFACE_NAME, instance);
-    let auth_node: Strong<dyn IAuthGraphKeyExchange> = binder::get_interface(&name)
+    let auth_node: Strong<dyn IAuthGraphKeyExchange> = binder::wait_for_interface(&name)
         .map_err(|e| format!("Failed to get binder interface: {:?}", e))?;
 
     let source1 = &auth_node;
@@ -550,7 +550,7 @@ fn test_parallel_source(instance: String) -> Result<(), String> {
 #[rdroidtest(get_instances())]
 fn test_fresh_nonces(instance: String) -> Result<(), String> {
     let name = format!("{}/{}", INTERFACE_NAME, instance);
-    let auth_node: Strong<dyn IAuthGraphKeyExchange> = binder::get_interface(&name)
+    let auth_node: Strong<dyn IAuthGraphKeyExchange> = binder::wait_for_interface(&name)
         .map_err(|e| format!("Failed to get binder interface: {:?}", e))?;
 
     let source = &auth_node;
