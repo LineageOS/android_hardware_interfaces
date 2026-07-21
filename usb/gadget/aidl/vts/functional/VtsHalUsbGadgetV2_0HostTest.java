@@ -67,7 +67,6 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     private static final String FEATURE_AUTOMOTIVE = "android.hardware.type.automotive";
     private static final String FEATURE_WATCH = "android.hardware.type.watch";
     private static final String FEATURE_USB_ACCESSORY = "android.hardware.usb.accessory";
-    private static final String FEATURE_LEANBACK = "android.software.leanback";
     private static final long CONN_TIMEOUT = 10000;
     private static final int UNKNOWN_SPEED = -1;
     // Vendor-specific class (0xFF), subclass (0xFF), and protocol (0x00)
@@ -155,10 +154,6 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
         assumeNotFormFactor(FEATURE_AUTOMOTIVE, "automotive");
     }
 
-    private void assumeNotTv() throws Exception {
-        assumeNotFormFactor(FEATURE_LEANBACK, "tv");
-    }
-
     private void assumeVendorApiLevelAtLeast(long vsrLevel) throws Exception {
         long vendorApiLevel = mDevice.getIntProperty("ro.vendor.api_level", 0);
 
@@ -232,7 +227,6 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     public void testMtp() throws Exception {
         assumeGadgetModeSupported();
         assumeNotWatch();
-        assumeNotTv();
         getDevice().executeShellCommand("svc usb setFunctions mtp true");
         RunUtil.getDefault().sleep(CONN_TIMEOUT);
         Assert.assertTrue("MTP not present",
@@ -448,7 +442,6 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     public void testMtpFunctional() throws Exception {
         assumeGadgetModeSupported();
         assumeNotWatch();
-        assumeNotTv();
         getDevice().executeShellCommand("svc usb setFunctions mtp true");
         RunUtil.getDefault().sleep(CONN_TIMEOUT);
 
@@ -553,7 +546,6 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     public void testPtp() throws Exception {
         assumeGadgetModeSupported();
         assumeNotWatch();
-        assumeNotTv();
         getDevice().executeShellCommand("svc usb setFunctions ptp true");
         RunUtil.getDefault().sleep(CONN_TIMEOUT);
         Assert.assertTrue("PTP not present", checkProtocol(6, 1, 1));
@@ -571,7 +563,6 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
         assumeGadgetModeSupported();
         assumeNotWatch();
         assumeNotAutomotive();
-        assumeNotTv();
         getDevice().executeShellCommand("svc usb setFunctions midi true");
         RunUtil.getDefault().sleep(CONN_TIMEOUT);
         Assert.assertTrue("MIDI not present", checkProtocol(1, 3, 0));
@@ -590,7 +581,6 @@ public final class VtsHalUsbGadgetV2_0HostTest extends BaseHostJUnit4Test {
     public void testAndroidNcm() throws Exception {
         assumeGadgetModeSupported();
         assumeNotWatch();
-        assumeNotTv();
         Assert.assertNotNull("Target device does not exist", mDevice);
 
         String deviceSerialNumber = mDevice.getSerialNumber();
