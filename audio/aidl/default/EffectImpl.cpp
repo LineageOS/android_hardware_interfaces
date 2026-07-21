@@ -89,7 +89,7 @@ ndk::ScopedAStatus EffectImpl::open(const Parameter::Common& common,
     std::lock_guard lg(mImplMutex);
     RETURN_OK_IF(mState != State::INIT);
     mImplContext = createContext(common);
-    RETURN_IF(!mImplContext, EX_NULL_POINTER, "nullContext");
+    RETURN_IF(!mImplContext, EX_ILLEGAL_ARGUMENT, "createContextFailed");
 
     RETURN_IF(!getInterfaceVersion(&mVersion).isOk(), EX_UNSUPPORTED_OPERATION,
               "FailedToGetInterfaceVersion");
