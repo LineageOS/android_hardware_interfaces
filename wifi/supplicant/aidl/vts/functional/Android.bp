@@ -96,3 +96,9 @@ cc_test {
     defaults: ["supplicant_vts_test_defaults"],
     srcs: ["supplicant_wifi_rtt_controller_aidl_test.cpp"],
 }
+
+cc_test {
+    name: "VtsHalWifiSupplicantNanIfaceTargetTest",
+    defaults: ["supplicant_vts_test_defaults"],
+    srcs: ["supplicant_nan_iface_aidl_test.cpp"],
+}
