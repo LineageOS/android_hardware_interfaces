@@ -1598,14 +1598,15 @@ class GraphicsComposerAidlV5Test : public GraphicsComposerAidlTest {
 
 TEST_P(GraphicsComposerAidlV5Test, GetDisplayKnownVsyncSample) {
     for (const auto& display : mDisplays) {
-        const auto& [status, vsyncSample] =
-                mComposerClient->getDisplayKnownVsyncSample(display.getDisplayId());
+        const int64_t displayId = display.getDisplayId();
+        const auto& [status, vsyncSample] = mComposerClient->getDisplayKnownVsyncSample(displayId);
 
         // Handle case where the API is not supported by the hardware composer.
         // This is an optional API.
         if (!status.isOk() && status.getExceptionCode() == EX_SERVICE_SPECIFIC &&
             status.getServiceSpecificError() == IComposerClient::EX_UNSUPPORTED) {
-            GTEST_SUCCEED() << "getDisplayKnownVsyncSample is not supported on this display.";
+            GTEST_SUCCEED() << "getDisplayKnownVsyncSample is not supported on display "
+                            << displayId;
             continue;
         }
 
@@ -1616,6 +1617,33 @@ TEST_P(GraphicsComposerAidlV5Test, GetDisplayKnownVsyncSample) {
         EXPECT_GE(vsyncSample.timestampNs, 0) << "Timestamp should be non-negative.";
         EXPECT_GT(vsyncSample.vsyncPeriodNs, 0)
                 << "Vsync period should be positive. Got: " << vsyncSample.vsyncPeriodNs;
+
+        // The period in the sample should match the display's current vsync period.
+        const auto& [vsyncStatus, vsyncPeriodNanos] =
+                mComposerClient->getDisplayVsyncPeriod(displayId);
+        if (vsyncStatus.isOk()) {
+            EXPECT_EQ(vsyncSample.vsyncPeriodNs, vsyncPeriodNanos)
+                    << "Vsync period in sample does not match getDisplayVsyncPeriod";
+        }
+
+        // Verify that the vsync timestamp eventually changes over time.
+        EXPECT_TRUE(mComposerClient->setPowerMode(displayId, PowerMode::ON).isOk());
+
+        bool refreshed = false;
+        const int64_t initialTimestampNs = vsyncSample.timestampNs;
+        for (int i = 0; i < 10; ++i) {
+            std::this_thread::sleep_for(500ms);
+            const auto& [pollStatus, pollSample] =
+                    mComposerClient->getDisplayKnownVsyncSample(displayId);
+            ASSERT_TRUE(pollStatus.isOk()) << "Failed to poll vsync sample";
+
+            if (pollSample.timestampNs > initialTimestampNs) {
+                refreshed = true;
+                break;
+            }
+        }
+
+        EXPECT_TRUE(refreshed) << "Vsync timestamp did not refresh after 5 seconds";
     }
 }
 

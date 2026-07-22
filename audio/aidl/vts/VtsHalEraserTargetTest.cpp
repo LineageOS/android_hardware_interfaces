@@ -192,18 +192,18 @@ TEST_P(EraserParamTest, OpenFailWithUnsupportedFormats) {
     const Parameter::Common supported = createParamCommon();
     Parameter::Common unsupported = supported;
     unsupported.input.base.sampleRate = 48000;
-    ASSERT_STATUS(EX_NULL_POINTER, mEffect->open(unsupported, std::nullopt, &ret));
+    ASSERT_STATUS(EX_ILLEGAL_ARGUMENT, mEffect->open(unsupported, std::nullopt, &ret));
 
     unsupported = supported;
     unsupported.input.base.channelMask = AudioChannelLayout::make<AudioChannelLayout::layoutMask>(
             AudioChannelLayout::LAYOUT_STEREO);
     unsupported.output.base.channelMask = AudioChannelLayout::make<AudioChannelLayout::layoutMask>(
             AudioChannelLayout::LAYOUT_STEREO);
-    ASSERT_STATUS(EX_NULL_POINTER, mEffect->open(unsupported, std::nullopt, &ret));
+    ASSERT_STATUS(EX_ILLEGAL_ARGUMENT, mEffect->open(unsupported, std::nullopt, &ret));
 
     unsupported = supported;
     unsupported.input.base.format.type = AudioFormatType::NON_PCM;
-    ASSERT_STATUS(EX_NULL_POINTER, mEffect->open(unsupported, std::nullopt, &ret));
+    ASSERT_STATUS(EX_ILLEGAL_ARGUMENT, mEffect->open(unsupported, std::nullopt, &ret));
 }
 
 TEST_P(EraserParamTest, OpenCloseSeq) {

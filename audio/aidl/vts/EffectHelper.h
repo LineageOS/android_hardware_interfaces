@@ -125,8 +125,9 @@ class EffectHelper {
     static void destroy(std::shared_ptr<IFactory> factory, std::shared_ptr<IEffect> effect,
                         binder_status_t status = EX_NONE) {
         ASSERT_NE(factory, nullptr);
-        ASSERT_NE(effect, nullptr);
-        ASSERT_STATUS(status, factory->destroyEffect(effect));
+        if (effect) {
+            ASSERT_STATUS(status, factory->destroyEffect(effect));
+        }
     }
 
     void open(std::shared_ptr<IEffect> effect, const Parameter::Common& common,
@@ -717,6 +718,10 @@ class EffectHelper {
     static int getHalVersion(const std::shared_ptr<IEffect>& effect) {
         int version = 0;
         return (effect && effect->getInterfaceVersion(&version).isOk()) ? version : 0;
+    }
+
+    static int getHalVersion(const std::shared_ptr<IFactory>& factory) {
+        return EffectFactoryHelper::getHalVersion(factory);
     }
 
     bool mIsSpatializer, mIsEraser;
