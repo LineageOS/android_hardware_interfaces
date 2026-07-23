@@ -29,6 +29,49 @@
 
 std::unique_ptr<DrmHalVTSVendorModule_V1::ContentConfiguration> gContentConfig;
 
+static bool WaitForServiceShutdown(benchmark::State& state, const char* drmInstance) {
+    // Wait for HAL to shut down.
+    // HALs typically have a 5-second delay after the last
+    // client disconnects before they exit. We wait slightly longer to be safe.
+    sleep(6);
+
+    // Verify the service is dead without waking it up.
+    // AServiceManager_checkService returns nullptr if the service is stopped.
+    ndk::SpAIBinder existingBinder(AServiceManager_checkService(drmInstance));
+    if (existingBinder.get() != nullptr) {
+        existingBinder = nullptr;
+        state.SkipWithError(
+                "Service is still running. Another process is holding a binder reference.");
+        return false;
+    }
+    return true;
+}
+
+static auto WakeUpAndCreatePlugin(benchmark::State& state, const char* drmInstance) {
+    std::shared_ptr<IDrmFactory> drmFactory;
+    std::shared_ptr<IDrmPlugin> plugin;
+
+    // waitForService will wake up the service.
+    drmFactory =
+            IDrmFactory::fromBinder(::ndk::SpAIBinder(AServiceManager_waitForService(drmInstance)));
+
+    if (!drmFactory) {
+        state.SkipWithError("Failed to wake up HAL");
+        return std::make_pair(drmFactory, plugin);
+    }
+
+    std::array<uint8_t, 16> wv_uuid_bytes = {0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce,
+                                             0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d, 0x21, 0xed};
+    Uuid widevine_uuid{wv_uuid_bytes};
+    auto ret = drmFactory->createDrmPlugin(widevine_uuid,
+                                           "aidl.android.hardware.drm.cold_benchmark", &plugin);
+    if (!ret.isOk() || !plugin) {
+        state.SkipWithError("Failed to create plugin");
+        return std::make_pair(drmFactory, plugin);
+    }
+    return std::make_pair(drmFactory, plugin);
+}
+
 static void BM_ColdStart_GetKeyRequest(benchmark::State& state) {
     const char* drmInstance = "android.hardware.drm.IDrmFactory/widevine";
     if (!gContentConfig) {
@@ -37,45 +80,19 @@ static void BM_ColdStart_GetKeyRequest(benchmark::State& state) {
     }
 
     for (auto _ : state) {
-        // Wait for HAL to shut down.
         state.PauseTiming();
-
-        // HALs typically have a 5-second delay after the last
-        // client disconnects before they exit. We wait slightly longer to be safe.
-        sleep(6);
-
-        // Verify the service is dead without waking it up.
-        // AServiceManager_checkService returns nullptr if the service is stopped.
-        ndk::SpAIBinder existingBinder(AServiceManager_checkService(drmInstance));
-        if (existingBinder.get() != nullptr) {
-            existingBinder = nullptr;
-            state.SkipWithError("Service is still running. Another process is holding a binder reference.");
+        if (!WaitForServiceShutdown(state, drmInstance)) {
             return;
         }
 
         // Use a scope block so all smart pointers are destroyed when expected.
         {
-            // waitForService will wake up the service.
-            auto drmFactory = IDrmFactory::fromBinder(
-                    ::ndk::SpAIBinder(AServiceManager_waitForService(drmInstance)));
-
-            if (!drmFactory) {
-                state.SkipWithError("Failed to wake up HAL");
+            auto [drmFactory, plugin] = WakeUpAndCreatePlugin(state, drmInstance);
+            if (!plugin) {
                 return;
             }
 
-            std::shared_ptr<IDrmPlugin> plugin;
-            std::array<uint8_t, 16> wv_uuid_bytes = {
-                0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce,
-                0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d, 0x21, 0xed
-            };
-            Uuid widevine_uuid{ wv_uuid_bytes };
-            auto ret = drmFactory->createDrmPlugin(widevine_uuid, "aidl.android.hardware.drm.cold_benchmark", &plugin);
-            if (!ret.isOk() || !plugin) {
-                state.SkipWithError("Failed to create plugin");
-                return;
-            }
-
+// TODO(b/490191438) Consider removing conditional compilation
 #if defined(COMPILE_SECURITY_LEVEL_L3)
             SecurityLevel sec_level = SecurityLevel::SW_SECURE_CRYPTO;
 #elif defined(COMPILE_SECURITY_LEVEL_L1)
@@ -95,8 +112,11 @@ static void BM_ColdStart_GetKeyRequest(benchmark::State& state) {
             KeyRequest result;
             // Resume timing to measure cold getKeyRequest.
             state.ResumeTiming();
-            ret = plugin->getKeyRequest(sessionId, gContentConfig->initData, gContentConfig->mimeType,
-                                  KeyType::STREAMING, DrmBenchmarkWrapper::toAidlKeyedVector(gContentConfig->optionalParameters), &result);
+            auto ret = plugin->getKeyRequest(
+                    sessionId, gContentConfig->initData, gContentConfig->mimeType,
+                    KeyType::STREAMING,
+                    DrmBenchmarkWrapper::toAidlKeyedVector(gContentConfig->optionalParameters),
+                    &result);
 
             if (!ret.isOk()) {
                 state.SkipWithError("Failed to getKeyRequest");
@@ -112,6 +132,73 @@ static void BM_ColdStart_GetKeyRequest(benchmark::State& state) {
 
 BENCHMARK(BM_ColdStart_GetKeyRequest)->Unit(benchmark::kMillisecond)->Iterations(10);
 
+static void BM_ColdStart_WaitForService(benchmark::State& state) {
+    const char* drmInstance = "android.hardware.drm.IDrmFactory/widevine";
+
+    for (auto _ : state) {
+        state.PauseTiming();
+        if (!WaitForServiceShutdown(state, drmInstance)) {
+            return;
+        }
+
+        state.ResumeTiming();
+        ::ndk::SpAIBinder binder(AServiceManager_waitForService(drmInstance));
+        state.PauseTiming();
+
+        if (binder.get() == nullptr) {
+            state.SkipWithError("Failed to wait for service");
+            return;
+        }
+    }
+
+    state.counters["Total_Iterations"] = state.iterations();
+}
+
+BENCHMARK(BM_ColdStart_WaitForService)->Unit(benchmark::kMillisecond)->Iterations(10);
+
+static void BM_ColdStart_OpenSession(benchmark::State& state) {
+    const char* drmInstance = "android.hardware.drm.IDrmFactory/widevine";
+
+    for (auto _ : state) {
+        state.PauseTiming();
+        if (!WaitForServiceShutdown(state, drmInstance)) {
+            return;
+        }
+
+        // Wake up factory and create plugin but don't time them.
+        auto [drmFactory, plugin] = WakeUpAndCreatePlugin(state, drmInstance);
+        if (!plugin) {
+            return;
+        }
+
+// TODO(b/490191438) Consider removing conditional compilation
+#if defined(COMPILE_SECURITY_LEVEL_L3)
+        SecurityLevel sec_level = SecurityLevel::SW_SECURE_CRYPTO;
+#elif defined(COMPILE_SECURITY_LEVEL_L1)
+        SecurityLevel sec_level = SecurityLevel::HW_SECURE_ALL;
+#else
+        SecurityLevel sec_level = SecurityLevel::DEFAULT;
+#endif
+        std::vector<uint8_t> sessionId;
+
+        state.ResumeTiming();
+        auto open_res = plugin->openSession(sec_level, &sessionId);
+        state.PauseTiming();
+
+        if (!open_res.isOk() || sessionId.empty()) {
+            std::string error_msg = "Failed to open session: " + open_res.getDescription();
+            state.SkipWithError(error_msg.c_str());
+            return;
+        }
+
+        plugin->closeSession(sessionId);
+    }
+
+    state.counters["Total_Iterations"] = state.iterations();
+}
+
+BENCHMARK(BM_ColdStart_OpenSession)->Unit(benchmark::kMillisecond)->Iterations(10);
+
 int main(int argc, char** argv) {
     ::benchmark::Initialize(&argc, argv);
     ABinderProcess_setThreadPoolMaxThreadCount(1);
@@ -124,6 +211,7 @@ int main(int argc, char** argv) {
         if (provisioner) {
             ALOGD("Provisioner created successfully");
 
+// TODO(b/490191438) Consider removing conditional compilation
 #if defined(COMPILE_SECURITY_LEVEL_L3)
             provisioner->setSecurityLevel(SecurityLevel::SW_SECURE_CRYPTO);
 #else

@@ -271,6 +271,7 @@ namespace {
 
 std::pair<std::string, SecurityLevel> ParseCommandLineFlags(int argc, char** argv) {
     std::string service_name = "widevine";
+// TODO(b/490191438) Consider removing conditional compilation
 #if defined(COMPILE_SECURITY_LEVEL_L3)
     SecurityLevel sec_level = SecurityLevel::SW_SECURE_CRYPTO;
 #elif defined(COMPILE_SECURITY_LEVEL_L1)
