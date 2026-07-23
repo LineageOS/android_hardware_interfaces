@@ -9268,11 +9268,14 @@ TEST_P(VsrRequirementTest, Vsr16Test) {
 // @VsrTest = GMS-VSR-3.10-023
 // @VsrTest = VSR-3.10-023
 TEST_P(VsrRequirementTest, Vsr17Test) {
+    int product_first_api_level = get_product_first_api_level_or_fail();
     int board_api_level = get_board_api_level_or_fail();
     int board_first_api_level = get_board_first_api_level_if_available();
-    bool gms_vsr_condition = board_api_level >= 202604 || board_first_api_level >= 202604;
+    bool gms_vsr_condition = product_first_api_level >= 37 &&
+                             (board_api_level >= 202604 || board_first_api_level >= 202604);
     if (!gms_vsr_condition) {
-        GTEST_SKIP() << "Applies only if board API level (" << board_api_level
+        GTEST_SKIP() << "Applies only if product first API level (" << product_first_api_level
+                     << ") is >= 37 and either board API level (" << board_api_level
                      << ") or board first API level (" << board_first_api_level << ") is >= 202604";
     }
     if (SecLevel() == SecurityLevel::STRONGBOX) {
