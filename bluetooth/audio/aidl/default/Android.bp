@@ -10,7 +10,7 @@ package {
 cc_library_shared {
     name: "android.hardware.bluetooth.audio-impl",
     vendor: true,
-    vintf_fragments: ["bluetooth_audio.xml"],
+    required: ["android.hardware.bluetooth.audio-vendor.xml"],
     defaults: [
         "aconfig_lib_cc_static_link.defaults",
         "latest_android_hardware_bluetooth_audio_ndk_shared",
@@ -43,9 +43,26 @@ cc_library_shared {
     ],
 }
 
+prebuilt_defaults {
+    name: "android.hardware.bluetooth.audio.xml-defaults",
+    src: select(soong_config_variable("audio_hal", "fcm_version"), {
+        "SYSTEM": "bluetooth_audio_v7.xml",
+        "FCM_202704": "bluetooth_audio_v7.xml",
+        default: "bluetooth_audio_v6.xml",
+    }),
+    filename: "bluetooth_audio.xml",
+}
+
 prebuilt_etc {
     name: "android.hardware.bluetooth.audio.xml",
-    src: "bluetooth_audio.xml",
+    defaults: ["android.hardware.bluetooth.audio.xml-defaults"],
     sub_dir: "vintf",
     installable: false,
+}
+
+prebuilt_etc {
+    name: "android.hardware.bluetooth.audio-vendor.xml",
+    defaults: ["android.hardware.bluetooth.audio.xml-defaults"],
+    sub_dir: "vintf/manifest",
+    vendor: true,
 }
