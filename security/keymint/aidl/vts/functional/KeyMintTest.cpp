@@ -9230,7 +9230,8 @@ INSTANTIATE_KEYMINT_AIDL_TEST(ModuleHashTest);
 
 using VsrRequirementTest = KeyMintAidlTestBase;
 
-// @VsrTest = VSR-3.10-008
+// @VsrTest = 3.10-008
+// @VsrTest = 3.10-009
 TEST_P(VsrRequirementTest, Vsr13Test) {
     int vendor_api_level = get_vendor_api_level();
     if (vendor_api_level < __ANDROID_API_T__) {
@@ -9240,7 +9241,7 @@ TEST_P(VsrRequirementTest, Vsr13Test) {
     EXPECT_GE(AidlVersion(), 2) << "VSR 13+ requires KeyMint version 2";
 }
 
-// @VsrTest = VSR-3.10-013.001
+// @VsrTest = 3.10-013.001
 TEST_P(VsrRequirementTest, Vsr14Test) {
     int vendor_api_level = get_vendor_api_level();
     if (vendor_api_level < __ANDROID_API_U__) {
@@ -9250,7 +9251,7 @@ TEST_P(VsrRequirementTest, Vsr14Test) {
     EXPECT_GE(AidlVersion(), 3) << "VSR 14+ requires KeyMint version 3";
 }
 
-// @VsrTest = GMS-VSR-3.10-019
+// @VsrTest = 3.10-019
 TEST_P(VsrRequirementTest, Vsr16Test) {
     int board_api_level = get_board_api_level_or_fail();
     int board_first_api_level = get_board_first_api_level_if_available();
@@ -9265,8 +9266,8 @@ TEST_P(VsrRequirementTest, Vsr16Test) {
     EXPECT_GE(AidlVersion(), 4) << "VSR 16+ requires KeyMint version 4 in TEE";
 }
 
-// @VsrTest = GMS-VSR-3.10-023
-// @VsrTest = VSR-3.10-023
+// @VsrTest = 3.10-023
+// @VsrTest = 3.10-020.001
 TEST_P(VsrRequirementTest, Vsr17Test) {
     int board_api_level = get_board_api_level_or_fail();
     int board_first_api_level = get_board_first_api_level_if_available();
