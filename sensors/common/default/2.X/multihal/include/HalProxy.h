@@ -219,6 +219,9 @@ class HalProxy : public V2_0::implementation::IScopedWakelockRefCounter,
     //! The mutex protecting writing to the fmq and the pending events queue
     std::mutex mEventQueueWriteMutex;
 
+    //! The mutex protecting initialization sequence and thread lifecycle
+    std::mutex mInitMutex;
+
     //! The condition variable waiting on pending write events to stack up
     std::condition_variable mEventQueueWriteCV;
 

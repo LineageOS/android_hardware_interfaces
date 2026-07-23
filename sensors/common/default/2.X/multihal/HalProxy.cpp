@@ -214,6 +214,7 @@ Return<Result> HalProxy::initializeCommon(
         std::unique_ptr<EventMessageQueueWrapperBase>& eventQueue,
         std::unique_ptr<WakeLockMessageQueueWrapperBase>& wakeLockQueue,
         const sp<ISensorsCallbackWrapperBase>& sensorsCallback) {
+    std::lock_guard<std::mutex> lock(mInitMutex);
     Result result = Result::OK;
 
     stopThreads();
