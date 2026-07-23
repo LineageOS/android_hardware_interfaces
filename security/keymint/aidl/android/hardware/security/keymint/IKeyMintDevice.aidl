@@ -567,7 +567,8 @@ interface IKeyMintDevice {
      *
      * @param keyBlob The opaque descriptor returned by generateKey() or importKey();
      *
-     * @return error See the ErrorCode enum.
+     * @return error See the ErrorCode enum. This method must always return ErrorCode::OK,
+     *         even if the key blob was not deleted (e.g. because it was invalid or not found).
      */
     void deleteKey(in byte[] keyBlob);
 
