@@ -617,6 +617,16 @@ std::shared_ptr<IRemotelyProvisionedComponent> matching_rp_instance(const std::s
     return nullptr;
 }
 
+vector<uint8_t> CorruptKeyBlob(const vector<uint8_t>& valid_key_blob) {
+    vector<uint8_t> corrupted_blob = valid_key_blob;
+    if (!corrupted_blob.empty()) {
+        // Flip a bit in the middle of the blob to corrupt it generically.
+        // The middle is a good place because it is unlikely to be part of a header.
+        corrupted_blob[corrupted_blob.size() / 2] ^= 0x01;
+    }
+    return corrupted_blob;
+}
+
 }  // namespace
 
 typedef KeyMintAidlTestBase NewKeyGenerationTest;
@@ -8482,6 +8492,55 @@ TEST_P(KeyDeletionTest, DeleteKey) {
 }
 
 /**
+ * KeyDeletionTest.DeleteKeyForgery
+ *
+ * This test checks that attempting to delete a key using a forged key blob which fails decryption
+ * does not delete the secure deletion slot.
+ */
+TEST_P(KeyDeletionTest, DeleteKeyForgery) {
+    auto error = GenerateKey(AuthorizationSetBuilder()
+                                     .RsaSigningKey(2048, 65537)
+                                     .Digest(Digest::NONE)
+                                     .Padding(PaddingMode::NONE)
+                                     .Authorization(TAG_NO_AUTH_REQUIRED)
+                                     .Authorization(TAG_ROLLBACK_RESISTANCE)
+                                     .SetDefaultValidity());
+    if (error == ErrorCode::ROLLBACK_RESISTANCE_UNAVAILABLE) {
+        GTEST_SKIP() << "Rollback resistance not supported";
+    }
+    ASSERT_EQ(ErrorCode::OK, error);
+    AuthorizationSet hardwareEnforced(SecLevelAuthorizations());
+    ASSERT_TRUE(hardwareEnforced.Contains(TAG_ROLLBACK_RESISTANCE));
+
+    // Corrupt the keyblob
+    vector<uint8_t> valid_key_blob = key_blob_;
+    vector<uint8_t> forged_key_blob = CorruptKeyBlob(valid_key_blob);
+    ASSERT_FALSE(forged_key_blob.empty());
+
+    // Attempt to delete using the corrupt keyblob.
+    // The TA should reject this and not delete the slot.
+    // Note: The deleteKey spec requires it to always return OK even if the keyblob
+    // is invalid, decryption fails, or the key is not found.
+    EXPECT_EQ(ErrorCode::OK, DeleteKey(&forged_key_blob, /* keep_key_blob */ false));
+
+    // Verify the original key is still usable (slot was not deleted)
+    AuthorizationSet begin_out_params;
+    EXPECT_EQ(ErrorCode::OK,
+              Begin(KeyPurpose::SIGN, valid_key_blob,
+                    AuthorizationSetBuilder().Digest(Digest::NONE).Padding(PaddingMode::NONE),
+                    &begin_out_params));
+    AbortIfNeeded();
+
+    // Delete with valid blob and verify it's unusable
+    EXPECT_EQ(ErrorCode::OK, DeleteKey(&valid_key_blob, /* keep_key_blob */ true));
+    EXPECT_EQ(ErrorCode::INVALID_KEY_BLOB,
+              Begin(KeyPurpose::SIGN, valid_key_blob,
+                    AuthorizationSetBuilder().Digest(Digest::NONE).Padding(PaddingMode::NONE),
+                    &begin_out_params));
+    AbortIfNeeded();
+}
+
+/**
  * KeyDeletionTest.DeleteKeyInUse
  *
  * This test checks that deleting a key that is mid-operation doesn't cause serious failures.
@@ -9230,7 +9289,8 @@ INSTANTIATE_KEYMINT_AIDL_TEST(ModuleHashTest);
 
 using VsrRequirementTest = KeyMintAidlTestBase;
 
-// @VsrTest = VSR-3.10-008
+// @VsrTest = 3.10-008
+// @VsrTest = 3.10-009
 TEST_P(VsrRequirementTest, Vsr13Test) {
     int vendor_api_level = get_vendor_api_level();
     if (vendor_api_level < __ANDROID_API_T__) {
@@ -9240,7 +9300,7 @@ TEST_P(VsrRequirementTest, Vsr13Test) {
     EXPECT_GE(AidlVersion(), 2) << "VSR 13+ requires KeyMint version 2";
 }
 
-// @VsrTest = VSR-3.10-013.001
+// @VsrTest = 3.10-013.001
 TEST_P(VsrRequirementTest, Vsr14Test) {
     int vendor_api_level = get_vendor_api_level();
     if (vendor_api_level < __ANDROID_API_U__) {
@@ -9250,13 +9310,16 @@ TEST_P(VsrRequirementTest, Vsr14Test) {
     EXPECT_GE(AidlVersion(), 3) << "VSR 14+ requires KeyMint version 3";
 }
 
-// @VsrTest = GMS-VSR-3.10-019
+// @VsrTest = 3.10-019
 TEST_P(VsrRequirementTest, Vsr16Test) {
+    int product_first_api_level = get_product_first_api_level_or_fail();
     int board_api_level = get_board_api_level_or_fail();
     int board_first_api_level = get_board_first_api_level_if_available();
-    bool gms_vsr_condition = board_api_level >= 202504 || board_first_api_level >= 202504;
+    bool gms_vsr_condition = product_first_api_level >= 36 &&
+                             (board_api_level >= 202504 || board_first_api_level >= 202504);
     if (!gms_vsr_condition) {
-        GTEST_SKIP() << "Applies only if board API level (" << board_api_level
+        GTEST_SKIP() << "Applies only if product first API level (" << product_first_api_level
+                     << ") is >= 36 and either board API level (" << board_api_level
                      << ") or board first API level (" << board_first_api_level << ") is >= 202504";
     }
     if (SecLevel() == SecurityLevel::STRONGBOX) {
@@ -9265,14 +9328,17 @@ TEST_P(VsrRequirementTest, Vsr16Test) {
     EXPECT_GE(AidlVersion(), 4) << "VSR 16+ requires KeyMint version 4 in TEE";
 }
 
-// @VsrTest = GMS-VSR-3.10-023
-// @VsrTest = VSR-3.10-023
+// @VsrTest = 3.10-023
+// @VsrTest = 3.10-020.001
 TEST_P(VsrRequirementTest, Vsr17Test) {
+    int product_first_api_level = get_product_first_api_level_or_fail();
     int board_api_level = get_board_api_level_or_fail();
     int board_first_api_level = get_board_first_api_level_if_available();
-    bool gms_vsr_condition = board_api_level >= 202604 || board_first_api_level >= 202604;
+    bool gms_vsr_condition = product_first_api_level >= 37 &&
+                             (board_api_level >= 202604 || board_first_api_level >= 202604);
     if (!gms_vsr_condition) {
-        GTEST_SKIP() << "Applies only if board API level (" << board_api_level
+        GTEST_SKIP() << "Applies only if product first API level (" << product_first_api_level
+                     << ") is >= 37 and either board API level (" << board_api_level
                      << ") or board first API level (" << board_first_api_level << ") is >= 202604";
     }
     if (SecLevel() == SecurityLevel::STRONGBOX) {

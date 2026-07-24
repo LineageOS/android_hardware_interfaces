@@ -2127,6 +2127,13 @@ int get_vendor_api_level() {
     return std::min(product_api_level, vendor_api_level);
 }
 
+int get_product_first_api_level_or_fail() {
+    int product_first_api_level = ::android::base::GetIntProperty("ro.product.first_api_level", -1);
+    // `ro.product.first_api_level` must always be populated.
+    EXPECT_NE(product_first_api_level, -1) << "Could not find ro.product.first_api_level";
+    return product_first_api_level;
+}
+
 int get_board_api_level_or_fail() {
     int board_api_level = ::android::base::GetIntProperty("ro.board.api_level", -1);
     // `ro.board.api_level` must be populated for Android 14 QPR3 and later.

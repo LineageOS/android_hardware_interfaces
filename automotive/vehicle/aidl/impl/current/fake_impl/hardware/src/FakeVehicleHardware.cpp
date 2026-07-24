@@ -972,7 +972,9 @@ VhalResult<void> FakeVehicleHardware::synchronizeHvacTemp(int32_t hvacDualOnArea
     std::optional<float> tempCToSynchronize = newTempC;
     for (size_t i = 0; i < hvacTemperatureSetValues.size(); i++) {
         int32_t areaId = hvacTemperatureSetValues[i]->areaId;
-        if ((hvacDualOnAreaId & areaId) != areaId) {
+        bool matchesArea =
+                (areaId == 0) ? (hvacDualOnAreaId == 0) : ((hvacDualOnAreaId & areaId) == areaId);
+        if (!matchesArea) {
             continue;
         }
         if (hvacTemperatureSetValues[i]->status != VehiclePropertyStatus::AVAILABLE) {
@@ -1009,8 +1011,11 @@ std::optional<int32_t> FakeVehicleHardware::getSyncedAreaIdIfHvacDualOn(
     }
     auto& hvacDualOnValues = hvacDualOnResults.value();
     for (size_t i = 0; i < hvacDualOnValues.size(); i++) {
-        if ((hvacDualOnValues[i]->areaId & hvacTemperatureSetAreaId) == hvacTemperatureSetAreaId &&
-            hvacDualOnValues[i]->value.int32Values.size() == 1 &&
+        bool matchesArea = (hvacTemperatureSetAreaId == 0)
+                                   ? (hvacDualOnValues[i]->areaId == 0)
+                                   : ((hvacDualOnValues[i]->areaId & hvacTemperatureSetAreaId) ==
+                                      hvacTemperatureSetAreaId);
+        if (matchesArea && hvacDualOnValues[i]->value.int32Values.size() == 1 &&
             hvacDualOnValues[i]->value.int32Values[0] == 1) {
             return hvacDualOnValues[i]->areaId;
         }
@@ -1239,7 +1244,11 @@ void FakeVehicleHardware::sendHvacPropertiesCurrentValues(int32_t areaId, int32_
         auto& powerPropValues = powerPropResults.value();
         for (size_t j = 0; j < powerPropValues.size(); j++) {
             auto powerPropValue = std::move(powerPropValues[j]);
-            if ((powerPropValue->areaId & areaId) == powerPropValue->areaId) {
+            bool matchesArea =
+                    (powerPropValue->areaId == 0)
+                            ? (areaId == 0)
+                            : ((powerPropValue->areaId & areaId) == powerPropValue->areaId);
+            if (matchesArea) {
                 powerPropValue->status = hvacPowerOnVal ? VehiclePropertyStatus::AVAILABLE
                                                         : VehiclePropertyStatus::UNAVAILABLE;
                 powerPropValue->timestamp = elapsedRealtimeNano();
