@@ -22,6 +22,7 @@
 #include <BluetoothAudioSessionReport.h>
 #include <android-base/logging.h>
 
+#include <cmath>
 #include <cstdint>
 
 namespace aidl {
