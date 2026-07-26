@@ -874,8 +874,13 @@ ndk::ScopedAStatus WifiNanIface::enableRequestInternal(char16_t cmd_id,
     if (!aidl_struct_util::convertAidlNanEnableRequestToLegacy(msg1, msg2, &legacy_msg)) {
         return createWifiStatus(WifiStatusCode::ERROR_INVALID_ARGS);
     }
+    auto legacy_hal_shared = legacy_hal_.lock();
+    if (!legacy_hal_shared) {
+        LOG(ERROR) << "NanEnableRequest: legacy HAL is not available";
+        return createWifiStatus(WifiStatusCode::ERROR_NOT_AVAILABLE);
+    }
     legacy_hal::wifi_error legacy_status =
-            legacy_hal_.lock()->nanEnableRequest(ifname_, cmd_id, legacy_msg);
+            legacy_hal_shared->nanEnableRequest(ifname_, cmd_id, legacy_msg);
     return createWifiStatusFromLegacyError(legacy_status);
 }
 

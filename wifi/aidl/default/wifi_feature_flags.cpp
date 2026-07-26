@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
+#include <sstream>
 #include <string>
 
 #include <android-base/logging.h>
+#include <android-base/parseint.h>
 #include <cutils/properties.h>
 
 #include "wifi_feature_flags.h"
@@ -198,24 +200,27 @@ static const std::vector<std::pair<std::string, std::vector<IWifiChip::ChipMode>
 WifiFeatureFlags::WifiFeatureFlags() {}
 
 std::vector<IWifiChip::ChipMode> WifiFeatureFlags::getChipModesForPrimary() {
+    std::vector<IWifiChip::ChipMode> result;
     std::array<char, PROPERTY_VALUE_MAX> buffer;
     auto res = property_get(kDebugPresetInterfaceCombinationIdxProperty, buffer.data(), nullptr);
     // Debug property not set, use the device preset concurrency combination.
-    if (res <= 0) return kChipModesPrimary;
-
-    // Debug property set, use one of the debug preset concurrency combination.
-    unsigned long idx = std::stoul(buffer.data());
-    if (idx >= kDebugChipModes.size()) {
-        LOG(ERROR) << "Invalid index set in property: "
-                   << kDebugPresetInterfaceCombinationIdxProperty;
-        return kChipModesPrimary;
+    if (res <= 0) {
+        result = kChipModesPrimary;
+    } else {
+        // Debug property set, use one of the debug preset concurrency combination.
+        unsigned long idx = 0;
+        if (!::android::base::ParseUint(buffer.data(), &idx) || idx >= kDebugChipModes.size()) {
+            LOG(ERROR) << "Invalid index set in property: "
+                       << kDebugPresetInterfaceCombinationIdxProperty;
+            result = kChipModesPrimary;
+        } else {
+            std::string name;
+            std::tie(name, result) = kDebugChipModes[idx];
+            LOG(INFO) << "Using debug chip mode: <" << name
+                      << "> set via property: " << kDebugPresetInterfaceCombinationIdxProperty;
+        }
     }
-    std::string name;
-    std::vector<IWifiChip::ChipMode> chip_modes;
-    std::tie(name, chip_modes) = kDebugChipModes[idx];
-    LOG(INFO) << "Using debug chip mode: <" << name
-              << "> set via property: " << kDebugPresetInterfaceCombinationIdxProperty;
-    return chip_modes;
+    return result;
 }
 
 std::vector<IWifiChip::ChipMode> WifiFeatureFlags::getChipModes(bool is_primary) {
