@@ -20,6 +20,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <optional>
 #include <set>
 
 #include <ModuleConfig.h>
@@ -69,11 +70,17 @@ using OpenOutputStreamReturn =
 
 namespace android::bluetooth::audio::aidl {
 
+const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration kDefaultMockAudioConfig = {
+        .sampleRateHz = 44100,
+        .channelMode = ::aidl::android::hardware::bluetooth::audio::ChannelMode::STEREO,
+        .bitsPerSample = 16};
+
 class BluetoothAudioPortMock : public BluetoothAudioPort {
   public:
     static constexpr int32_t kLatencyMs = 11;
 
     static std::atomic<bool> sSuspendCalled;
+    static ::aidl::android::hardware::bluetooth::audio::PcmConfiguration sMockAudioConfig;
 
     BluetoothAudioPortMock() = default;
     virtual ~BluetoothAudioPortMock() { unregisterPort(); }
@@ -96,16 +103,7 @@ class BluetoothAudioPortMock : public BluetoothAudioPort {
 
     bool loadAudioConfig(
             ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& audio_cfg) override {
-        if (isHfp()) {
-            audio_cfg.sampleRateHz = 16000;
-            audio_cfg.channelMode = ::aidl::android::hardware::bluetooth::audio::ChannelMode::MONO;
-            audio_cfg.bitsPerSample = 16;
-        } else {
-            audio_cfg.sampleRateHz = 44100;
-            audio_cfg.channelMode =
-                    ::aidl::android::hardware::bluetooth::audio::ChannelMode::STEREO;
-            audio_cfg.bitsPerSample = 16;
-        }
+        audio_cfg = sMockAudioConfig;
         size_t intervalUs;
         getPreferredDataIntervalUs(intervalUs);
         audio_cfg.dataIntervalUs = intervalUs;
@@ -184,6 +182,8 @@ class BluetoothAudioPortMock : public BluetoothAudioPort {
 
 std::set<AudioDeviceDescription> BluetoothAudioPortMock::mInstances;
 std::atomic<bool> BluetoothAudioPortMock::sSuspendCalled = false;
+::aidl::android::hardware::bluetooth::audio::PcmConfiguration
+        BluetoothAudioPortMock::sMockAudioConfig = kDefaultMockAudioConfig;
 
 }  // namespace android::bluetooth::audio::aidl
 
@@ -227,6 +227,11 @@ class ModuleBluetoothTest : public ::testing::Test {
         moduleConfig = std::make_unique<ModuleConfig>(module.get());
         ASSERT_EQ(EX_NONE, moduleConfig->getStatus().getExceptionCode())
                 << "ModuleConfig init error: " << moduleConfig->getError();
+    }
+
+    void TearDown() override {
+        BluetoothAudioPortMock::sMockAudioConfig =
+                android::bluetooth::audio::aidl::kDefaultMockAudioConfig;
     }
 
     void connectExternalDevice(const AudioPort& templatePort, AudioPort* connectedPort) {
@@ -541,8 +546,94 @@ TEST_F(ModuleBluetoothTest, GetNominalLatency) {
     EXPECT_EQ(actualLatencyMs, BluetoothAudioPortMock::kLatencyMs);
 }
 
+TEST_F(ModuleBluetoothTest, PopulateConnectedDevicePort_24000Hz) {
+    // Verifies that when the Bluetooth stack supports 24000 Hz,
+    // the HAL exposes 16000 Hz and 48000 Hz as supported sample rates.
+    BluetoothAudioPortMock::sMockAudioConfig.sampleRateHz = 24000;
+
+    // 1. Find a Bluetooth Output Device Port
+    auto ports = moduleConfig->getExternalDevicePorts();
+    auto portIt = std::find_if(ports.begin(), ports.end(), [](const auto& p) {
+        return p.ext.template get<AudioPortExt::Tag::device>().device.type.type ==
+               AudioDeviceType::OUT_HEADSET;
+    });
+    ASSERT_NE(portIt, ports.end()) << "No OUT_HEADSET port found";
+
+    // 2. Connect External Device
+    AudioPort connectedPort;
+    ASSERT_NO_FATAL_FAILURE(connectExternalDevice(*portIt, &connectedPort));
+
+    // 3. Verify sample rates include 24000, 16000, and 48000
+    ASSERT_FALSE(connectedPort.profiles.empty());
+    const auto& sampleRates = connectedPort.profiles[0].sampleRates;
+
+    EXPECT_NE(std::find(sampleRates.begin(), sampleRates.end(), 24000), sampleRates.end())
+            << "24000 Hz should be present";
+    EXPECT_NE(std::find(sampleRates.begin(), sampleRates.end(), 16000), sampleRates.end())
+            << "16000 Hz should be present when 24000 Hz is supported";
+    EXPECT_NE(std::find(sampleRates.begin(), sampleRates.end(), 48000), sampleRates.end())
+            << "48000 Hz should be present when 24000 Hz is supported";
+}
+
+TEST_F(ModuleBluetoothTest, PopulateConnectedDevicePort_16000Hz) {
+    // Verifies that when the Bluetooth stack supports 16000 Hz,
+    // the HAL exposes 32000 Hz and 48000 Hz as supported sample rates.
+    BluetoothAudioPortMock::sMockAudioConfig.sampleRateHz = 16000;
+
+    auto ports = moduleConfig->getExternalDevicePorts();
+    auto portIt = std::find_if(ports.begin(), ports.end(), [](const auto& p) {
+        return p.ext.template get<AudioPortExt::Tag::device>().device.type.type ==
+               AudioDeviceType::OUT_HEADSET;
+    });
+    ASSERT_NE(portIt, ports.end()) << "No OUT_HEADSET port found";
+
+    AudioPort connectedPort;
+    ASSERT_NO_FATAL_FAILURE(connectExternalDevice(*portIt, &connectedPort));
+
+    ASSERT_FALSE(connectedPort.profiles.empty());
+    const auto& sampleRates = connectedPort.profiles[0].sampleRates;
+
+    EXPECT_NE(std::find(sampleRates.begin(), sampleRates.end(), 16000), sampleRates.end())
+            << "16000 Hz should be present";
+    EXPECT_NE(std::find(sampleRates.begin(), sampleRates.end(), 32000), sampleRates.end())
+            << "32000 Hz should be present when 16000 Hz is supported";
+    EXPECT_NE(std::find(sampleRates.begin(), sampleRates.end(), 48000), sampleRates.end())
+            << "48000 Hz should be present when 16000 Hz is supported";
+}
+
+TEST_F(ModuleBluetoothTest, PopulateConnectedDevicePort_8000Hz) {
+    // Verifies that when the Bluetooth stack supports 8000 Hz,
+    // the HAL exposes 32000 Hz and 48000 Hz as supported sample rates.
+    BluetoothAudioPortMock::sMockAudioConfig.sampleRateHz = 8000;
+
+    auto ports = moduleConfig->getExternalDevicePorts();
+    auto portIt = std::find_if(ports.begin(), ports.end(), [](const auto& p) {
+        return p.ext.template get<AudioPortExt::Tag::device>().device.type.type ==
+               AudioDeviceType::OUT_HEADSET;
+    });
+    ASSERT_NE(portIt, ports.end()) << "No OUT_HEADSET port found";
+
+    AudioPort connectedPort;
+    ASSERT_NO_FATAL_FAILURE(connectExternalDevice(*portIt, &connectedPort));
+
+    ASSERT_FALSE(connectedPort.profiles.empty());
+    const auto& sampleRates = connectedPort.profiles[0].sampleRates;
+
+    EXPECT_NE(std::find(sampleRates.begin(), sampleRates.end(), 8000), sampleRates.end())
+            << "8000 Hz should be present";
+    EXPECT_NE(std::find(sampleRates.begin(), sampleRates.end(), 32000), sampleRates.end())
+            << "32000 Hz should be present when 8000 Hz is supported";
+    EXPECT_NE(std::find(sampleRates.begin(), sampleRates.end(), 48000), sampleRates.end())
+            << "48000 Hz should be present when 8000 Hz is supported";
+}
+
 void ModuleBluetoothTest::runHfpScoManagedByAudioScenario(bool isScoManagedByAudio,
                                                           bool expectSuspend) {
+    BluetoothAudioPortMock::sMockAudioConfig.sampleRateHz = 16000;
+    BluetoothAudioPortMock::sMockAudioConfig.channelMode =
+            ::aidl::android::hardware::bluetooth::audio::ChannelMode::MONO;
+    BluetoothAudioPortMock::sMockAudioConfig.bitsPerSample = 16;
+
     auto config = ::aidl::android::hardware::audio::core::internal::getBluetoothConfiguration(
             true /*enableExtraPorts*/);
     module = ndk::SharedRefBase::make<ModuleBluetoothMock>(std::move(config), isScoManagedByAudio);
