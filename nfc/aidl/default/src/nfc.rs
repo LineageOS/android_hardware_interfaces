@@ -43,27 +43,7 @@ struct NfcClient {
     death_recipient: DeathRecipient,
 }
 
-impl NfcClient {
-    fn send_data_callback(&self, data: &[u8]) -> binder::Result<()> {
-        match self.callback.sendData(data) {
-            Err(err) => {
-                info!("Failed to send data: {err}");
-                Err(err)
-            }
-            _ => Ok(()),
-        }
-    }
 
-    fn send_event_callback(&self, event: NfcEvent, status: NfcStatus) -> binder::Result<()> {
-        match self.callback.sendEvent(event, status) {
-            Err(err) => {
-                info!("Failed to send event: {err}");
-                Err(err)
-            }
-            _ => Ok(()),
-        }
-    }
-}
 
 #[derive(Default)]
 enum NfcSession {
@@ -82,12 +62,7 @@ struct NfcServiceStatus {
 }
 
 impl NfcServiceStatus {
-    fn unwrap_mut_opened(&mut self) -> &mut NfcClient {
-        match self.session {
-            NfcSession::Opened(ref mut client) => client,
-            _ => unreachable!(),
-        }
-    }
+
 
     fn ensure_opened(&self) -> binder::Result<&NfcClient> {
         match self.session {
@@ -99,13 +74,13 @@ impl NfcServiceStatus {
         }
     }
 
-    async fn close(&mut self) -> binder::Result<()> {
+    async fn close(&mut self) -> binder::Result<Option<Strong<dyn INfcClientCallback>>> {
         match self.session {
             NfcSession::Opened(ref mut client) => {
                 let _ = client.callback.as_binder().unlink_to_death(&mut client.death_recipient);
-                let res = client.send_event_callback(NfcEvent::CLOSE_CPLT, NfcStatus::OK);
+                let callback = client.callback.clone();
                 self.session = NfcSession::Closed;
-                res
+                Ok(Some(callback))
             }
             _ => Err(binder::Status::new_service_specific_error(NfcStatus::FAILED.0, None)),
         }
@@ -186,11 +161,17 @@ impl NfcService {
                     );
                 }
 
-                let status = status_clone.lock().await;
-                if let NfcSession::Opened(ref client) = status.session {
-                    if let Err(e) = client.send_data_callback(&buf[0..total_packet_length]) {
+                let callback = {
+                    let status = status_clone.lock().await;
+                    if let NfcSession::Opened(ref client) = status.session {
+                        Some(client.callback.clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(callback) = callback {
+                    if let Err(e) = callback.sendData(&buf[0..total_packet_length]) {
                         info!("Failed to send data callback. Maybe closed?: err={e:?}");
-                        // If client is disconnected, DeathRecipient will handle clean up.
                     }
                 } else {
                     info!("Nfc service is closed. Dropping incoming packets");
@@ -230,12 +211,6 @@ impl INfcAsyncServer for NfcService {
     async fn open(&self, callback: &Strong<dyn INfcClientCallback>) -> binder::Result<()> {
         info!("open");
 
-        let mut status = self.status.lock().await;
-        if let NfcSession::Opened(ref _client) = status.session {
-            info!("already opened. closing first.");
-            let _ = status.close().await;
-        }
-
         let status_weak = Arc::downgrade(&self.status);
         let callback_clone = callback.clone();
         let mut death_recipient = DeathRecipient::new(move || {
@@ -251,31 +226,69 @@ impl INfcAsyncServer for NfcService {
         });
         callback.as_binder().link_to_death(&mut death_recipient)?;
 
-        status.session =
-            NfcSession::Opened(NfcClient { callback: callback.clone(), death_recipient });
+        let old_callback = {
+            let mut status = self.status.lock().await;
+            let old_cb = match std::mem::replace(&mut status.session, NfcSession::Closed) {
+                NfcSession::Opened(mut client) => {
+                    let _ = client.callback.as_binder().unlink_to_death(&mut client.death_recipient);
+                    Some(client.callback)
+                }
+                _ => None,
+            };
+            status.session =
+                NfcSession::Opened(NfcClient { callback: callback.clone(), death_recipient });
+            old_cb
+        };
 
-        let session = status.unwrap_mut_opened();
-        session.send_event_callback(NfcEvent::OPEN_CPLT, NfcStatus::OK)
+        if let Some(callback) = old_callback {
+            let _ = callback.sendEvent(NfcEvent::CLOSE_CPLT, NfcStatus::OK);
+        }
+
+        match callback.sendEvent(NfcEvent::OPEN_CPLT, NfcStatus::OK) {
+            Err(err) => {
+                info!("Failed to send OPEN_CPLT event: {err}");
+                Err(err)
+            }
+            _ => Ok(()),
+        }
     }
 
     async fn close(&self, _close_type: NfcCloseType) -> binder::Result<()> {
         info!("close");
 
-        let mut status = self.status.lock().await;
-        match status.session {
-            NfcSession::Opened(_) => status.close().await,
-            _ => {
-                error!("NFC isn't opened");
-                Err(binder::Status::new_service_specific_error(NfcStatus::FAILED.0, None))
+        let callback = {
+            let mut status = self.status.lock().await;
+            match status.session {
+                NfcSession::Opened(_) => status.close().await?,
+                _ => {
+                    error!("NFC isn't opened");
+                    return Err(binder::Status::new_service_specific_error(NfcStatus::FAILED.0, None));
+                }
+            }
+        };
+        if let Some(callback) = callback {
+            if let Err(e) = callback.sendEvent(NfcEvent::CLOSE_CPLT, NfcStatus::OK) {
+                info!("Failed to send CLOSE_CPLT event: {e}");
+                return Err(e);
             }
         }
+        Ok(())
     }
 
     async fn coreInitialized(&self) -> binder::Result<()> {
         info!("coreInitialized");
-        let status = self.status.lock().await;
-        let client = status.ensure_opened()?;
-        client.send_event_callback(NfcEvent::POST_INIT_CPLT, NfcStatus::OK)
+        let callback = {
+            let status = self.status.lock().await;
+            let client = status.ensure_opened()?;
+            client.callback.clone()
+        };
+        match callback.sendEvent(NfcEvent::POST_INIT_CPLT, NfcStatus::OK) {
+            Err(err) => {
+                info!("Failed to send POST_INIT_CPLT event: {err}");
+                Err(err)
+            }
+            _ => Ok(()),
+        }
     }
 
     async fn factoryReset(&self) -> binder::Result<()> {
@@ -307,16 +320,34 @@ impl INfcAsyncServer for NfcService {
 
     async fn powerCycle(&self) -> binder::Result<()> {
         info!("powerCycle");
-        let status = self.status.lock().await;
-        let client = status.ensure_opened()?;
-        client.send_event_callback(NfcEvent::OPEN_CPLT, NfcStatus::OK)
+        let callback = {
+            let status = self.status.lock().await;
+            let client = status.ensure_opened()?;
+            client.callback.clone()
+        };
+        match callback.sendEvent(NfcEvent::OPEN_CPLT, NfcStatus::OK) {
+            Err(err) => {
+                info!("Failed to send OPEN_CPLT event: {err}");
+                Err(err)
+            }
+            _ => Ok(()),
+        }
     }
 
     async fn preDiscover(&self) -> binder::Result<()> {
         info!("preDiscover");
-        let status = self.status.lock().await;
-        let client = status.ensure_opened()?;
-        client.send_event_callback(NfcEvent::PRE_DISCOVER_CPLT, NfcStatus::OK)
+        let callback = {
+            let status = self.status.lock().await;
+            let client = status.ensure_opened()?;
+            client.callback.clone()
+        };
+        match callback.sendEvent(NfcEvent::PRE_DISCOVER_CPLT, NfcStatus::OK) {
+            Err(err) => {
+                info!("Failed to send PRE_DISCOVER_CPLT event: {err}");
+                Err(err)
+            }
+            _ => Ok(()),
+        }
     }
 
     async fn write(&self, data: &[u8]) -> binder::Result<i32> {
