@@ -198,6 +198,11 @@ class Face : public testing::TestWithParam<std::string> {
                 EXPECT_EQ(status, std::future_status::ready);
             }
 
+            // We have to unlink the death recipient so that it's not
+            // inadvertently called after the promise goes out of scope.
+            AIBinder_unlinkToDeath(binder, mHalDeathRecipient.get(),
+                                   static_cast<void*>(halDeathPromise.get()));
+
             ++retries;
         } while (!isOk && retries < 2);
 
