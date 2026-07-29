@@ -138,6 +138,9 @@ void HciRouterClientAgentImpl::NotifyHalStateChange(HalState new_state, HalState
             // wait for a HCI_RESET before they can send packets to the chip.
             is_bluetooth_chip_ready_ = true;
             break;
+        case HalState::kClosing:
+            // No boolean flags update and no callbacks for clients in this state.
+            break;
         default:
             if (is_bluetooth_chip_ready_) {
                 ForEachClient(
