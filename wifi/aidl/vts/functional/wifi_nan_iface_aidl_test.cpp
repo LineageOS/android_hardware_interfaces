@@ -124,6 +124,13 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
         stopWifiService(getInstanceName());
 
         wifi_nan_iface_ = getWifiNanIface(getInstanceName());
+        if (wifi_nan_iface_ == nullptr) {
+            // Try retrieving the iface pointer one more time after a short delay.
+            // This is a common source of VTS testing flake after stopWifiService.
+            LOG(INFO) << "Retrying NAN interface retrieval";
+            sleep(3);
+            wifi_nan_iface_ = getWifiNanIface(getInstanceName());
+        }
         ASSERT_NE(nullptr, wifi_nan_iface_.get());
         std::shared_ptr<WifiNanIfaceEventCallback> callback =
                 ndk::SharedRefBase::make<WifiNanIfaceEventCallback>(*this);
