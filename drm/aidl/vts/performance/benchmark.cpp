@@ -14,50 +14,26 @@
  * limitations under the License.
  */
 
-#define LOG_TAG "drm_hal_benchmark"
+#define LOG_TAG "drm_wv_hal_benchmark"
 
-#include <iostream>
-
-#include <android/binder_process.h>
-#include <log/log.h>
-#include <openssl/aes.h>
-
-#include <benchmark/benchmark.h>
-
-#include <aidl/android/hardware/drm/DecryptArgs.h>
-#include <aidl/android/hardware/drm/DestinationBuffer.h>
-#include <aidl/android/hardware/drm/ICryptoPlugin.h>
-#include <aidl/android/hardware/drm/IDrmPlugin.h>
-#include <aidl/android/hardware/drm/KeyRequest.h>
-#include <aidl/android/hardware/drm/KeyRequestType.h>
-#include <aidl/android/hardware/drm/KeySetId.h>
-#include <aidl/android/hardware/drm/KeyType.h>
 #include <aidl/android/hardware/drm/Mode.h>
 #include <aidl/android/hardware/drm/Pattern.h>
-#include <aidl/android/hardware/drm/SecurityLevel.h>
-#include <aidl/android/hardware/drm/SharedBuffer.h>
-#include <aidl/android/hardware/drm/Status.h>
-#include <aidl/android/hardware/drm/SubSample.h>
-
-using namespace aidl::android::hardware::drm;
-
-using std::cerr;
-using std::cout;
-using std::endl;
-using std::optional;
-using std::string;
-using std::unique_ptr;
-using std::vector;
-
-#define SMALL_MESSAGE_SIZE 64
-#define MEDIUM_MESSAGE_SIZE 1024
-#define LARGE_MESSAGE_SIZE 131072
-
-const char* kDrmIface = "android.hardware.drm.IDrmFactory";
+#include <android/binder_manager.h>
+#include <android/binder_process.h>
+#include <benchmark/benchmark.h>
+#include <getopt.h>
+#include <log/log.h>
+#include <iostream>
+#include <utility>
 
 #include "drm_hal_benchmark_utils.h"
 
-unique_ptr<DrmBenchmarkWrapper> drmBenchmark;
+using namespace aidl::android::hardware::drm;
+using namespace std;
+
+namespace {
+
+std::unique_ptr<DrmBenchmarkWrapper> drmBenchmark;
 
 static void settings(benchmark::internal::Benchmark* benchmark) {
     benchmark->Unit(benchmark::kMillisecond);
@@ -78,16 +54,20 @@ static void BM_OpenCloseSession(benchmark::State& state, SecurityLevel sec_level
     drmBenchmark->setSecurityLevel(sec_level);
     BenchmarkMetrics metrics(state);
     for (auto _ : state) {
+        auto start = std::chrono::high_resolution_clock::now();
         auto sessionId = drmBenchmark->openSession();
         if (sessionId.size() == 0) {
             state.SkipWithError("Failed to open session");
             return;
         }
         drmBenchmark->closeSession(sessionId);
+        auto end = std::chrono::high_resolution_clock::now();
+        std::chrono::duration<double> elapsed = end - start;
+        state.SetIterationTime(elapsed.count());
     }
 }
-BENCHMARK_CAPTURE(BM_OpenCloseSession, L1, SecurityLevel::HW_SECURE_ALL);
-BENCHMARK_CAPTURE(BM_OpenCloseSession, L3, SecurityLevel::SW_SECURE_CRYPTO);
+BENCHMARK_CAPTURE(BM_OpenCloseSession, L1, SecurityLevel::HW_SECURE_ALL)->UseManualTime();
+BENCHMARK_CAPTURE(BM_OpenCloseSession, L3, SecurityLevel::SW_SECURE_CRYPTO)->UseManualTime();
 
 static void BM_GetKeyRequest(benchmark::State& state, SecurityLevel sec_level) {
     drmBenchmark->setSecurityLevel(sec_level);
@@ -95,31 +75,31 @@ static void BM_GetKeyRequest(benchmark::State& state, SecurityLevel sec_level) {
     auto content = drmBenchmark->getContent();
 
     for (auto _ : state) {
-        state.PauseTiming();
         auto sessionId = drmBenchmark->openSession();
         if (sessionId.size() == 0) {
             state.SkipWithError("Failed to open session");
             return;
         }
-        state.ResumeTiming();
 
         KeyRequest result;
+        auto start = std::chrono::high_resolution_clock::now();
         auto ret = drmBenchmark->getDrmPlugin()->getKeyRequest(
                 sessionId, content.initData, content.mimeType, KeyType::STREAMING,
                 drmBenchmark->toAidlKeyedVector(content.optionalParameters), &result);
+        auto end = std::chrono::high_resolution_clock::now();
         if (!ret.isOk()) {
             state.SkipWithError("Failed to getKeyRequest");
             drmBenchmark->closeSession(sessionId);
             break;
         }
 
-        state.PauseTiming();
         drmBenchmark->closeSession(sessionId);
-        state.ResumeTiming();
+        std::chrono::duration<double> elapsed = end - start;
+        state.SetIterationTime(elapsed.count());
     }
 }
-BENCHMARK_CAPTURE(BM_GetKeyRequest, L1, SecurityLevel::HW_SECURE_ALL);
-BENCHMARK_CAPTURE(BM_GetKeyRequest, L3, SecurityLevel::SW_SECURE_CRYPTO);
+BENCHMARK_CAPTURE(BM_GetKeyRequest, L1, SecurityLevel::HW_SECURE_ALL)->UseManualTime();
+BENCHMARK_CAPTURE(BM_GetKeyRequest, L3, SecurityLevel::SW_SECURE_CRYPTO)->UseManualTime();
 
 static void BM_ProvideKeyResponse(benchmark::State& state, SecurityLevel sec_level) {
     drmBenchmark->setSecurityLevel(sec_level);
@@ -127,7 +107,6 @@ static void BM_ProvideKeyResponse(benchmark::State& state, SecurityLevel sec_lev
     auto content = drmBenchmark->getContent();
 
     for (auto _ : state) {
-        state.PauseTiming();
         auto sessionId = drmBenchmark->openSession();
         if (sessionId.size() == 0) {
             state.SkipWithError("Failed to open session");
@@ -148,157 +127,76 @@ static void BM_ProvideKeyResponse(benchmark::State& state, SecurityLevel sec_lev
         vector<uint8_t> keyResponse =
                 drmBenchmark->getVendorModule()->handleKeyRequest(keyRequest, content.serverUrl);
 
-        state.ResumeTiming();
-
         KeySetId keySetIdResult;
+        auto start = std::chrono::high_resolution_clock::now();
         auto res = drmBenchmark->getDrmPlugin()->provideKeyResponse(sessionId, keyResponse,
                                                                     &keySetIdResult);
+        auto end = std::chrono::high_resolution_clock::now();
         if (!res.isOk()) {
             state.SkipWithError("Failed to provideKeyResponse");
             drmBenchmark->closeSession(sessionId);
             break;
         }
 
-        state.PauseTiming();
         drmBenchmark->closeSession(sessionId);
-        state.ResumeTiming();
+        std::chrono::duration<double> elapsed = end - start;
+        state.SetIterationTime(elapsed.count());
     }
 }
-BENCHMARK_CAPTURE(BM_ProvideKeyResponse, L1, SecurityLevel::HW_SECURE_ALL)->Apply(settings);
-BENCHMARK_CAPTURE(BM_ProvideKeyResponse, L3, SecurityLevel::SW_SECURE_CRYPTO)->Apply(settings);
+BENCHMARK_CAPTURE(BM_ProvideKeyResponse, L1, SecurityLevel::HW_SECURE_ALL)
+        ->UseManualTime()
+        ->Apply(settings);
+BENCHMARK_CAPTURE(BM_ProvideKeyResponse, L3, SecurityLevel::SW_SECURE_CRYPTO)
+        ->UseManualTime()
+        ->Apply(settings);
 
-static void BM_Decrypt(benchmark::State& state, Mode mode, SecurityLevel sec_level) {
-    drmBenchmark->setSecurityLevel(sec_level);
-    BenchmarkMetrics metrics(state);
-    int msgSize = state.range(0);
-
-    auto sessionId = drmBenchmark->openSession();
-    if (sessionId.size() == 0) {
-        state.SkipWithError("Failed to open session");
-        return;
-    }
-
-    auto content = drmBenchmark->getContent();
-    if (content.keys.empty()) {
-        state.SkipWithError("No keys in content config");
-        drmBenchmark->closeSession(sessionId);
-        return;
-    }
-
-    KeyRequest result;
-    auto ret = drmBenchmark->getDrmPlugin()->getKeyRequest(
-            sessionId, content.initData, content.mimeType, KeyType::STREAMING,
-            drmBenchmark->toAidlKeyedVector(content.optionalParameters), &result);
-    if (!ret.isOk()) {
-        state.SkipWithError("Failed to getKeyRequest");
-        drmBenchmark->closeSession(sessionId);
-        return;
-    }
-
-    vector<uint8_t> keyResponse =
-            drmBenchmark->getVendorModule()->handleKeyRequest(result.request, content.serverUrl);
-
-    KeySetId keySetIdResult;
-    auto res = drmBenchmark->getDrmPlugin()->provideKeyResponse(sessionId, keyResponse,
-                                                                &keySetIdResult);
-    if (!res.isOk()) {
-        state.SkipWithError("Failed to provideKeyResponse");
-        drmBenchmark->closeSession(sessionId);
-        return;
-    }
-
-    drmBenchmark->getCryptoPlugin()->setMediaDrmSession(sessionId);
-
-    const auto& key = content.keys[0];
-    vector<uint8_t> iv(AES_BLOCK_SIZE, 0);
+static void BM_Decrypt_CENC(benchmark::State& state, SecurityLevel sec_level) {
     const Pattern noPattern = {0, 0};
-
-    const vector<SubSample> subSamples = {
-            {.numBytesOfClearData = 0, .numBytesOfEncryptedData = static_cast<int32_t>(msgSize)}};
-
-    SharedBuffer sourceBuffer;
-    drmBenchmark->getDecryptMemory(msgSize * 2, 0, sourceBuffer);
-
-    DecryptArgs args;
-    args.secure = key.isSecure;
-    args.keyId = key.keyId;
-    args.iv = iv;
-    args.mode = mode;
-    args.pattern = noPattern;
-    args.subSamples = subSamples;
-
-    SharedBuffer sourceRange;
-    sourceRange.bufferId = 0;
-    sourceRange.offset = 0;
-    sourceRange.size = msgSize;
-
-    SharedBuffer destRange;
-    destRange.bufferId = 0;
-    destRange.offset = msgSize;
-    destRange.size = msgSize;
-
-    args.source = std::move(sourceRange);
-    args.offset = 0;
-    args.destination = std::move(destRange);
-
-    for (auto _ : state) {
-        int32_t bytesWritten = 0;
-        auto res = drmBenchmark->getCryptoPlugin()->decrypt(args, &bytesWritten);
-        if (!res.isOk()) {
-            state.SkipWithError("Failed to decrypt");
-            break;
-        }
-    }
-    drmBenchmark->closeSession(sessionId);
+    PerformDecryptWorkload(state, Mode::AES_CTR, noPattern, sec_level, drmBenchmark.get());
 }
 
-static void BM_Decrypt_CTR(benchmark::State& state, SecurityLevel sec_level) {
-    BM_Decrypt(state, Mode::AES_CTR, sec_level);
+static void BM_Decrypt_CBCS(benchmark::State& state, SecurityLevel sec_level) {
+    const Pattern cbcsPattern = {.encryptBlocks = 1, .skipBlocks = 9};
+    PerformDecryptWorkload(state, Mode::AES_CBC, cbcsPattern, sec_level, drmBenchmark.get());
 }
 
-static void BM_Decrypt_CBC(benchmark::State& state, SecurityLevel sec_level) {
-    BM_Decrypt(state, Mode::AES_CBC, sec_level);
-}
-
-BENCHMARK_CAPTURE(BM_Decrypt_CTR, L1, SecurityLevel::HW_SECURE_ALL)
+BENCHMARK_CAPTURE(BM_Decrypt_CENC, L1, SecurityLevel::HW_SECURE_ALL)
         ->Args({SMALL_MESSAGE_SIZE})
+        ->Args({MEDIUM_MESSAGE_SIZE})
+        ->Args({SD_480P_MESSAGE_SIZE})
+        ->Args({HD_720P_MESSAGE_SIZE})
+        ->Args({FHD_1080P_MESSAGE_SIZE})
+        ->Args({UHD_4K_MESSAGE_SIZE})
+        ->UseManualTime()
         ->Apply(settings);
-BENCHMARK_CAPTURE(BM_Decrypt_CTR, L3, SecurityLevel::SW_SECURE_CRYPTO)
+BENCHMARK_CAPTURE(BM_Decrypt_CENC, L3, SecurityLevel::SW_SECURE_CRYPTO)
         ->Args({SMALL_MESSAGE_SIZE})
-        ->Apply(settings);
-BENCHMARK_CAPTURE(BM_Decrypt_CTR, L1, SecurityLevel::HW_SECURE_ALL)
         ->Args({MEDIUM_MESSAGE_SIZE})
-        ->Apply(settings);
-BENCHMARK_CAPTURE(BM_Decrypt_CTR, L3, SecurityLevel::SW_SECURE_CRYPTO)
-        ->Args({MEDIUM_MESSAGE_SIZE})
-        ->Apply(settings);
-BENCHMARK_CAPTURE(BM_Decrypt_CTR, L1, SecurityLevel::HW_SECURE_ALL)
-        ->Args({LARGE_MESSAGE_SIZE})
-        ->Apply(settings);
-BENCHMARK_CAPTURE(BM_Decrypt_CTR, L3, SecurityLevel::SW_SECURE_CRYPTO)
-        ->Args({LARGE_MESSAGE_SIZE})
+        ->Args({SD_480P_MESSAGE_SIZE})
+        ->Args({HD_720P_MESSAGE_SIZE})
+        ->Args({FHD_1080P_MESSAGE_SIZE})
+        ->Args({UHD_4K_MESSAGE_SIZE})
+        ->UseManualTime()
         ->Apply(settings);
 
-BENCHMARK_CAPTURE(BM_Decrypt_CBC, L1, SecurityLevel::HW_SECURE_ALL)
+BENCHMARK_CAPTURE(BM_Decrypt_CBCS, L1, SecurityLevel::HW_SECURE_ALL)
         ->Args({SMALL_MESSAGE_SIZE})
+        ->Args({MEDIUM_MESSAGE_SIZE})
+        ->Args({SD_480P_MESSAGE_SIZE})
+        ->Args({HD_720P_MESSAGE_SIZE})
+        ->Args({FHD_1080P_MESSAGE_SIZE})
+        ->Args({UHD_4K_MESSAGE_SIZE})
+        ->UseManualTime()
         ->Apply(settings);
-BENCHMARK_CAPTURE(BM_Decrypt_CBC, L3, SecurityLevel::SW_SECURE_CRYPTO)
+BENCHMARK_CAPTURE(BM_Decrypt_CBCS, L3, SecurityLevel::SW_SECURE_CRYPTO)
         ->Args({SMALL_MESSAGE_SIZE})
-        ->Apply(settings);
-BENCHMARK_CAPTURE(BM_Decrypt_CBC, L1, SecurityLevel::HW_SECURE_ALL)
         ->Args({MEDIUM_MESSAGE_SIZE})
+        ->Args({SD_480P_MESSAGE_SIZE})
+        ->Args({HD_720P_MESSAGE_SIZE})
+        ->Args({FHD_1080P_MESSAGE_SIZE})
+        ->Args({UHD_4K_MESSAGE_SIZE})
+        ->UseManualTime()
         ->Apply(settings);
-BENCHMARK_CAPTURE(BM_Decrypt_CBC, L3, SecurityLevel::SW_SECURE_CRYPTO)
-        ->Args({MEDIUM_MESSAGE_SIZE})
-        ->Apply(settings);
-BENCHMARK_CAPTURE(BM_Decrypt_CBC, L1, SecurityLevel::HW_SECURE_ALL)
-        ->Args({LARGE_MESSAGE_SIZE})
-        ->Apply(settings);
-BENCHMARK_CAPTURE(BM_Decrypt_CBC, L3, SecurityLevel::SW_SECURE_CRYPTO)
-        ->Args({LARGE_MESSAGE_SIZE})
-        ->Apply(settings);
-
-namespace {
 
 std::string ParseCommandLineFlags(int argc, char** argv) {
     std::string service_name = "widevine";
