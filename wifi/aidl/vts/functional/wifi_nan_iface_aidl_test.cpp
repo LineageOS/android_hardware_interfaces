@@ -77,6 +77,35 @@ bool isEssentialTierDevice() {
     property_get("ro.soc.et", is_essential_tier, "false");
     return strcmp(is_essential_tier, "true") == 0;
 }
+
+// GRF (Google Requirements Freeze) or Vendor Freeze devices retain an older vendor partition
+// while upgrading the system partition. These devices are identified by having
+// 'ro.board.first_api_level' set to a non-zero value.
+bool isGrfDevice() {
+    return property_get_int32("ro.board.first_api_level", 0) != 0;
+}
+
+bool isAwarePairingExemptDevice() {
+    // Only apply the Aware pairing check exemption on non-GRF devices
+    // (devices without vendor freeze).
+    if (isGrfDevice()) {
+        return false;
+    }
+
+    char wifi_model[PROP_VALUE_MAX];
+    property_get("ro.wifi.model", wifi_model, "");
+    // Initial exemption list for specific Wi-Fi chipsets without vendor freeze
+    // that do not support Aware pairing.
+    const std::vector<std::string> exempt_models = {
+            "bcm4383",
+    };
+    for (const auto& model : exempt_models) {
+        if (strcmp(wifi_model, model.c_str()) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
 }
 
 class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
@@ -772,7 +801,7 @@ TEST_P(WifiNanIfaceAidlTest, NotifyCapabilitiesResponse) {
     EXPECT_GT(capabilities_.maxQueuedTransmitFollowupMsgs, 0);
     EXPECT_GT(capabilities_.maxSubscribeInterfaceAddresses, 0);
     EXPECT_NE(static_cast<int32_t>(capabilities_.supportedCipherSuites), 0);
-    if (is_vsr_202604_ && is_ax_supported_) {
+    if (is_vsr_202604_ && is_ax_supported_ && !isAwarePairingExemptDevice()) {
         EXPECT_TRUE(capabilities_.supportsPairing);
     }
 }
