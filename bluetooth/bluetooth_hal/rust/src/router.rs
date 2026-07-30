@@ -17,6 +17,7 @@
 #![allow(unused_imports, dead_code)]
 //! Bluetooth HAL HCI Router module.
 
+pub mod command_queue;
 pub mod monitor;
 
 pub use monitor::{HciMonitor, MonitorType};
