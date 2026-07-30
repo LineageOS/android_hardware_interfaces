@@ -16,6 +16,8 @@
 
 //! Bluetooth HAL Transport Backend Traits.
 
+#![allow(unused_imports, dead_code)]
+
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
