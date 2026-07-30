@@ -18,6 +18,8 @@
 //! Bluetooth HAL HCI Router module.
 
 pub mod command_queue;
+pub mod handle;
 pub mod monitor;
 
+pub use handle::{RouterError, RouterHandle, RouterTask};
 pub use monitor::{HciMonitor, MonitorType};
