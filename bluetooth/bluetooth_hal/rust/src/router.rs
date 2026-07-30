@@ -20,6 +20,9 @@
 pub mod command_queue;
 pub mod handle;
 pub mod monitor;
+pub(crate) mod system;
 
 pub use handle::{RouterError, RouterHandle, RouterTask};
 pub use monitor::{HciMonitor, MonitorType};
+#[allow(unused_imports)]
+pub(crate) use system::RouterSystemHandle;
