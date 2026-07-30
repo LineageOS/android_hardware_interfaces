@@ -19,6 +19,7 @@
 pub mod bluetooth_address;
 pub mod chip;
 pub mod hardware;
+pub mod hci;
 pub mod packet;
 pub mod router;
 pub mod transport;
@@ -31,6 +32,7 @@ use std::sync::Mutex;
 pub use bluetooth_address::BluetoothAddress;
 pub use bluetooth_hal_macros::hal_enum;
 pub use chip::{ChipProvisioner, ChipProvisionerFactory, DefaultChipProvisioner};
+pub use hci::{BluetoothHci, BluetoothHciCallback, BluetoothHciStatus};
 pub use packet::Packet;
 pub use router::{HciMonitor, RouterHandle};
 pub use transport::TransportManager;

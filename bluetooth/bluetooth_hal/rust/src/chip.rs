@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-#![allow(unused_imports, dead_code)]
-
 //! Bluetooth HAL Chip Provisioning Module and trait definitions.
 
 pub mod default;

@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-#![allow(unused_imports, dead_code)]
-
 //! Default chip provisioner implementation that performs basic state transitions.
 
 use futures::future::BoxFuture;

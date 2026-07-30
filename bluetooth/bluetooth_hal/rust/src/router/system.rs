@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#![allow(unused_imports, dead_code)]
 
 //! System-level management handle and tasks for the HCI router.
 

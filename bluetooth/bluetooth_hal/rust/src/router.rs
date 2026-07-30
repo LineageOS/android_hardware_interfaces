@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-#![allow(unused_imports, dead_code)]
 //! Bluetooth HAL HCI Router module.
 
 pub mod actor;
@@ -26,5 +25,4 @@ pub(crate) mod system;
 pub use actor::RouterActor;
 pub use handle::{RouterError, RouterHandle, RouterTask};
 pub use monitor::{HciMonitor, MonitorType};
-#[allow(unused_imports)]
 pub(crate) use system::RouterSystemHandle;
