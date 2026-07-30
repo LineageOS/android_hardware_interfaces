@@ -1601,4 +1601,251 @@ mod tests {
 
         sys.shutdown().await;
     }
+
+    #[tokio::test]
+    async fn test_router_ignore_state_update_after_shutdown_no_crash() {
+        let (router, sys) = RouterActor::spawn();
+        sys.shutdown().await;
+        assert_eq!(router.get_hal_state(), HalState::Shutdown);
+
+        sys.transition_state(HalState::FirmwareDownloading).await;
+        sys.transition_state(HalState::FirmwareDownloadCompleted).await;
+        sys.transition_state(HalState::FirmwareReady).await;
+
+        tokio::task::yield_now().await;
+        assert_eq!(router.get_hal_state(), HalState::Shutdown);
+    }
+
+    #[tokio::test]
+    async fn test_router_send_command_twice_without_event() {
+        let (router, sys, _read_sender, mut write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let cmd_reset = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let cmd_set_le = Packet::try_from(vec![0x01, 0x6d, 0x0c, 0x02, 0x01, 0x00]).unwrap();
+
+        // 1. Send first command -> immediately sent to transport
+        let _res1_receiver =
+            router.send_command(cmd_reset.clone()).await.expect("failed to send first command");
+        assert_eq!(write_receiver.recv().await.unwrap(), cmd_reset);
+
+        // 2. Send second command while first is pending without event
+        let _res2_receiver =
+            router.send_command(cmd_set_le.clone()).await.expect("failed to queue second command");
+
+        // 3. Second command should be queued and NOT sent to transport
+        tokio::task::yield_now().await;
+        assert!(write_receiver.try_recv().is_err());
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_send_command_twice_with_event() {
+        let (router, sys, read_sender, mut write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let cmd_reset = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let evt_reset = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let cmd_set_le = Packet::try_from(vec![0x01, 0x6d, 0x0c, 0x02, 0x01, 0x00]).unwrap();
+        let evt_set_le = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x6d, 0x0c, 0x00]).unwrap();
+
+        // 1. Send first command and receive event before sending second command
+        let res1_receiver = router.send_command(cmd_reset.clone()).await.expect("failed command 1");
+        assert_eq!(write_receiver.recv().await.unwrap(), cmd_reset);
+
+        read_sender.send(Ok(evt_reset.clone())).await.unwrap();
+        let expected_evt_reset = evt_reset.clone();
+        expected_evt_reset.set_direction(PacketDestination::Host);
+        assert_eq!(res1_receiver.await.unwrap(), expected_evt_reset);
+
+        // 2. Queue now empty; send second command -> sent to transport immediately
+        let res2_receiver =
+            router.send_command(cmd_set_le.clone()).await.expect("failed command 2");
+        assert_eq!(write_receiver.recv().await.unwrap(), cmd_set_le);
+
+        read_sender.send(Ok(evt_set_le.clone())).await.unwrap();
+        let expected_evt_set_le = evt_set_le.clone();
+        expected_evt_set_le.set_direction(PacketDestination::Host);
+        assert_eq!(res2_receiver.await.unwrap(), expected_evt_set_le);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_send_command_twice_with_late_event() {
+        let (router, sys, read_sender, mut write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let cmd_reset = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let evt_reset = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let cmd_set_le = Packet::try_from(vec![0x01, 0x6d, 0x0c, 0x02, 0x01, 0x00]).unwrap();
+        let evt_set_le = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x6d, 0x0c, 0x00]).unwrap();
+
+        // 1. Send first command
+        let res1_receiver = router.send_command(cmd_reset.clone()).await.expect("failed command 1");
+        assert_eq!(write_receiver.recv().await.unwrap(), cmd_reset);
+
+        // 2. Send second command before Event 1 arrives -> queued, not written
+        let res2_receiver =
+            router.send_command(cmd_set_le.clone()).await.expect("failed command 2");
+        tokio::task::yield_now().await;
+        assert!(write_receiver.try_recv().is_err());
+
+        // 3. Late Event 1 arrives -> resolves command 1 & triggers dispatch of command 2
+        read_sender.send(Ok(evt_reset.clone())).await.unwrap();
+        let expected_evt_reset = evt_reset.clone();
+        expected_evt_reset.set_direction(PacketDestination::Host);
+        assert_eq!(res1_receiver.await.unwrap(), expected_evt_reset);
+
+        // 4. Second command should now be popped and sent to transport!
+        assert_eq!(write_receiver.recv().await.unwrap(), cmd_set_le);
+
+        // 5. Event 2 arrives -> resolves second command
+        read_sender.send(Ok(evt_set_le.clone())).await.unwrap();
+        let expected_evt_set_le = evt_set_le.clone();
+        expected_evt_set_le.set_direction(PacketDestination::Host);
+        assert_eq!(res2_receiver.await.unwrap(), expected_evt_set_le);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_send_command_pipelined_three_commands() {
+        let (router, sys, read_sender, mut write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let cmd_a = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let evt_a = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let cmd_b = Packet::try_from(vec![0x01, 0x6d, 0x0c, 0x02, 0x01, 0x00]).unwrap();
+        let evt_b = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x6d, 0x0c, 0x00]).unwrap();
+        let cmd_c = Packet::try_from(vec![0x01, 0x01, 0x04, 0x00]).unwrap();
+        let evt_c = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x01, 0x04, 0x00]).unwrap();
+
+        // 1. Send all 3 commands in rapid succession before any response arrives
+        let res_a = router.send_command(cmd_a.clone()).await.expect("failed A");
+        let res_b = router.send_command(cmd_b.clone()).await.expect("failed B");
+        let res_c = router.send_command(cmd_c.clone()).await.expect("failed C");
+
+        // Command A immediately sent to hardware transport; B and C queued
+        assert_eq!(write_receiver.recv().await.unwrap(), cmd_a);
+        tokio::task::yield_now().await;
+        assert!(write_receiver.try_recv().is_err());
+
+        // 2. Event A arrives -> resolves A, triggers SendPacket for B without stalling behind C
+        read_sender.send(Ok(evt_a.clone())).await.unwrap();
+        let expected_evt_a = evt_a.clone();
+        expected_evt_a.set_direction(PacketDestination::Host);
+        assert_eq!(res_a.await.unwrap(), expected_evt_a);
+        assert_eq!(write_receiver.recv().await.unwrap(), cmd_b);
+
+        // 3. Event B arrives -> resolves B, triggers SendPacket for C
+        read_sender.send(Ok(evt_b.clone())).await.unwrap();
+        let expected_evt_b = evt_b.clone();
+        expected_evt_b.set_direction(PacketDestination::Host);
+        assert_eq!(res_b.await.unwrap(), expected_evt_b);
+        assert_eq!(write_receiver.recv().await.unwrap(), cmd_c);
+
+        // 4. Event C arrives -> resolves C
+        read_sender.send(Ok(evt_c.clone())).await.unwrap();
+        let expected_evt_c = evt_c.clone();
+        expected_evt_c.set_direction(PacketDestination::Host);
+        assert_eq!(res_c.await.unwrap(), expected_evt_c);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_initialize_staged_provisioning_and_state_progression() {
+        let (router, sys) = setup_test_router().await;
+        let hal_state_receiver = router.subscribe_hal_state();
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+
+        let mut mock_prov = crate::chip::MockChipProvisioner::new();
+        let init_state_receiver = hal_state_receiver.clone();
+        mock_prov.expect_initialize().times(1).returning(move || {
+            assert_eq!(*init_state_receiver.borrow(), HalState::Init);
+        });
+
+        let pre_download_state_receiver = hal_state_receiver.clone();
+        mock_prov.expect_pre_firmware_download().times(1).returning(move || {
+            assert_eq!(*pre_download_state_receiver.borrow(), HalState::PreFirmwareDownload);
+            Box::pin(async { true })
+        });
+
+        let downloading_state_receiver = hal_state_receiver.clone();
+        mock_prov.expect_firmware_downloading().times(1).returning(move || {
+            assert_eq!(*downloading_state_receiver.borrow(), HalState::FirmwareDownloading);
+            Box::pin(async { true })
+        });
+
+        let download_completed_state_receiver = hal_state_receiver.clone();
+        mock_prov.expect_firmware_download_completed().times(1).returning(move || {
+            assert_eq!(
+                *download_completed_state_receiver.borrow(),
+                HalState::FirmwareDownloadCompleted
+            );
+            Box::pin(async { true })
+        });
+
+        let firmware_ready_state_receiver = hal_state_receiver.clone();
+        mock_prov.expect_firmware_ready().times(1).returning(move || {
+            assert_eq!(*firmware_ready_state_receiver.borrow(), HalState::FirmwareReady);
+            Box::pin(async { true })
+        });
+
+        let bt_chip_ready_state_receiver = hal_state_receiver.clone();
+        mock_prov.expect_bt_chip_ready().times(1).returning(move || {
+            let state = *bt_chip_ready_state_receiver.borrow();
+            assert!(state == HalState::BtChipReady || state == HalState::Running);
+            Box::pin(async { true })
+        });
+        mock_prov.expect_stop().returning(|| ());
+
+        let mock_prov_holder = Arc::new(Mutex::new(Some(mock_prov)));
+        let factory: ChipProvisionerFactory = Arc::new(move || {
+            let prov = mock_prov_holder.lock().unwrap().take().expect("factory called twice");
+            Arc::new(prov)
+        });
+        sys.set_chip_provisioner(factory).await;
+
+        // Verify that initialize resolves with true after all stages finish sequentially
+        assert_eq!(sys.initialize().await, true);
+        let mut final_running_state_receiver = hal_state_receiver.clone();
+        let _ = final_running_state_receiver.wait_for(|&s| s == HalState::Running).await;
+        assert_eq!(*final_running_state_receiver.borrow(), HalState::Running);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_firmware_download_failure_transitions_to_shutdown() {
+        let (router, sys) = setup_test_router().await;
+        let mut hal_state_receiver = router.subscribe_hal_state();
+
+        let mut mock_prov = crate::chip::MockChipProvisioner::new();
+        mock_prov.expect_initialize().times(1).returning(|| ());
+        mock_prov.expect_pre_firmware_download().times(1).returning(|| Box::pin(async { false }));
+        mock_prov.expect_stop().returning(|| ());
+        let mock_prov_holder = Arc::new(Mutex::new(Some(mock_prov)));
+        sys.set_chip_provisioner(Arc::new(move || {
+            let p = mock_prov_holder.lock().unwrap().take().unwrap();
+            Arc::new(p) as Arc<dyn ChipProvisioner>
+        }))
+        .await;
+
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+        let init_res = sys.initialize().await;
+        assert_eq!(init_res, false);
+
+        while *hal_state_receiver.borrow() != HalState::Shutdown {
+            hal_state_receiver.changed().await.unwrap();
+        }
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+        sys.shutdown().await;
+    }
 }

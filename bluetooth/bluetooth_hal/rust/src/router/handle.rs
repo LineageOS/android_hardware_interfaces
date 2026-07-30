@@ -202,3 +202,20 @@ impl RouterHandle {
         self.hal_state_receiver.clone()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::HalState;
+
+    #[tokio::test]
+    async fn test_router_handle_is_closed() {
+        let (_task_sender, task_receiver) = mpsc::channel(1);
+        let (_, hal_state_receiver) = watch::channel(HalState::Shutdown);
+        let handle = RouterHandle::new(_task_sender.clone(), hal_state_receiver);
+        assert!(!handle.is_closed());
+        drop(_task_sender);
+        drop(task_receiver);
+        assert!(handle.is_closed());
+    }
+}
