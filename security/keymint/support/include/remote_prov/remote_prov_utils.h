@@ -202,37 +202,41 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyFactoryCsr(
 /**
  * Verify the CSR as if the device is a final production sample.
  */
-ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyProductionCsr(const cppbor::Array& keysToSign,
-                                                             const std::vector<uint8_t>& csr,
-                                                             const RpcHardwareInfo& info,
-                                                             const std::string& instanceName,
-                                                             const std::vector<uint8_t>& challenge,
-                                                             bool allowAnyMode = false);
+ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyProductionCsr(
+        const cppbor::Array& keysToSign, const std::vector<uint8_t>& csr,
+        const RpcHardwareInfo& info, const std::string& instanceName,
+        const std::vector<uint8_t>& challenge, bool allowAnyMode = false,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors = {});
 
 /** Checks whether the CSR has a proper DICE chain. */
-ErrMsgOr<bool> isCsrWithProperDiceChain(const std::vector<uint8_t>& csr,
-                                        const std::string& instanceName);
+ErrMsgOr<bool> isCsrWithProperDiceChain(
+        const std::vector<uint8_t>& csr, const std::string& instanceName,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors = {});
 
 /** Checks whether the CSRs contain DICE certificate chains that have root certificates
  * with the same public key.
  */
-ErrMsgOr<bool> compareRootPublicKeysInDiceChains(const std::vector<uint8_t>& csr1,
-                                                 std::string_view instanceName1,
-                                                 const std::vector<uint8_t>& csr2,
-                                                 std::string_view instanceName2);
+ErrMsgOr<bool> compareRootPublicKeysInDiceChains(
+        const std::vector<uint8_t>& csr1, std::string_view instanceName1,
+        const std::vector<uint8_t>& csr2, std::string_view instanceName2,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors = {});
 
 /** Returns the leaf component name of DICE chain. */
-ErrMsgOr<std::string> getLeafComponentNameFromDiceChain(const std::vector<uint8_t>& encodedCsr,
-                                                        std::string_view instanceName);
+ErrMsgOr<std::string> getLeafComponentNameFromDiceChain(
+        const std::vector<uint8_t>& encodedCsr, std::string_view instanceName,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors = {});
 
 /** Checks whether the component name in the configuration descriptor in the leaf certificate
  * of the primary KeyMint instance's DICE certificate chain contains "keymint"
  */
-ErrMsgOr<bool> verifyComponentNameInKeyMintDiceChain(const std::vector<uint8_t>& csr);
+ErrMsgOr<bool> verifyComponentNameInKeyMintDiceChain(
+        const std::vector<uint8_t>& csr,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors = {});
 
 /** Checks whether the DICE chain in the CSR has a certificate with a non-normal mode. */
-ErrMsgOr<bool> hasNonNormalModeInDiceChain(const std::vector<uint8_t>& csr,
-                                           std::string_view instanceName);
+ErrMsgOr<bool> hasNonNormalModeInDiceChain(
+        const std::vector<uint8_t>& csr, std::string_view instanceName,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors = {});
 
 /** Verify the DICE chain. */
 ErrMsgOr<std::vector<BccEntryData>> validateBcc(const cppbor::Array* bcc,
@@ -241,7 +245,8 @@ ErrMsgOr<std::vector<BccEntryData>> validateBcc(const cppbor::Array* bcc,
                                                 const std::string& instanceName);
 
 /** Counts the number of trailing RKP VM markers at the end of the DICE chain. */
-ErrMsgOr<int> countTrailingRkpVmMarkersInCsr(const std::vector<uint8_t>& encodedCsr,
-                                             std::string_view instanceName);
+ErrMsgOr<int> countTrailingRkpVmMarkersInCsr(
+        const std::vector<uint8_t>& encodedCsr, std::string_view instanceName,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors = {});
 
 }  // namespace aidl::android::hardware::security::keymint::remote_prov

@@ -34,6 +34,7 @@
 #include <openssl/x509.h>
 #include <remote_prov/remote_prov_utils.h>
 #include <vendorsupport/api_level.h>
+#include <filesystem>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -79,6 +80,35 @@ using bytevec = std::vector<uint8_t>;
 using testing::MatchesRegex;
 using namespace remote_prov;
 using namespace keymaster;
+
+static std::vector<std::vector<uint8_t>> readTrustAnchors() {
+    std::vector<std::vector<uint8_t>> trustAnchors;
+    std::error_code ec;
+    namespace fs = std::filesystem;
+
+    // Load any additional trust anchor certificates to use for hwtrust
+    // verification.
+    const fs::path certPath = "/vendor/etc/security/rkp";
+    if (!fs::exists(certPath) || !fs::is_directory(certPath)) {
+        return trustAnchors;
+    }
+    auto itr = fs::directory_iterator(certPath, ec);
+    if (ec) {
+        GTEST_LOG_(WARNING) << "Failed to open " << certPath << ": " << ec.message();
+        return trustAnchors;
+    }
+    for (const auto& entry : itr) {
+        if (entry.is_regular_file() && entry.path().extension() == ".crt") {
+            std::ifstream file(entry.path(), std::ios::binary);
+            if (file) {
+                std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)),
+                                           std::istreambuf_iterator<char>());
+                trustAnchors.push_back(std::move(bytes));
+            }
+        }
+    }
+    return trustAnchors;
+}
 
 bytevec string_to_bytevec(const char* s) {
     const uint8_t* p = reinterpret_cast<const uint8_t*>(s);
@@ -185,13 +215,15 @@ void unlockedBootloaderStatesImpliesNonNormalDiceChain(
     auto status = rpc->generateCertificateRequestV2({} /* keysToSign */, challenge, &csr);
     ASSERT_TRUE(status.isOk()) << status.getDescription();
 
-    auto isProper = isCsrWithProperDiceChain(csr, rpcInstanceName);
+    auto trustAnchors = readTrustAnchors();
+
+    auto isProper = isCsrWithProperDiceChain(csr, rpcInstanceName, trustAnchors);
     ASSERT_TRUE(isProper) << isProper.message();
     if (!*isProper) {
         GTEST_SKIP() << "Skipping test: Only a proper DICE chain has a mode set.";
     }
 
-    auto nonNormalMode = hasNonNormalModeInDiceChain(csr, rpcInstanceName);
+    auto nonNormalMode = hasNonNormalModeInDiceChain(csr, rpcInstanceName, trustAnchors);
     ASSERT_TRUE(nonNormalMode) << nonNormalMode.message();
 
     auto deviceState = ::android::base::GetProperty(string(kDeviceState), string(kDefaultValue));
@@ -232,6 +264,7 @@ class VtsRemotelyProvisionedComponentTests : public testing::TestWithParam<std::
             }
         }
         ASSERT_TRUE(status.isOk());
+        trustAnchors_ = readTrustAnchors();
     }
 
     static vector<string> build_params() {
@@ -243,6 +276,7 @@ class VtsRemotelyProvisionedComponentTests : public testing::TestWithParam<std::
     std::shared_ptr<IRemotelyProvisionedComponent> provisionable_;
     RpcHardwareInfo rpcHardwareInfo;
     bool isAvfInstance_;
+    std::vector<std::vector<uint8_t>> trustAnchors_;
 };
 
 /**
@@ -308,7 +342,7 @@ TEST(NonParameterizedTests, verifyDiceIsImplementedWhenRequired) {
     auto status = rpc->generateCertificateRequestV2({} /* keysToSign */, challenge, &csr);
     EXPECT_TRUE(status.isOk()) << status.getDescription();
 
-    auto result = isCsrWithProperDiceChain(csr, DEFAULT_INSTANCE_NAME);
+    auto result = isCsrWithProperDiceChain(csr, DEFAULT_INSTANCE_NAME, readTrustAnchors());
     ASSERT_TRUE(result) << result.message();
     ASSERT_TRUE(*result);
 }
@@ -341,7 +375,9 @@ TEST(NonParameterizedTests, equalUdsPubInDiceCertChainForAvfAndPrimaryKeyMintIns
             avfRpc->generateCertificateRequestV2({} /* keysToSign */, avfChallenge, &avfCsr);
     ASSERT_TRUE(avfStatus.isOk()) << avfStatus.getDescription();
 
-    auto avfIsProper = isCsrWithProperDiceChain(avfCsr, AVF_INSTANCE_NAME);
+    auto trustAnchors = readTrustAnchors();
+
+    auto avfIsProper = isCsrWithProperDiceChain(avfCsr, AVF_INSTANCE_NAME, trustAnchors);
     ASSERT_TRUE(avfIsProper) << "AVF CSR proper check failed: " << avfIsProper.message();
     ASSERT_TRUE(*avfIsProper) << "AVF DICE chain must be proper.";
 
@@ -356,7 +392,7 @@ TEST(NonParameterizedTests, equalUdsPubInDiceCertChainForAvfAndPrimaryKeyMintIns
     ASSERT_TRUE(primaryKeyMintStatus.isOk()) << primaryKeyMintStatus.getDescription();
 
     auto equal = compareRootPublicKeysInDiceChains(avfCsr, AVF_INSTANCE_NAME, primaryKeyMintCsr,
-                                                   DEFAULT_INSTANCE_NAME);
+                                                   DEFAULT_INSTANCE_NAME, trustAnchors);
     ASSERT_TRUE(equal) << equal.message();
     ASSERT_TRUE(*equal) << "Primary KeyMint and AVF instance RPCs have different UDS public keys";
 }
@@ -390,20 +426,23 @@ TEST(NonParameterizedTests, componentNameInConfigurationDescriptorForPrimaryKeyM
     auto status = rpc->generateCertificateRequestV2({} /* keysToSign */, challenge, &csr);
     EXPECT_TRUE(status.isOk()) << status.getDescription();
 
-    auto isProper = isCsrWithProperDiceChain(csr, DEFAULT_INSTANCE_NAME);
+    auto trustAnchors = readTrustAnchors();
+
+    auto isProper = isCsrWithProperDiceChain(csr, DEFAULT_INSTANCE_NAME, trustAnchors);
     ASSERT_TRUE(isProper) << isProper.message();
     if (!*isProper) {
         GTEST_SKIP() << "The DICE chain is not proper.";
     }
 
-    auto result = verifyComponentNameInKeyMintDiceChain(csr);
+    auto result = verifyComponentNameInKeyMintDiceChain(csr, trustAnchors);
     ASSERT_TRUE(result) << result.message();
     ASSERT_TRUE(*result);
 
     const bool keymint_in_vm =
             ::android::base::GetBoolProperty("trusty.security_vm.keymint.enabled", false);
     if (keymint_in_vm) {
-        auto componentName = getLeafComponentNameFromDiceChain(csr, DEFAULT_INSTANCE_NAME);
+        auto componentName =
+                getLeafComponentNameFromDiceChain(csr, DEFAULT_INSTANCE_NAME, trustAnchors);
         ASSERT_TRUE(componentName) << componentName.message();
         EXPECT_EQ(*componentName, "keymint");
     }
@@ -438,7 +477,8 @@ TEST(NonParameterizedTests, leafComponentNameInDICEisValidForAvfInstance) {
     auto avfStatus = avfRpc->generateCertificateRequestV2({} /* keysToSign */, challenge, &avfCsr);
     ASSERT_TRUE(avfStatus.isOk()) << avfStatus.getDescription();
 
-    auto avfComponentName = getLeafComponentNameFromDiceChain(avfCsr, AVF_INSTANCE_NAME);
+    auto avfComponentName =
+            getLeafComponentNameFromDiceChain(avfCsr, AVF_INSTANCE_NAME, readTrustAnchors());
     ASSERT_TRUE(avfComponentName) << avfComponentName.message();
     EXPECT_EQ(*avfComponentName, "rkp_vm");
 }
@@ -517,7 +557,8 @@ TEST(NonParameterizedTests, DefaultKeyMintInstanceHasZeroRkpVmMarkers) {
             defaultRpc->generateCertificateRequestV2({} /* keysToSign */, challenge, &csr);
     ASSERT_TRUE(defaultInstanceStatus.isOk()) << defaultInstanceStatus.getDescription();
 
-    auto markerCount = countTrailingRkpVmMarkersInCsr(csr, DEFAULT_INSTANCE_NAME);
+    auto markerCount =
+            countTrailingRkpVmMarkersInCsr(csr, DEFAULT_INSTANCE_NAME, readTrustAnchors());
     ASSERT_TRUE(markerCount) << markerCount.message();
 
     ASSERT_EQ(*markerCount, 0) << "For KeyMint in TEE, expected 0 RKP VM markers.";
@@ -551,13 +592,15 @@ TEST(NonParameterizedTests, AvfInstanceHasTrailingRkpVmMarkers) {
     auto avfStatus = avfRpc->generateCertificateRequestV2({} /* keysToSign */, challenge, &avfCsr);
     ASSERT_TRUE(avfStatus.isOk()) << avfStatus.getDescription();
 
-    auto isProperResult = isCsrWithProperDiceChain(avfCsr, AVF_INSTANCE_NAME);
+    auto trustAnchors = readTrustAnchors();
+
+    auto isProperResult = isCsrWithProperDiceChain(avfCsr, AVF_INSTANCE_NAME, trustAnchors);
     ASSERT_TRUE(isProperResult) << isProperResult.message();
     if (!*isProperResult) {
         GTEST_FAIL() << "AVF instance must have a proper DICE chain.";
     }
 
-    auto markerCount = countTrailingRkpVmMarkersInCsr(avfCsr, AVF_INSTANCE_NAME);
+    auto markerCount = countTrailingRkpVmMarkersInCsr(avfCsr, AVF_INSTANCE_NAME, trustAnchors);
     ASSERT_TRUE(markerCount) << markerCount.message();
     ASSERT_GE(*markerCount, 2) << "For AVF instance, expected at least 2 trailing RKP VM markers.";
 }
@@ -579,7 +622,8 @@ TEST(NonParameterizedTests, KeyMintInVmHasTrailingRkpVmMarkers) {
     auto status = rpc->generateCertificateRequestV2({} /* keysToSign */, challenge, &csr);
     ASSERT_TRUE(status.isOk()) << status.getDescription();
 
-    auto markerCount = countTrailingRkpVmMarkersInCsr(csr, DEFAULT_INSTANCE_NAME);
+    auto markerCount =
+            countTrailingRkpVmMarkersInCsr(csr, DEFAULT_INSTANCE_NAME, readTrustAnchors());
     ASSERT_TRUE(markerCount) << markerCount.message();
 
     ASSERT_GE(*markerCount, 3) << "For KeyMint in VM, expected at least 3 trailing RKP VM markers.";
@@ -1131,7 +1175,7 @@ TEST_P(CertificateRequestV2Test, EmptyRequest) {
         ASSERT_TRUE(status.isOk()) << status.getDescription();
 
         auto result = verifyProductionCsr(cppbor::Array(), csr, rpcHardwareInfo, GetParam(),
-                                          challenge, isAvfInstance_);
+                                          challenge, isAvfInstance_, trustAnchors_);
         ASSERT_TRUE(result) << result.message();
     }
 }
@@ -1153,7 +1197,7 @@ TEST_P(CertificateRequestV2Test, NonEmptyRequest) {
         ASSERT_TRUE(status.isOk()) << status.getDescription();
 
         auto result = verifyProductionCsr(cborKeysToSign_, csr, rpcHardwareInfo, GetParam(),
-                                          challenge, isAvfInstance_);
+                                          challenge, isAvfInstance_, trustAnchors_);
         ASSERT_TRUE(result) << result.message();
     }
 }
@@ -1184,14 +1228,14 @@ TEST_P(CertificateRequestV2Test, NonEmptyRequestReproducible) {
     ASSERT_TRUE(status.isOk()) << status.getDescription();
 
     auto firstCsr = verifyProductionCsr(cborKeysToSign_, csr, rpcHardwareInfo, GetParam(),
-                                        challenge_, isAvfInstance_);
+                                        challenge_, isAvfInstance_, trustAnchors_);
     ASSERT_TRUE(firstCsr) << firstCsr.message();
 
     status = provisionable_->generateCertificateRequestV2(keysToSign_, challenge_, &csr);
     ASSERT_TRUE(status.isOk()) << status.getDescription();
 
     auto secondCsr = verifyProductionCsr(cborKeysToSign_, csr, rpcHardwareInfo, GetParam(),
-                                         challenge_, isAvfInstance_);
+                                         challenge_, isAvfInstance_, trustAnchors_);
     ASSERT_TRUE(secondCsr) << secondCsr.message();
 
     ASSERT_EQ(**firstCsr, **secondCsr);
@@ -1210,7 +1254,7 @@ TEST_P(CertificateRequestV2Test, NonEmptyRequestMultipleKeys) {
     ASSERT_TRUE(status.isOk()) << status.getDescription();
 
     auto result = verifyProductionCsr(cborKeysToSign_, csr, rpcHardwareInfo, GetParam(), challenge_,
-                                      isAvfInstance_);
+                                      isAvfInstance_, trustAnchors_);
     ASSERT_TRUE(result) << result.message();
 }
 
@@ -1339,8 +1383,8 @@ TEST_P(CertificateRequestV2Test, DeviceInfo) {
             provisionable_->generateCertificateRequestV2({} /* keysToSign */, challenge_, &csr);
     ASSERT_TRUE(irpcStatus.isOk()) << irpcStatus.getDescription();
 
-    auto result =
-            verifyProductionCsr(cppbor::Array(), csr, rpcHardwareInfo, GetParam(), challenge_);
+    auto result = verifyProductionCsr(cppbor::Array(), csr, rpcHardwareInfo, GetParam(), challenge_,
+                                      false, trustAnchors_);
     ASSERT_TRUE(result) << result.message();
 
     std::unique_ptr<cppbor::Array> csrPayload = std::move(*result);
