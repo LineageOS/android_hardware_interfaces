@@ -96,7 +96,7 @@ class VehiclePropertyStore final {
     // used as the key.
     void registerProperty(
             const aidl::android::hardware::automotive::vehicle::VehiclePropConfig& config,
-            TokenFunction tokenFunc = nullptr) EXCLUDES(mLock);
+            TokenFunction tokenFunc = nullptr, size_t maxCapacity = 0) EXCLUDES(mLock);
 
     // Stores provided value. Returns error if config wasn't registered. If 'updateStatus' is
     // true, the 'status' in 'propValue' would be stored. Otherwise, if this is a new value,
@@ -193,6 +193,7 @@ class VehiclePropertyStore final {
     struct Record {
         aidl::android::hardware::automotive::vehicle::VehiclePropConfig propConfig;
         TokenFunction tokenFunction;
+        size_t maxCapacity = 0;
         std::unordered_map<RecordId, VehiclePropValuePool::RecyclableType, RecordIdHash> values;
     };
 
