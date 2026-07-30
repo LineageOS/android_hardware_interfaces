@@ -14,13 +14,13 @@
  * limitations under the License.
  */
 
-#include <cstdlib>
 #include <unistd.h>
+#include <cstdlib>
 #include <string>
 
-#include <benchmark/benchmark.h>
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
+#include <benchmark/benchmark.h>
 
 #define LOG_TAG "DrmBenchmark"
 #include <log/log.h>
@@ -72,7 +72,7 @@ static auto WakeUpAndCreatePlugin(benchmark::State& state, const char* drmInstan
     return std::make_pair(drmFactory, plugin);
 }
 
-static void BM_ColdStart_GetKeyRequest(benchmark::State& state) {
+static void BM_ColdStart_GetKeyRequest(benchmark::State& state, SecurityLevel sec_level) {
     const char* drmInstance = "android.hardware.drm.IDrmFactory/widevine";
     if (!gContentConfig) {
         state.SkipWithError("Global content configuration is null");
@@ -92,14 +92,6 @@ static void BM_ColdStart_GetKeyRequest(benchmark::State& state) {
                 return;
             }
 
-// TODO(b/490191438) Consider removing conditional compilation
-#if defined(COMPILE_SECURITY_LEVEL_L3)
-            SecurityLevel sec_level = SecurityLevel::SW_SECURE_CRYPTO;
-#elif defined(COMPILE_SECURITY_LEVEL_L1)
-            SecurityLevel sec_level = SecurityLevel::HW_SECURE_ALL;
-#else
-            SecurityLevel sec_level = SecurityLevel::DEFAULT;
-#endif
             std::vector<uint8_t> sessionId;
             auto open_res = plugin->openSession(sec_level, &sessionId);
             if (!open_res.isOk() || sessionId.empty()) {
@@ -130,7 +122,12 @@ static void BM_ColdStart_GetKeyRequest(benchmark::State& state) {
     state.counters["Total_Iterations"] = state.iterations();
 }
 
-BENCHMARK(BM_ColdStart_GetKeyRequest)->Unit(benchmark::kMillisecond)->Iterations(10);
+BENCHMARK_CAPTURE(BM_ColdStart_GetKeyRequest, L1, SecurityLevel::HW_SECURE_ALL)
+        ->Unit(benchmark::kMillisecond)
+        ->Iterations(10);
+BENCHMARK_CAPTURE(BM_ColdStart_GetKeyRequest, L3, SecurityLevel::SW_SECURE_CRYPTO)
+        ->Unit(benchmark::kMillisecond)
+        ->Iterations(10);
 
 static void BM_ColdStart_WaitForService(benchmark::State& state) {
     const char* drmInstance = "android.hardware.drm.IDrmFactory/widevine";
@@ -156,7 +153,7 @@ static void BM_ColdStart_WaitForService(benchmark::State& state) {
 
 BENCHMARK(BM_ColdStart_WaitForService)->Unit(benchmark::kMillisecond)->Iterations(10);
 
-static void BM_ColdStart_OpenSession(benchmark::State& state) {
+static void BM_ColdStart_OpenSession(benchmark::State& state, SecurityLevel sec_level) {
     const char* drmInstance = "android.hardware.drm.IDrmFactory/widevine";
 
     for (auto _ : state) {
@@ -171,14 +168,6 @@ static void BM_ColdStart_OpenSession(benchmark::State& state) {
             return;
         }
 
-// TODO(b/490191438) Consider removing conditional compilation
-#if defined(COMPILE_SECURITY_LEVEL_L3)
-        SecurityLevel sec_level = SecurityLevel::SW_SECURE_CRYPTO;
-#elif defined(COMPILE_SECURITY_LEVEL_L1)
-        SecurityLevel sec_level = SecurityLevel::HW_SECURE_ALL;
-#else
-        SecurityLevel sec_level = SecurityLevel::DEFAULT;
-#endif
         std::vector<uint8_t> sessionId;
 
         state.ResumeTiming();
@@ -197,7 +186,12 @@ static void BM_ColdStart_OpenSession(benchmark::State& state) {
     state.counters["Total_Iterations"] = state.iterations();
 }
 
-BENCHMARK(BM_ColdStart_OpenSession)->Unit(benchmark::kMillisecond)->Iterations(10);
+BENCHMARK_CAPTURE(BM_ColdStart_OpenSession, L1, SecurityLevel::HW_SECURE_ALL)
+        ->Unit(benchmark::kMillisecond)
+        ->Iterations(10);
+BENCHMARK_CAPTURE(BM_ColdStart_OpenSession, L3, SecurityLevel::SW_SECURE_CRYPTO)
+        ->Unit(benchmark::kMillisecond)
+        ->Iterations(10);
 
 int main(int argc, char** argv) {
     ::benchmark::Initialize(&argc, argv);
@@ -207,25 +201,32 @@ int main(int argc, char** argv) {
     // Provision if needed outside the benchmark loop.
     {
         ALOGD("Starting setup provisioning...");
-        DrmBenchmarkWrapper* provisioner = DrmBenchmarkWrapper::newInstance("widevine", "aidl.android.hardware.drm.cold_benchmark");
+        DrmBenchmarkWrapper* provisioner = DrmBenchmarkWrapper::newInstance(
+                "widevine", "aidl.android.hardware.drm.cold_benchmark");
         if (provisioner) {
             ALOGD("Provisioner created successfully");
 
-// TODO(b/490191438) Consider removing conditional compilation
-#if defined(COMPILE_SECURITY_LEVEL_L3)
-            provisioner->setSecurityLevel(SecurityLevel::SW_SECURE_CRYPTO);
-#else
             provisioner->setSecurityLevel(SecurityLevel::HW_SECURE_ALL);
-#endif
-            auto session = provisioner->openSession();
-            if (!session.empty()) {
-                ALOGD("Session opened successfully in setup");
-                provisioner->closeSession(session);
+            auto sessionL1 = provisioner->openSession();
+            if (!sessionL1.empty()) {
+                ALOGD("L1 Session opened successfully in setup");
+                provisioner->closeSession(sessionL1);
             } else {
-                ALOGD("Failed to open session in setup (provisioning might have failed)");
+                ALOGD("Failed to open L1 session in setup (provisioning might have failed)");
             }
-            gContentConfig = std::make_unique<DrmHalVTSVendorModule_V1::ContentConfiguration>(provisioner->getContent());
-            delete provisioner; // Drop reference so lazy HAL can shut down.
+
+            provisioner->setSecurityLevel(SecurityLevel::SW_SECURE_CRYPTO);
+            auto sessionL3 = provisioner->openSession();
+            if (!sessionL3.empty()) {
+                ALOGD("L3 Session opened successfully in setup");
+                provisioner->closeSession(sessionL3);
+            } else {
+                ALOGD("Failed to open L3 session in setup (provisioning might have failed)");
+            }
+
+            gContentConfig = std::make_unique<DrmHalVTSVendorModule_V1::ContentConfiguration>(
+                    provisioner->getContent());
+            delete provisioner;  // Drop reference so lazy HAL can shut down.
         } else {
             ALOGD("Failed to create provisioner (module not found?)");
         }
