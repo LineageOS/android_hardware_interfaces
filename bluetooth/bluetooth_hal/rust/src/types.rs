@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#![allow(unused_imports, dead_code)]
 
 use crate::hal_enum;
 
@@ -75,6 +76,8 @@ pub enum HalState {
     BtChipReady = 6,
     // HAL is running with Bluetooth enabled.
     Running = 7,
+    // HAL is closing down Bluetooth operations.
+    Closing = 8,
 }
 
 /// HCI UART transport packet types (refer to Bluetooth Core Specification,
@@ -94,6 +97,7 @@ pub enum HciPacketType {
 }
 
 #[hal_enum(u8)]
+#[derive(PartialOrd, Ord, Hash)]
 pub enum PacketDestination {
     None = 0,
     Controller = 1,
@@ -109,10 +113,13 @@ pub enum PacketSource {
 }
 
 #[hal_enum(i32)]
+#[derive(Default, PartialOrd, Ord, Hash)]
 pub enum MonitorMode {
     None = 0,
+    #[default]
     Monitor = 1,
     Intercept = 2,
+    Stack = 3,
     Bypass = 100,
 }
 

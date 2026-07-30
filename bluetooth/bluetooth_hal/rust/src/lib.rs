@@ -13,12 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#![allow(unused_imports, dead_code)]
 
 //! Bluetooth HAL Rust Implementation
 
 pub mod bluetooth_address;
 pub mod hardware;
 pub mod packet;
+pub mod router;
 pub mod transport;
 pub mod types;
 pub(crate) mod util;
