@@ -741,7 +741,8 @@ mod tests {
     }
 
     async fn setup_test_router() -> (RouterHandle, RouterSystemHandle) {
-        let (router, sys) = RouterActor::spawn();
+        let router = crate::router();
+        let sys = crate::system_router();
         let mut mock_manager = MockTransportManager::new();
         mock_manager.expect_acquire_transport().returning(|_| {
             let mut mock_backend = MockTransportBackend::new();
