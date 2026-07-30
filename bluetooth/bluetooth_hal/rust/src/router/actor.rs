@@ -685,3 +685,920 @@ impl RouterActor {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::router::MonitorType;
+    use crate::transport::MockTransportManager;
+    use crate::transport::backend::MockTransportBackend;
+    use std::sync::Mutex;
+    use tokio::task;
+
+    async fn setup_router_with_mock_transport() -> (
+        RouterHandle,
+        RouterSystemHandle,
+        mpsc::Sender<Result<Packet, TransportError>>,
+        mpsc::Receiver<Packet>,
+    ) {
+        let (router, sys) = RouterActor::spawn();
+        let (mock_transport_read_sender, mock_transport_read_receiver) =
+            mpsc::channel::<Result<Packet, TransportError>>(128);
+        let (mock_transport_write_sender, mock_transport_write_receiver) =
+            mpsc::channel::<Packet>(128);
+
+        let stream = tokio_stream::wrappers::ReceiverStream::new(mock_transport_read_receiver);
+        let boxed_stream: BoxStream<'static, Result<Packet, TransportError>> = Box::pin(stream);
+        let inbound_stream = Mutex::new(Some(boxed_stream));
+        let mut mock_backend = MockTransportBackend::new();
+        mock_backend.expect_transport_type().returning(|| TransportType::UartH4);
+        mock_backend.expect_shutdown_hardware().returning(|| ());
+        mock_backend.expect_notify_hal_state_change().returning(|_| ());
+        mock_backend.expect_read().returning(move || {
+            // TODO: b/544557777 - avoid using unwrap in tests.
+            if let Some(stream) = inbound_stream.lock().unwrap().take() {
+                stream
+            } else {
+                Box::pin(futures::stream::empty())
+            }
+        });
+        mock_backend.expect_write().returning(move |packet| {
+            let outbound_sender = mock_transport_write_sender.clone();
+            Box::pin(async move {
+                let _ = outbound_sender.send(packet).await;
+                Ok(())
+            })
+        });
+        let active_transport = ActiveTransport::new(Arc::new(mock_backend));
+
+        let mut mock_manager = MockTransportManager::new();
+        mock_manager.expect_acquire_transport().returning(move |_| Ok(active_transport.clone()));
+        mock_manager.expect_notify_hal_state_change().returning(|_| ());
+
+        sys.set_transport_manager(Box::new(mock_manager)).await;
+
+        (router, sys, mock_transport_read_sender, mock_transport_write_receiver)
+    }
+
+    async fn setup_test_router() -> (RouterHandle, RouterSystemHandle) {
+        let (router, sys) = RouterActor::spawn();
+        let mut mock_manager = MockTransportManager::new();
+        mock_manager.expect_acquire_transport().returning(|_| {
+            let mut mock_backend = MockTransportBackend::new();
+            mock_backend.expect_transport_type().returning(|| TransportType::UartH4);
+            mock_backend.expect_shutdown_hardware().returning(|| ());
+            mock_backend.expect_notify_hal_state_change().returning(|_| ());
+            mock_backend.expect_read().returning(|| Box::pin(futures::stream::empty()));
+            mock_backend.expect_write().returning(|_| Box::pin(async { Ok(()) }));
+            Ok(ActiveTransport::new(Arc::new(mock_backend)))
+        });
+        mock_manager.expect_notify_hal_state_change().returning(|_| ());
+        sys.set_transport_manager(Box::new(mock_manager)).await;
+        (router, sys)
+    }
+
+    async fn transition_to_running(router: &RouterHandle, sys: &RouterSystemHandle) {
+        let mut hal_state_receiver = router.subscribe_hal_state();
+        sys.transition_state(HalState::Init).await;
+        sys.transition_state(HalState::PreFirmwareDownload).await;
+        sys.transition_state(HalState::FirmwareDownloading).await;
+        sys.transition_state(HalState::FirmwareDownloadCompleted).await;
+        sys.transition_state(HalState::FirmwareReady).await;
+        sys.transition_state(HalState::BtChipReady).await;
+        let _ = hal_state_receiver.wait_for(|&s| s == HalState::Running).await;
+    }
+
+    #[tokio::test]
+    async fn test_hal_state_machine_transitions() {
+        let (router, sys) = RouterActor::spawn();
+        let mut hal_state_receiver = router.subscribe_hal_state();
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+
+        // Invalid transition directly from Shutdown to PreFirmwareDownload is ignored
+        sys.transition_state(HalState::PreFirmwareDownload).await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+
+        // Valid progression to Init
+        sys.transition_state(HalState::Init).await;
+        let _ = hal_state_receiver.changed().await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Init);
+
+        // Invalid transition from Init directly to Running is rejected
+        sys.transition_state(HalState::Running).await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Init);
+
+        // Any state can transition to Shutdown at any time
+        sys.transition_state(HalState::Shutdown).await;
+        let _ = hal_state_receiver.changed().await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+    }
+
+    #[tokio::test]
+    async fn test_router_monitor_registration_and_raii_cleanup() {
+        let (router, sys) = RouterActor::spawn();
+
+        let opcode = 0x0C03; // HciReset
+        let monitor =
+            HciMonitor::new_command_complete_event(opcode).with_mode(MonitorMode::Monitor);
+        let monitor_receiver =
+            router.register_monitor(monitor).await.expect("failed to register monitor");
+
+        // Verify HalState tracking via watch receiver
+        let mut hal_state_receiver = router.subscribe_hal_state();
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+
+        transition_to_running(&router, &sys).await;
+        let _ = hal_state_receiver.changed().await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Running);
+
+        // Verify RAII self-cleaning: dropping receiver immediately closes the channel sender,
+        // which causes dispatch_packet_to_clients to purge the monitor automatically.
+        drop(monitor_receiver);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_stack_and_interceptor_dispatch() {
+        let (router, sys, mock_transport_read_sender, _mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        // 1. Register a Stack monitor (`HciMonitor::new_stack_monitor()`)
+        let mut stack_monitor_receiver = router
+            .register_monitor(HciMonitor::new_stack_monitor())
+            .await
+            .expect("failed to register stack monitor");
+
+        // 2. Register a regular client monitor (`MonitorMode::Monitor`)
+        let mut client_monitor_receiver = router
+            .register_monitor(HciMonitor::new_event(0x0E).with_mode(MonitorMode::Monitor))
+            .await
+            .expect("failed to register client monitor");
+
+        // 3. Register an interceptor (`MonitorMode::Intercept`) for BQR events (0xFF sub-code 0x58)
+        let mut intercept_monitor_receiver = router
+            .register_monitor(HciMonitor::new_bqr_event().with_mode(MonitorMode::Intercept))
+            .await
+            .expect("failed to register interceptor");
+
+        // 4. Send normal event (0x0E) through mock read sender
+        // Expected: regular monitor gets it and stack gets it, interceptor does NOT get it.
+        let event_packet =
+            Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        event_packet.set_direction(PacketDestination::Host);
+        mock_transport_read_sender.send(Ok(event_packet.clone())).await.unwrap();
+        assert_eq!(client_monitor_receiver.recv().await.unwrap(), event_packet);
+        assert_eq!(stack_monitor_receiver.recv().await.unwrap(), event_packet);
+        assert!(intercept_monitor_receiver.try_recv().is_err());
+
+        // 5. Send BQR packet through mock read sender
+        // Expected: interceptor gets it, stack does NOT get it (`intercepted == true`).
+        let bqr_packet = Packet::try_from(vec![0x04, 0xff, 0x04, 0x58, 0x05, 0x00, 0x01]).unwrap();
+        bqr_packet.set_direction(PacketDestination::Host);
+        mock_transport_read_sender.send(Ok(bqr_packet.clone())).await.unwrap();
+        assert_eq!(intercept_monitor_receiver.recv().await.unwrap(), bqr_packet);
+        assert!(stack_monitor_receiver.try_recv().is_err());
+        assert!(client_monitor_receiver.try_recv().is_err());
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_send_packet_when_shutdown_returns_false() {
+        let (router, sys) = RouterActor::spawn();
+        let mut hal_state_receiver = router.subscribe_hal_state();
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+
+        let packet = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        // Since router starts in HalState::Shutdown, send must return false immediately
+        assert_eq!(router.send(packet.clone()).await, false);
+        assert_eq!(router.send_command_no_ack(packet).await, false);
+
+        // Transition to Running and verify via watch receiver
+        transition_to_running(&router, &sys).await;
+        let _ = hal_state_receiver.changed().await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Running);
+
+        // Shutdown cleanly returns to Shutdown state
+        sys.shutdown().await;
+        let _ = hal_state_receiver.changed().await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+    }
+
+    #[tokio::test]
+    async fn test_router_send_command_and_response_matching() {
+        let (router, sys, mock_transport_read_sender, mut mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let mut stack_monitor_receiver = router
+            .register_monitor(HciMonitor::new_stack_monitor())
+            .await
+            .expect("failed to register stack monitor");
+        let mut client_monitor_receiver = router
+            .register_monitor(HciMonitor::new_event(0x0E).with_mode(MonitorMode::Monitor))
+            .await
+            .expect("failed to register client monitor");
+
+        // Send HciReset command (opcode 0x0C03) and await response
+        let cmd_reset = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let command_response_receiver =
+            router.send_command(cmd_reset.clone()).await.expect("failed to send command");
+
+        // Verify transport received the command from host
+        let sent_packet =
+            mock_transport_write_receiver.recv().await.expect("transport should receive cmd_reset");
+        assert_eq!(sent_packet.get_hci_command_opcode(), Some(0x0C03));
+
+        // Simulate controller responding with CommandComplete (0x0E) for opcode 0x0C03
+        let evt_reset = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        mock_transport_read_sender
+            .send(Ok(evt_reset.clone()))
+            .await
+            .expect("mock read sender failed");
+
+        // 1. Verify oneshot receiver resolves with the exact complete event
+        let response =
+            command_response_receiver.await.expect("send_command oneshot should resolve");
+        assert_eq!(response, evt_reset);
+
+        // 2. Verify regular client monitor receives the event, but stack monitor ignores it
+        // because cmd_queue consumes the response before stack dispatch.
+        assert_eq!(client_monitor_receiver.recv().await.unwrap(), evt_reset);
+        assert!(stack_monitor_receiver.try_recv().is_err());
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_send_command_no_ack_and_client_bypass() {
+        let (router, sys, _mock_transport_read_sender, mut mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let mut client_monitor_receiver = router
+            .register_monitor(HciMonitor::new_command(0x0C03).with_mode(MonitorMode::Monitor))
+            .await
+            .expect("failed to register client monitor");
+
+        // 1. Stack command via send_command_no_ack triggers observational monitors
+        let cmd_reset = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        assert_eq!(router.send_command_no_ack(cmd_reset.clone()).await, true);
+        assert!(mock_transport_write_receiver.recv().await.is_some());
+        assert!(client_monitor_receiver.recv().await.is_some());
+
+        // 2. Client-sourced command bypasses all client monitors (`MonitorMode::Bypass`)
+        let client_cmd = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        client_cmd.set_source(PacketSource::Client);
+        assert_eq!(router.send(client_cmd).await, true);
+        assert!(mock_transport_write_receiver.recv().await.is_some());
+        assert!(client_monitor_receiver.try_recv().is_err()); // Client packets bypass monitors!
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_dispatch_to_clients_intercept_vs_stack() {
+        let (router, sys, mock_transport_read_sender, _mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let mut stack_monitor_receiver = router
+            .register_monitor(HciMonitor::new_stack_monitor())
+            .await
+            .expect("failed to register stack monitor");
+        let mut client_monitor_receiver = router
+            .register_monitor(HciMonitor::new_event(0x0E).with_mode(MonitorMode::Monitor))
+            .await
+            .expect("failed to register client monitor");
+        let mut intercept_monitor_receiver = router
+            .register_monitor(HciMonitor::new_bqr_event().with_mode(MonitorMode::Intercept))
+            .await
+            .expect("failed to register interceptor");
+
+        // 1. Send normal event (0x0E) - neither intercepted nor cmd_response
+        // Expected: regular monitor receives it, and stack receives it. Interceptor does not.
+        let evt_reset = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        mock_transport_read_sender.send(Ok(evt_reset.clone())).await.unwrap();
+        assert_eq!(client_monitor_receiver.recv().await.unwrap(), evt_reset);
+        assert_eq!(stack_monitor_receiver.recv().await.unwrap(), evt_reset);
+        assert!(intercept_monitor_receiver.try_recv().is_err());
+
+        // 2. Send BQR event (0xFF subcode 0x58) - intercepted by intercept_monitor_receiver
+        // Expected: interceptor receives it, STACK IS SKIPPED (`intercepted == true`)!
+        let bqr_packet = Packet::try_from(vec![0x04, 0xff, 0x04, 0x58, 0x05, 0x00, 0x01]).unwrap();
+        mock_transport_read_sender.send(Ok(bqr_packet.clone())).await.unwrap();
+        assert_eq!(intercept_monitor_receiver.recv().await.unwrap(), bqr_packet);
+        assert!(stack_monitor_receiver.try_recv().is_err());
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_replace_hci_packet_by_client() {
+        let (router, sys, mock_transport_read_sender, _mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let mut stack_monitor_receiver = router
+            .register_monitor(HciMonitor::new_stack_monitor())
+            .await
+            .expect("failed to register stack monitor");
+        let mut intercept_monitor_receiver = router
+            .register_monitor(HciMonitor::new_event(0xFF).with_mode(MonitorMode::Intercept))
+            .await
+            .expect("failed to register interceptor");
+
+        // Controller sends Event A (0xFF vendor event before intercept)
+        let event_a = Packet::try_from(vec![0x04, 0xff, 0x02, 0x01, 0x02]).unwrap();
+        mock_transport_read_sender.send(Ok(event_a.clone())).await.unwrap();
+
+        // Interceptor intercepts Event A, replacing it with Event B sent via `send` or simulated injection
+        let intercepted =
+            intercept_monitor_receiver.recv().await.expect("interceptor receives event_a");
+        assert_eq!(intercepted, event_a);
+        assert!(stack_monitor_receiver.try_recv().is_err()); // Stack did not receive event_a!
+
+        // Now client/interceptor injects replacement Event B (or modified data) for the stack
+        let event_b = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        mock_transport_read_sender.send(Ok(event_b.clone())).await.unwrap();
+        assert_eq!(
+            stack_monitor_receiver.recv().await.expect("stack receives replacement event_b"),
+            event_b
+        );
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_initialize_triggers_provisioning() {
+        let (router, sys) = setup_test_router().await;
+        let mut hal_state_receiver = router.subscribe_hal_state();
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+
+        assert_eq!(sys.initialize().await, true);
+
+        // Await background firmware download progression to Running (via BtChipReady)
+        let _ = hal_state_receiver.wait_for(|&s| s == HalState::Running).await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Running);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_set_chip_provisioner_and_initialize() {
+        let (router, sys) = setup_test_router().await;
+        let mut hal_state_receiver = router.subscribe_hal_state();
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+
+        // Explicitly set a chip provisioner factory before initiating setup
+        let factory: ChipProvisionerFactory = Arc::new(|| Arc::new(DefaultChipProvisioner::new()));
+        sys.set_chip_provisioner(factory.clone()).await;
+        // Setting a second time is ignored because it can only be set once
+        sys.set_chip_provisioner(factory.clone()).await;
+
+        assert_eq!(sys.initialize().await, true);
+        // Setting after initialization is ignored because router is active and factory is set
+        sys.set_chip_provisioner(factory).await;
+
+        // Await background firmware download progression to Running (via BtChipReady)
+        let _ = hal_state_receiver.wait_for(|&s| s == HalState::Running).await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Running);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_initialize_state_guards() {
+        let (router, sys) = setup_test_router().await;
+        let mut hal_state_receiver = router.subscribe_hal_state();
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+
+        // 1. Initializing from Shutdown starts background provisioning and succeeds
+        assert_eq!(sys.initialize().await, true);
+        let _ = hal_state_receiver.wait_for(|&s| s == HalState::Running).await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Running);
+
+        // 2. Initializing when already in Running returns false
+        assert_eq!(sys.initialize().await, false);
+
+        // 3. Transition to Closing; initializing while in Closing returns false
+        sys.transition_state(HalState::Closing).await;
+        let _ = hal_state_receiver.wait_for(|&s| s == HalState::Closing).await;
+        assert_eq!(sys.initialize().await, false);
+
+        // 4. Transition to BtChipReady (Accelerated BT ON / fallback), initializing returns true
+        sys.transition_state(HalState::BtChipReady).await;
+        let _ = hal_state_receiver.wait_for(|&s| s == HalState::BtChipReady).await;
+        assert_eq!(sys.initialize().await, true);
+
+        // 5. Jump back to Init (simulating in-progress initialization), initializing returns true
+        sys.transition_state(HalState::Shutdown).await;
+        let _ = hal_state_receiver.wait_for(|&s| s == HalState::Shutdown).await;
+        sys.transition_state(HalState::Init).await;
+        let _ = hal_state_receiver.wait_for(|&s| s == HalState::Init).await;
+        assert_eq!(sys.initialize().await, true);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_double_shutdown() {
+        let (_router, sys) = RouterActor::spawn();
+        sys.shutdown().await;
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_ignores_inbound_packets_in_shutdown() {
+        let (router, sys, mock_transport_read_sender, _mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+        let mut stack_monitor_receiver = router
+            .register_monitor(HciMonitor::new_stack_monitor())
+            .await
+            .expect("failed to register monitor");
+
+        // Inject inbound packet from controller while router is still in HalState::Shutdown
+        let test_packet = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        mock_transport_read_sender.send(Ok(test_packet.clone())).await.unwrap();
+
+        // Synchronize with actor event loop by executing a state transition ack
+        sys.transition_state(HalState::Shutdown).await;
+
+        // Verify monitor did NOT receive the packet because HAL state was Shutdown
+        assert!(stack_monitor_receiver.try_recv().is_err());
+
+        // Now transition router to Running and verify inbound packet processing works normally
+        transition_to_running(&router, &sys).await;
+        mock_transport_read_sender.send(Ok(test_packet.clone())).await.unwrap();
+        assert_eq!(
+            stack_monitor_receiver.recv().await.expect("monitor receives packet when Running"),
+            test_packet
+        );
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_close_from_running_transitions_through_closing_to_shutdown() {
+        let (router, sys) = setup_test_router().await;
+        let mut hal_state_receiver = router.subscribe_hal_state();
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+
+        assert_eq!(sys.initialize().await, true);
+        let _ = hal_state_receiver.wait_for(|&s| s == HalState::Running).await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Running);
+
+        // Closing when Running transitions through Closing before terminating in Shutdown
+        sys.close().await;
+        let _ = hal_state_receiver.wait_for(|&s| s == HalState::Shutdown).await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+    }
+
+    #[tokio::test]
+    async fn test_router_close_when_shutdown_does_nothing() {
+        let (router, sys) = setup_test_router().await;
+        let hal_state_receiver = router.subscribe_hal_state();
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+
+        sys.close().await;
+        assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
+    }
+
+    #[tokio::test]
+    async fn test_dynamic_transport_acquisition_and_caching() {
+        let (router, sys) = RouterActor::spawn();
+        let (mock_transport_read_sender, mock_transport_read_receiver) =
+            mpsc::channel::<Result<Packet, TransportError>>(128);
+        let (mock_transport_write_sender, mut mock_transport_write_receiver) =
+            mpsc::channel::<Packet>(128);
+
+        let stream = tokio_stream::wrappers::ReceiverStream::new(mock_transport_read_receiver);
+        let boxed_stream: BoxStream<'static, Result<Packet, TransportError>> = Box::pin(stream);
+        let inbound_stream = Mutex::new(Some(boxed_stream));
+        let mut mock_uarth4 = MockTransportBackend::new();
+        mock_uarth4.expect_transport_type().returning(|| TransportType::UartH4);
+        mock_uarth4.expect_shutdown_hardware().returning(|| ());
+        mock_uarth4.expect_notify_hal_state_change().returning(|_| ());
+        mock_uarth4.expect_read().returning(move || {
+            if let Some(stream) = inbound_stream.lock().unwrap().take() {
+                stream
+            } else {
+                Box::pin(futures::stream::empty())
+            }
+        });
+        mock_uarth4.expect_write().returning(move |packet| {
+            let outbound_sender = mock_transport_write_sender.clone();
+            Box::pin(async move {
+                let _ = outbound_sender.send(packet).await;
+                Ok(())
+            })
+        });
+        let active_uarth4 = ActiveTransport::new(Arc::new(mock_uarth4));
+
+        let mut mock_manager = MockTransportManager::new();
+        mock_manager
+            .expect_acquire_transport()
+            .with(mockall::predicate::eq(TransportType::Default))
+            .returning(|_| {
+                let mut default_backend = MockTransportBackend::new();
+                default_backend.expect_transport_type().returning(|| TransportType::Default);
+                default_backend.expect_shutdown_hardware().returning(|| ());
+                default_backend.expect_notify_hal_state_change().returning(|_| ());
+                default_backend.expect_read().returning(|| Box::pin(futures::stream::empty()));
+                default_backend.expect_write().returning(|_| Box::pin(async { Ok(()) }));
+                Ok(ActiveTransport::new(Arc::new(default_backend)))
+            });
+
+        // UartH4 should be acquired EXACTLY ONCE even when sending multiple UartH4 packets
+        mock_manager
+            .expect_acquire_transport()
+            .with(mockall::predicate::eq(TransportType::UartH4))
+            .times(1)
+            .returning(move |_| Ok(active_uarth4.clone()));
+        mock_manager.expect_notify_hal_state_change().returning(|_| ());
+
+        sys.set_transport_manager(Box::new(mock_manager)).await;
+        transition_to_running(&router, &sys).await;
+
+        let mut client_monitor_receiver = router
+            .register_monitor(HciMonitor::new_command(0x0C03).with_mode(MonitorMode::Monitor))
+            .await
+            .expect("failed to register client monitor");
+
+        // 1. Send first packet targeting UartH4 -> invokes acquire_transport and caches in map
+        let packet_1 = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x01]).unwrap();
+        packet_1.set_transport(TransportType::UartH4);
+        assert_eq!(router.send(packet_1.clone()).await, true);
+        assert_eq!(mock_transport_write_receiver.recv().await.unwrap(), packet_1);
+        assert_eq!(client_monitor_receiver.recv().await.unwrap(), packet_1);
+
+        // 2. Send second packet targeting UartH4 -> reuses cached transport from map
+        let packet_2 = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x02]).unwrap();
+        packet_2.set_transport(TransportType::UartH4);
+        assert_eq!(router.send(packet_2.clone()).await, true);
+        assert_eq!(mock_transport_write_receiver.recv().await.unwrap(), packet_2);
+        assert_eq!(client_monitor_receiver.recv().await.unwrap(), packet_2);
+
+        // 3. Verify inbound packets on the acquired UartH4 read stream are cleanly received
+        let mut event_monitor_receiver = router
+            .register_monitor(HciMonitor::new_event(0x0E).with_mode(MonitorMode::Monitor))
+            .await
+            .expect("failed to register event monitor");
+        let event_packet =
+            Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        mock_transport_read_sender.send(Ok(event_packet.clone())).await.unwrap();
+        assert_eq!(event_monitor_receiver.recv().await.unwrap(), event_packet);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_acquire_transport_failure() {
+        let (router, sys) = RouterActor::spawn();
+        let mut mock_manager = MockTransportManager::new();
+
+        // Default transport succeeds on initialization
+        mock_manager
+            .expect_acquire_transport()
+            .with(mockall::predicate::eq(TransportType::Default))
+            .returning(|_| {
+                let mut default_backend = MockTransportBackend::new();
+                default_backend.expect_transport_type().returning(|| TransportType::Default);
+                default_backend.expect_shutdown_hardware().returning(|| ());
+                default_backend.expect_notify_hal_state_change().returning(|_| ());
+                default_backend.expect_read().returning(|| Box::pin(futures::stream::empty()));
+                default_backend.expect_write().returning(|_| Box::pin(async { Ok(()) }));
+                Ok(ActiveTransport::new(Arc::new(default_backend)))
+            });
+
+        // UartH4 fails to acquire (simulating hardware acquisition failure)
+        mock_manager
+            .expect_acquire_transport()
+            .with(mockall::predicate::eq(TransportType::UartH4))
+            .returning(|_| Err(TransportError::HardwareError("Simulated hardware error".into())));
+
+        mock_manager.expect_notify_hal_state_change().returning(|_| ());
+
+        sys.set_transport_manager(Box::new(mock_manager)).await;
+        transition_to_running(&router, &sys).await;
+
+        // Attempt to send packet targeting UartH4 -> acquire_transport fails, send returns false
+        let packet = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        packet.set_transport(TransportType::UartH4);
+        assert_eq!(router.send(packet.clone()).await, false);
+        assert_eq!(router.send_command_no_ack(packet).await, false);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_initialize_fails_when_default_transport_acquisition_fails() {
+        let (router, sys) = RouterActor::spawn();
+        let mut mock_manager = MockTransportManager::new();
+
+        // Default transport acquisition fails immediately
+        mock_manager
+            .expect_acquire_transport()
+            .with(mockall::predicate::eq(TransportType::Default))
+            .returning(|_| Err(TransportError::HardwareError("Default transport failure".into())));
+
+        sys.set_transport_manager(Box::new(mock_manager)).await;
+        assert_eq!(sys.initialize().await, false);
+        assert_eq!(*router.subscribe_hal_state().borrow(), HalState::Shutdown);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_stack_client_inbound_and_send_packet_to_stack_edge_cases() {
+        let (router, sys, mock_transport_read_sender, _mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+
+        // 0. Before running / when shut down, send_packet_to_stack returns false
+        let event_packet =
+            Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        event_packet.set_direction(PacketDestination::Host);
+        assert_eq!(router.send_packet_to_stack(event_packet.clone()).await, false);
+
+        transition_to_running(&router, &sys).await;
+
+        // 1. Without stack monitor registered, send_packet_to_stack returns false
+        assert_eq!(router.send_packet_to_stack(event_packet.clone()).await, false);
+
+        let mut stack_monitor_receiver = router
+            .register_monitor(HciMonitor::new_stack_monitor())
+            .await
+            .expect("failed to register stack monitor");
+
+        // 2. Direct invocation of send_packet_to_stack with valid Host destination succeeds
+        assert_eq!(router.send_packet_to_stack(event_packet.clone()).await, true);
+        assert_eq!(stack_monitor_receiver.recv().await.unwrap(), event_packet);
+
+        // 3. send_packet_to_stack with destination Controller fails and is ignored by stack
+        let command_packet = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        command_packet.set_direction(PacketDestination::Controller);
+        assert_eq!(router.send_packet_to_stack(command_packet.clone()).await, false);
+        assert!(stack_monitor_receiver.try_recv().is_err());
+
+        // 4. Inbound packet from mock transport directly delivered to stack monitor
+        mock_transport_read_sender.send(Ok(event_packet.clone())).await.unwrap();
+        assert_eq!(stack_monitor_receiver.recv().await.unwrap(), event_packet);
+
+        // 5. Intercepted inbound packet is NOT delivered to stack monitor
+        let mut interceptor_receiver = router
+            .register_monitor(HciMonitor::new_event(0x0E).with_mode(MonitorMode::Intercept))
+            .await
+            .expect("failed to register interceptor");
+        mock_transport_read_sender.send(Ok(event_packet.clone())).await.unwrap();
+        assert_eq!(interceptor_receiver.recv().await.unwrap(), event_packet);
+        task::yield_now().await;
+        assert!(stack_monitor_receiver.try_recv().is_err());
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_stack_client_ignores_command_complete_handled_by_cmd_queue() {
+        let (router, sys, mock_transport_read_sender, mut mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let mut stack_monitor_receiver = router
+            .register_monitor(HciMonitor::new_stack_monitor())
+            .await
+            .expect("failed to register stack monitor");
+
+        // Transmit command opcode 0x0C03 via send_command (which queues callback in cmd_queue)
+        let command = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let command_response_receiver =
+            router.send_command(command.clone()).await.expect("failed to send command");
+        assert_eq!(mock_transport_write_receiver.recv().await.unwrap(), command);
+
+        // Inject CommandComplete event from mock transport matching opcode 0x0C03
+        let response = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        response.set_direction(PacketDestination::Host);
+        mock_transport_read_sender.send(Ok(response.clone())).await.unwrap();
+
+        // cmd_queue handles the response and resolves the caller's oneshot receiver
+        assert_eq!(command_response_receiver.await.unwrap(), response);
+
+        // Verify Stack monitor did NOT receive the command complete since cmd_queue handled it
+        task::yield_now().await;
+        assert!(stack_monitor_receiver.try_recv().is_err());
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_client_monitors_receive_command_complete_handled_by_cmd_queue() {
+        let (router, sys, mock_transport_read_sender, mut mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        // 1. Register a regular observational client monitor for Event 0x0E (CommandComplete)
+        let mut client_monitor = router
+            .register_monitor(HciMonitor::new_event(0x0E))
+            .await
+            .expect("failed to register client monitor");
+
+        // 2. Register a stack monitor
+        let mut stack_monitor = router
+            .register_monitor(HciMonitor::new_stack_monitor())
+            .await
+            .expect("failed to register stack monitor");
+
+        // 3. Transmit command opcode 0x0C03 via send_command
+        let command = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let command_response_receiver =
+            router.send_command(command.clone()).await.expect("failed to send command");
+        assert_eq!(mock_transport_write_receiver.recv().await.unwrap(), command);
+
+        // 4. Inject CommandComplete event matching opcode 0x0C03
+        let response = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        mock_transport_read_sender.send(Ok(response.clone())).await.unwrap();
+        let expected_response = response.clone();
+        expected_response.set_direction(PacketDestination::Host);
+
+        // 5. Assert cmd_queue resolved the oneshot receiver
+        assert_eq!(command_response_receiver.await.unwrap(), expected_response);
+
+        // 6. Assert regular client monitor DID receive the event!
+        assert_eq!(client_monitor.recv().await.unwrap(), expected_response);
+
+        // 7. Assert stack monitor did NOT receive the event since cmd_queue consumed it!
+        // TODO: b/544604792 - Improve import coding style.
+        tokio::task::yield_now().await;
+        assert!(stack_monitor.try_recv().is_err());
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_send_and_receive_acl_sco_iso_data_callbacks() {
+        let (router, sys, mock_transport_read_sender, mut mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let mut stack_monitor = router
+            .register_monitor(HciMonitor::new_stack_monitor())
+            .await
+            .expect("failed to register stack monitor");
+
+        // 1. Send outbound ACL packet (0x02) from Stack to Controller
+        let acl_out = Packet::try_from(vec![0x02, 0x01, 0x00, 0x01, 0xAA]).unwrap();
+        assert_eq!(router.send(acl_out.clone()).await, true);
+        assert_eq!(mock_transport_write_receiver.recv().await.unwrap(), acl_out);
+
+        // 2. Receive inbound ACL packet (0x02) from Controller to Host
+        let acl_in = Packet::try_from(vec![0x02, 0x02, 0x00, 0x01, 0xBB]).unwrap();
+        mock_transport_read_sender.send(Ok(acl_in.clone())).await.unwrap();
+        let expected_acl_in = acl_in.clone();
+        expected_acl_in.set_direction(PacketDestination::Host);
+        assert_eq!(stack_monitor.recv().await.unwrap(), expected_acl_in);
+
+        // 3. Receive inbound SCO packet (0x03) from Controller to Host
+        let sco_in = Packet::try_from(vec![0x03, 0x01, 0x00, 0x01, 0xCC]).unwrap();
+        mock_transport_read_sender.send(Ok(sco_in.clone())).await.unwrap();
+        let expected_sco_in = sco_in.clone();
+        expected_sco_in.set_direction(PacketDestination::Host);
+        assert_eq!(stack_monitor.recv().await.unwrap(), expected_sco_in);
+
+        // 4. Receive inbound ISO packet (0x05) from Controller to Host
+        let iso_in = Packet::try_from(vec![0x05, 0x01, 0x00, 0x01, 0x00, 0xDD]).unwrap();
+        mock_transport_read_sender.send(Ok(iso_in.clone())).await.unwrap();
+        let expected_iso_in = iso_in.clone();
+        expected_iso_in.set_direction(PacketDestination::Host);
+        assert_eq!(stack_monitor.recv().await.unwrap(), expected_iso_in);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_intercept_thread_data() {
+        let (router, sys, mock_transport_read_sender, _mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let mut stack_monitor = router
+            .register_monitor(HciMonitor::new_stack_monitor())
+            .await
+            .expect("failed to register stack monitor");
+
+        let mut interceptor = router
+            .register_monitor(
+                HciMonitor::new(MonitorType::Thread, 0x0102, PacketDestination::Host)
+                    .with_mode(MonitorMode::Intercept),
+            )
+            .await
+            .expect("failed to register thread interceptor");
+
+        let thread_packet = Packet::try_from(vec![0x70, 0x02, 0x01, 0x04, 0x00]).unwrap();
+        mock_transport_read_sender.send(Ok(thread_packet.clone())).await.unwrap();
+        let expected = thread_packet.clone();
+        expected.set_direction(PacketDestination::Host);
+
+        assert_eq!(interceptor.recv().await.unwrap(), expected);
+        assert!(stack_monitor.try_recv().is_err());
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_complex_intercept_scenario_a() {
+        // [Stack] ===(Command A)==> [HAL] ===(Command B)==> [Controller]
+        // [Stack] <==( Event A )==  [HAL] <==( Event B )===
+        let (router, sys, mock_transport_read_sender, mut mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let mut stack_receiver = router
+            .register_monitor(HciMonitor::new_stack_monitor())
+            .await
+            .expect("failed to register stack monitor");
+
+        let command_a = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let command_b = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x01, 0x00]).unwrap();
+        command_b.set_source(PacketSource::Client);
+
+        let event_a = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let event_b =
+            Packet::try_from(vec![0x04, 0x0e, 0x05, 0x01, 0x03, 0x0c, 0x01, 0x00]).unwrap();
+
+        let mut interceptor = router
+            .register_monitor(HciMonitor::new_command(0x0C03).with_mode(MonitorMode::Intercept))
+            .await
+            .expect("failed to register interceptor");
+
+        // 1. Stack sends Command A -> Intercepted, NOT written to transport
+        assert_eq!(router.send(command_a).await, true);
+        assert_eq!(interceptor.recv().await.unwrap().get_hci_command_opcode(), Some(0x0C03));
+
+        // 2. Interceptor transmits Command B -> Bypasses monitors, written to transport
+        let cmd_b_response_receiver =
+            router.send_command(command_b.clone()).await.expect("failed to send command B");
+        assert_eq!(mock_transport_write_receiver.recv().await.unwrap(), command_b);
+
+        // 3. Controller sends Event B -> Router delivers to Command B's response receiver
+        mock_transport_read_sender.send(Ok(event_b.clone())).await.unwrap();
+        assert_eq!(cmd_b_response_receiver.await.unwrap(), event_b);
+
+        // 4. Interceptor synthesizes Event A and delivers directly to Stack
+        let event_a_host = event_a.clone();
+        event_a_host.set_direction(PacketDestination::Host);
+        assert_eq!(router.send_packet_to_stack(event_a_host.clone()).await, true);
+        assert_eq!(stack_receiver.recv().await.unwrap(), event_a_host);
+
+        sys.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_router_complex_intercept_scenario_b() {
+        // [Stack] ===(Command A)==> [HAL]
+        // [Stack] <==( Event A )======|
+        //                              ===(Command B)==> [Controller]
+        //                             [HAL] <==( Event B )===
+        let (router, sys, mock_transport_read_sender, mut mock_transport_write_receiver) =
+            setup_router_with_mock_transport().await;
+        transition_to_running(&router, &sys).await;
+
+        let mut stack_receiver = router
+            .register_monitor(HciMonitor::new_stack_monitor())
+            .await
+            .expect("failed to register stack monitor");
+
+        let command_a = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
+        let command_b = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x01, 0x00]).unwrap();
+        command_b.set_source(PacketSource::Client);
+
+        let event_a = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
+        event_a.set_direction(PacketDestination::Host);
+        let event_b =
+            Packet::try_from(vec![0x04, 0x0e, 0x05, 0x01, 0x03, 0x0c, 0x01, 0x00]).unwrap();
+
+        let mut interceptor = router
+            .register_monitor(HciMonitor::new_command(0x0C03).with_mode(MonitorMode::Intercept))
+            .await
+            .expect("failed to register interceptor");
+
+        // 1. Stack sends Command A -> Intercepting client receives it
+        assert_eq!(router.send(command_a).await, true);
+        assert!(interceptor.recv().await.is_some());
+
+        // 2. Interceptor immediately sends synthesized Event A back to Stack
+        assert_eq!(router.send_packet_to_stack(event_a.clone()).await, true);
+        assert_eq!(stack_receiver.recv().await.unwrap(), event_a);
+
+        // 3. Intercepting client transmits Command B to Controller
+        let cmd_b_response_receiver =
+            router.send_command(command_b.clone()).await.expect("failed to send command B");
+        assert_eq!(mock_transport_write_receiver.recv().await.unwrap(), command_b);
+
+        // 4. Controller responds with Event B -> resolved via cmd_queue
+        mock_transport_read_sender.send(Ok(event_b.clone())).await.unwrap();
+        assert_eq!(cmd_b_response_receiver.await.unwrap(), event_b);
+
+        sys.shutdown().await;
+    }
+}
