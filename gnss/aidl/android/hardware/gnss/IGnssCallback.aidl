@@ -131,6 +131,25 @@ interface IGnssCallback {
         NONE = 0,
         HAS_EPHEMERIS_DATA = 1 << 0,
         HAS_ALMANAC_DATA = 1 << 1,
+        /**
+         * Indicates that the satellite was used in computing the most recent
+         * position fix.
+         *
+         * This flag must be set to true if both of the following conditions are
+         * met:
+         * 1) Fresh data from the respective satellite arrives at the Position
+         * Engine (PE).
+         * 2) The PE uses this fresh data.
+         * Data is considered fresh as long as it arrives from the Measurement
+         * Engine (ME) less than 1 second ago.
+         *
+         * If this flag is true, then there must be a corresponding measurement
+         * reported less than 1 second ago. However, raw measurements reporting
+         * must not be affected by this flag.
+         *
+         * Note that the PE might use an older measurement for an extended
+         * time, but this flag must be set to false in that case.
+         */
         USED_IN_FIX = 1 << 2,
         HAS_CARRIER_FREQUENCY = 1 << 3,
     }
