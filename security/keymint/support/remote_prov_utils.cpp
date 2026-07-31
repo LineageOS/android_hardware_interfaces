@@ -856,25 +856,26 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyFactoryCsr(
                      /*allowAnyMode=*/false, allowDegenerate, requireUdsCerts, udsTrustAnchors);
 }
 
-ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyProductionCsr(const cppbor::Array& keysToSign,
-                                                             const std::vector<uint8_t>& csr,
-                                                             const RpcHardwareInfo& rpcHardwareInfo,
-                                                             const std::string& instanceName,
-                                                             const std::vector<uint8_t>& challenge,
-                                                             bool allowAnyMode) {
+ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyProductionCsr(
+        const cppbor::Array& keysToSign, const std::vector<uint8_t>& csr,
+        const RpcHardwareInfo& rpcHardwareInfo, const std::string& instanceName,
+        const std::vector<uint8_t>& challenge, bool allowAnyMode,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
     return verifyCsr(keysToSign, csr, rpcHardwareInfo, instanceName, challenge, /*isFactory=*/false,
-                     allowAnyMode);
+                     allowAnyMode, /*allowDegenerate=*/true, /*requireUdsCerts=*/false,
+                     udsTrustAnchors);
 }
 
-ErrMsgOr<hwtrust::DiceChain> getDiceChain(const std::vector<uint8_t>& encodedCsr, bool isFactory,
-                                          bool allowAnyMode, std::string_view instanceName) {
+ErrMsgOr<hwtrust::DiceChain> getDiceChain(
+        const std::vector<uint8_t>& encodedCsr, bool isFactory, bool allowAnyMode,
+        std::string_view instanceName, const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
     auto diceChainKind = getDiceChainKind();
     if (!diceChainKind) {
         return diceChainKind.message();
     }
 
     auto csr = hwtrust::Csr::validate(encodedCsr, *diceChainKind, isFactory, allowAnyMode,
-                                      deviceSuffix(instanceName));
+                                      deviceSuffix(instanceName), udsTrustAnchors);
     if (!csr.has_value()) {
         return csr.error().message();
     }
@@ -888,9 +889,10 @@ ErrMsgOr<hwtrust::DiceChain> getDiceChain(const std::vector<uint8_t>& encodedCsr
 }
 
 ErrMsgOr<bool> isCsrWithProperDiceChain(const std::vector<uint8_t>& encodedCsr,
-                                        const std::string& instanceName) {
-    auto diceChain =
-            getDiceChain(encodedCsr, /*isFactory=*/false, /*allowAnyMode=*/true, instanceName);
+                                        const std::string& instanceName,
+                                        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
+    auto diceChain = getDiceChain(encodedCsr, /*isFactory=*/false, /*allowAnyMode=*/true,
+                                  instanceName, udsTrustAnchors);
     if (!diceChain) {
         return diceChain.message();
     }
@@ -908,18 +910,18 @@ std::string hexlify(const std::vector<uint8_t>& bytes) {
     return ss.str();
 }
 
-ErrMsgOr<bool> compareRootPublicKeysInDiceChains(const std::vector<uint8_t>& encodedCsr1,
-                                                 std::string_view instanceName1,
-                                                 const std::vector<uint8_t>& encodedCsr2,
-                                                 std::string_view instanceName2) {
-    auto diceChain1 =
-            getDiceChain(encodedCsr1, /*isFactory=*/false, /*allowAnyMode=*/true, instanceName1);
+ErrMsgOr<bool> compareRootPublicKeysInDiceChains(
+        const std::vector<uint8_t>& encodedCsr1, std::string_view instanceName1,
+        const std::vector<uint8_t>& encodedCsr2, std::string_view instanceName2,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
+    auto diceChain1 = getDiceChain(encodedCsr1, /*isFactory=*/false, /*allowAnyMode=*/true,
+                                   instanceName1, udsTrustAnchors);
     if (!diceChain1) {
         return diceChain1.message();
     }
 
-    auto diceChain2 =
-            getDiceChain(encodedCsr2, /*isFactory=*/false, /*allowAnyMode=*/true, instanceName2);
+    auto diceChain2 = getDiceChain(encodedCsr2, /*isFactory=*/false, /*allowAnyMode=*/true,
+                                   instanceName2, udsTrustAnchors);
     if (!diceChain2) {
         return diceChain2.message();
     }
@@ -936,10 +938,11 @@ ErrMsgOr<bool> compareRootPublicKeysInDiceChains(const std::vector<uint8_t>& enc
     return *result;
 }
 
-ErrMsgOr<std::string> getLeafComponentNameFromDiceChain(const std::vector<uint8_t>& encodedCsr,
-                                                        std::string_view instanceName) {
-    auto diceChain =
-            getDiceChain(encodedCsr, /*isFactory=*/false, /*allowAnyMode=*/true, instanceName);
+ErrMsgOr<std::string> getLeafComponentNameFromDiceChain(
+        const std::vector<uint8_t>& encodedCsr, std::string_view instanceName,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
+    auto diceChain = getDiceChain(encodedCsr, /*isFactory=*/false, /*allowAnyMode=*/true,
+                                  instanceName, udsTrustAnchors);
     if (!diceChain) {
         return ErrMsgOr<std::string>::Err(diceChain.message());
     }
@@ -952,18 +955,22 @@ ErrMsgOr<std::string> getLeafComponentNameFromDiceChain(const std::vector<uint8_
     return ErrMsgOr<std::string>::Ok(std::move(*leafComponentName));
 }
 
-ErrMsgOr<bool> verifyComponentNameInKeyMintDiceChain(const std::vector<uint8_t>& encodedCsr) {
-    auto componentName = getLeafComponentNameFromDiceChain(encodedCsr, DEFAULT_INSTANCE_NAME);
+ErrMsgOr<bool> verifyComponentNameInKeyMintDiceChain(
+        const std::vector<uint8_t>& encodedCsr,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
+    auto componentName =
+            getLeafComponentNameFromDiceChain(encodedCsr, DEFAULT_INSTANCE_NAME, udsTrustAnchors);
     if (!componentName) {
         return componentName.message();
     }
     return componentName->find(kKeyMintComponentName) != std::string::npos;
 }
 
-ErrMsgOr<bool> hasNonNormalModeInDiceChain(const std::vector<uint8_t>& encodedCsr,
-                                           std::string_view instanceName) {
-    auto diceChain =
-            getDiceChain(encodedCsr, /*isFactory=*/false, /*allowAnyMode=*/true, instanceName);
+ErrMsgOr<bool> hasNonNormalModeInDiceChain(
+        const std::vector<uint8_t>& encodedCsr, std::string_view instanceName,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
+    auto diceChain = getDiceChain(encodedCsr, /*isFactory=*/false, /*allowAnyMode=*/true,
+                                  instanceName, udsTrustAnchors);
     if (!diceChain) {
         return diceChain.message();
     }
@@ -976,15 +983,17 @@ ErrMsgOr<bool> hasNonNormalModeInDiceChain(const std::vector<uint8_t>& encodedCs
     return *hasNonNormalModeInDiceChain;
 }
 
-ErrMsgOr<int> countTrailingRkpVmMarkersInCsr(const std::vector<uint8_t>& encodedCsr,
-                                             std::string_view instanceName) {
+ErrMsgOr<int> countTrailingRkpVmMarkersInCsr(
+        const std::vector<uint8_t>& encodedCsr, std::string_view instanceName,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
     auto diceChainKind = getDiceChainKind();
     if (!diceChainKind) {
         return diceChainKind.message();
     }
 
     auto csr = hwtrust::Csr::validate(encodedCsr, *diceChainKind, /*isFactory=*/false,
-                                      /*allowAnyMode=*/true, deviceSuffix(instanceName));
+                                      /*allowAnyMode=*/true, deviceSuffix(instanceName),
+                                      udsTrustAnchors);
     if (!csr.has_value()) {
         return csr.error().message();
     }

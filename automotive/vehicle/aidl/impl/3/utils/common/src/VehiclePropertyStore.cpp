@@ -97,12 +97,14 @@ VhalResult<VehiclePropValuePool::RecyclableType> VehiclePropertyStore::readValue
 }
 
 void VehiclePropertyStore::registerProperty(const VehiclePropConfig& config,
-                                            VehiclePropertyStore::TokenFunction tokenFunc) {
+                                            VehiclePropertyStore::TokenFunction tokenFunc,
+                                            size_t maxCapacity) {
     std::scoped_lock<std::mutex> g(mLock);
 
     mRecordsByPropId[config.prop] = Record{
             .propConfig = config,
             .tokenFunction = tokenFunc,
+            .maxCapacity = maxCapacity,
     };
 }
 
@@ -156,6 +158,17 @@ VhalResult<void> VehiclePropertyStore::writeValue(VehiclePropValuePool::Recyclab
                             valueToUpdate->status != propValue->status);
         } else if (!updateStatus) {
             propValue->status = VehiclePropertyStatus::AVAILABLE;
+        }
+
+        if (record->maxCapacity > 0 && record->values.find(recId) == record->values.end() &&
+            record->values.size() >= record->maxCapacity) {
+            auto oldestIt = record->values.begin();
+            for (auto it = record->values.begin(); it != record->values.end(); ++it) {
+                if (it->second->timestamp < oldestIt->second->timestamp) {
+                    oldestIt = it;
+                }
+            }
+            record->values.erase(oldestIt);
         }
 
         record->values[recId] = std::move(propValue);
