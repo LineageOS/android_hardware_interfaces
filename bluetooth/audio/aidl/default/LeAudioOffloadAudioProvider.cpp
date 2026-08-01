@@ -643,10 +643,14 @@ LeAudioOffloadAudioProvider::getCapabilitiesMatchedAseConfigurationSettings(
     // for the input direction
     std::vector<std::optional<AseDirectionConfiguration>>* direction_configuration = nullptr;
     if (direction == kLeAudioDirectionSink) {
-        if (!filtered_setting.sinkAseConfiguration.has_value()) return std::nullopt;
+        if (!filtered_setting.sinkAseConfiguration.has_value()) {
+            return filtered_setting;
+        }
         direction_configuration = &filtered_setting.sinkAseConfiguration.value();
     } else {
-        if (!filtered_setting.sourceAseConfiguration.has_value()) return std::nullopt;
+        if (!filtered_setting.sourceAseConfiguration.has_value()) {
+            return filtered_setting;
+        }
         direction_configuration = &filtered_setting.sourceAseConfiguration.value();
     }
     std::vector<std::optional<AseDirectionConfiguration>> valid_direction_configuration;
