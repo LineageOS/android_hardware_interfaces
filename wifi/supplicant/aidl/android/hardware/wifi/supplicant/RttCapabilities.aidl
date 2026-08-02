@@ -24,8 +24,22 @@ import android.hardware.wifi.supplicant.ProximityRangingDeviceInfo;
 @VintfStability
 parcelable RttCapabilities {
     /**
+     * Supported Ranging types.
+     */
+    @VintfStability
+    parcelable SupportedRangingTypeMask {
+        /** Proximity Ranging */
+        const int PROXIMITY_RANGING = 1 << 0;
+        /** Aware Ranging */
+        const int AWARE_RANGING = 1 << 1;
+    }
+
+    /**
      * Proximity Ranging device information.
      * |ProximityRangingDeviceInfo| of the device.
      */
     @nullable ProximityRangingDeviceInfo prDeviceInfo;
+
+    /** The bitmask of |SupportedRangingTypeMask| */
+    int supportedRangingTypes;
 }

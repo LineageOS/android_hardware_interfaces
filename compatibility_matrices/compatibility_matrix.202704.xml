@@ -738,7 +738,7 @@
     </hal>
     <hal format="aidl">
         <name>android.hardware.wifi.supplicant</name>
-        <version>4-5</version>
+        <version>5-6</version>
         <interface>
             <name>ISupplicant</name>
             <instance>default</instance>
