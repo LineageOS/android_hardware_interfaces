@@ -3548,13 +3548,11 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl, GetQoSConfiguration_AbrC
 TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl, GetDataPathConfiguration_Multidirectional) {
     IBluetoothAudioProvider::StreamConfig sink_requirement;
     IBluetoothAudioProvider::StreamConfig source_requirement;
-    std::vector<IBluetoothAudioProvider::LeAudioDataPathConfiguration> DataPathConfigurations;
 
     if (!IsMultidirectionalCapabilitiesEnabled()) {
         GTEST_SKIP();
     }
 
-    bool is_supported = false;
     auto allocation = CodecSpecificConfigurationLtv::AudioChannelAllocation();
     allocation.bitmask = CodecSpecificConfigurationLtv::AudioChannelAllocation::FRONT_LEFT |
                          CodecSpecificConfigurationLtv::AudioChannelAllocation::FRONT_RIGHT;
@@ -3597,22 +3595,14 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl, GetDataPathConfiguration
             // feature
             ASSERT_EQ(aidl_retval.getExceptionCode(), EX_UNSUPPORTED_OPERATION);
         } else {
-            is_supported = true;
-            if (result.outputConfig.has_value()) {
-                if (is_bidirectional) {
-                    ASSERT_TRUE(result.inputConfig.has_value());
-                } else {
-                    ASSERT_TRUE(!result.inputConfig.has_value());
-                }
-                DataPathConfigurations.push_back(result.outputConfig.value());
+            if (is_bidirectional) {
+                ASSERT_TRUE(result.inputConfig.has_value());
+                ASSERT_TRUE(result.outputConfig.has_value());
+            } else {
+                ASSERT_TRUE(result.inputConfig.has_value());
+                ASSERT_FALSE(result.outputConfig.has_value());
             }
         }
-    }
-
-    if (is_supported) {
-        // Datapath Configurations should not be empty, as we searched for all
-        // contexts
-        ASSERT_FALSE(DataPathConfigurations.empty());
     }
 }
 
@@ -3621,8 +3611,6 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl, GetDataPathConfiguration
         GTEST_SKIP();
     }
     IBluetoothAudioProvider::StreamConfig sink_requirement;
-    std::vector<IBluetoothAudioProvider::LeAudioDataPathConfiguration> DataPathConfigurations;
-    bool is_supported = false;
     auto allocation = CodecSpecificConfigurationLtv::AudioChannelAllocation();
     allocation.bitmask = CodecSpecificConfigurationLtv::AudioChannelAllocation::FRONT_LEFT |
                          CodecSpecificConfigurationLtv::AudioChannelAllocation::FRONT_RIGHT;
@@ -3653,17 +3641,9 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl, GetDataPathConfiguration
             // feature
             ASSERT_EQ(aidl_retval.getExceptionCode(), EX_UNSUPPORTED_OPERATION);
         } else {
-            is_supported = true;
-            if (result.outputConfig.has_value()) {
-                DataPathConfigurations.push_back(result.outputConfig.value());
-            }
+            ASSERT_TRUE(result.inputConfig.has_value());
+            ASSERT_FALSE(result.outputConfig.has_value());
         }
-    }
-
-    if (is_supported) {
-        // Datapath Configurations should not be empty, as we searched for all
-        // contexts
-        ASSERT_FALSE(DataPathConfigurations.empty());
     }
 }
 
