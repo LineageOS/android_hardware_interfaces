@@ -20,6 +20,10 @@ use futures::future::BoxFuture;
 
 use crate::chip::ChipProvisioner;
 
+use crate::hal::HalSystem;
+use crate::router::RouterHandle;
+use std::sync::Arc;
+
 /// A default chip provisioner that drives HAL state machine transitions without commands.
 pub struct DefaultChipProvisioner;
 
@@ -37,7 +41,7 @@ impl DefaultChipProvisioner {
 }
 
 impl ChipProvisioner for DefaultChipProvisioner {
-    fn initialize(&self) {}
+    fn initialize(&self, _sys: &Arc<HalSystem>, _router: &RouterHandle) {}
 
     fn pre_firmware_download(&self) -> BoxFuture<'_, bool> {
         Box::pin(async { true })

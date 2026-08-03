@@ -20,8 +20,9 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::hal::HalSystem;
 use crate::packet::Packet;
-use crate::router::HciMonitor;
+use crate::router::{HciMonitor, RouterHandle, RouterSystemHandle};
 use crate::types::{HalState, HciPacketType, PacketSource};
 
 /// Represents status codes returned during HCI initialization.
@@ -58,21 +59,30 @@ const RESPONSE_CHANNEL_CAPACITY: usize = 1024;
 /// Runs as an asynchronous Tokio task monitoring traffic directed to the stack
 /// (`MonitorType::Stack`) and dispatches packets to callbacks based on type.
 pub struct BluetoothHci {
+    #[allow(dead_code)]
+    system: Arc<HalSystem>,
+    router: RouterHandle,
+    router_system: RouterSystemHandle,
     callback: Option<Arc<dyn BluetoothHciCallback>>,
     task_handle: Option<JoinHandle<()>>,
     command_response_sender: Option<mpsc::Sender<Packet>>,
 }
 
-impl Default for BluetoothHci {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl BluetoothHci {
-    /// Creates a new uninitialized `BluetoothHci` client instance.
-    pub fn new() -> Self {
-        Self { callback: None, task_handle: None, command_response_sender: None }
+    /// Creates a new `BluetoothHci` client bound directly to a `HalSystem`, `RouterHandle`, and `RouterSystemHandle`.
+    pub(crate) fn new(
+        system: Arc<HalSystem>,
+        router: RouterHandle,
+        router_system: RouterSystemHandle,
+    ) -> Self {
+        Self {
+            system,
+            router,
+            router_system,
+            callback: None,
+            task_handle: None,
+            command_response_sender: None,
+        }
     }
 
     /// Initializes the HCI client, registers a `Stack` monitor with the router,
@@ -91,9 +101,8 @@ impl BluetoothHci {
             return true;
         }
 
-        let router = crate::router();
         let mut monitor_receiver =
-            match router.register_monitor(HciMonitor::new_stack_monitor()).await {
+            match self.router.register_monitor(HciMonitor::new_stack_monitor()).await {
                 Ok(stack_monitor_receiver) => stack_monitor_receiver,
                 Err(e) => {
                     log::error!("Failed to register stack monitor with router: {:?}", e);
@@ -102,7 +111,7 @@ impl BluetoothHci {
                 }
             };
 
-        let mut hal_state_receiver = Some(router.subscribe_hal_state());
+        let mut hal_state_receiver = Some(self.router.subscribe_hal_state());
         let cb_clone = cb.clone();
         let (command_response_sender, mut command_response_receiver) =
             mpsc::channel(RESPONSE_CHANNEL_CAPACITY);
@@ -162,14 +171,16 @@ impl BluetoothHci {
         self.task_handle = Some(handle);
         self.command_response_sender = Some(command_response_sender);
 
-        if !crate::initialize().await {
-            log::error!("Failed to initialize HciRouter!");
-            if let Some(h) = self.task_handle.take() {
-                h.abort();
+        if *self.router.subscribe_hal_state().borrow() != HalState::Running {
+            if !self.router_system.initialize().await {
+                log::error!("Failed to initialize HciRouter system!");
+                if let Some(h) = self.task_handle.take() {
+                    h.abort();
+                }
+                self.callback = None;
+                self.command_response_sender = None;
+                return false;
             }
-            self.callback = None;
-            self.command_response_sender = None;
-            return false;
         }
 
         true
@@ -178,7 +189,7 @@ impl BluetoothHci {
     /// Sends an HCI command packet to the controller and routes the response event to callback.
     pub async fn send_hci_command(&self, packet: Packet) -> bool {
         packet.set_source(PacketSource::Stack);
-        match crate::router().send_command(packet).await {
+        match self.router.send_command(packet).await {
             Ok(command_response_receiver) => {
                 if let Some(sender) = &self.command_response_sender {
                     let sender_clone = sender.clone();
@@ -224,7 +235,7 @@ impl BluetoothHci {
         }
         self.callback = None;
         self.command_response_sender = None;
-        crate::close().await;
+        self.router_system.close().await;
         true
     }
 
@@ -240,7 +251,7 @@ impl BluetoothHci {
 
     async fn send_data_to_controller(&self, packet: Packet) -> bool {
         packet.set_source(PacketSource::Stack);
-        crate::router().send(packet).await
+        self.router.send(packet).await
     }
 }
 
@@ -253,7 +264,15 @@ mod tests {
     use std::sync::Mutex;
     use tokio::time::{self, Duration};
 
-    async fn setup_mock_transport_for_hci() -> mpsc::Sender<Result<Packet, TransportError>> {
+    fn create_test_hci() -> (BluetoothHci, RouterHandle, RouterSystemHandle) {
+        let system = Arc::new(HalSystem::new().unwrap());
+        let (router, router_system) = crate::router::RouterActor::spawn(system.clone());
+        let hci = BluetoothHci::new(system, router.clone(), router_system.clone());
+        (hci, router, router_system)
+    }
+
+    async fn setup_mock_transport_for_hci()
+    -> (BluetoothHci, RouterSystemHandle, mpsc::Sender<Result<Packet, TransportError>>) {
         let (read_sender, read_receiver) = mpsc::channel::<Result<Packet, TransportError>>(128);
         let stream = tokio_stream::wrappers::ReceiverStream::new(read_receiver);
         let boxed_stream: BoxStream<'static, Result<Packet, TransportError>> = Box::pin(stream);
@@ -271,19 +290,23 @@ mod tests {
             }
         });
         mock_backend.expect_write().returning(|_| Box::pin(async { Ok(()) }));
-        let active_transport = ActiveTransport::new(Arc::new(mock_backend));
+        let test_system = Arc::new(HalSystem::new().unwrap());
+        let active_transport = ActiveTransport::new(test_system.clone(), Arc::new(mock_backend));
 
         let mut mock_manager = MockTransportManager::new();
         mock_manager.expect_acquire_transport().returning(move |_| Ok(active_transport.clone()));
         mock_manager.expect_notify_hal_state_change().returning(|_| ());
 
-        crate::set_transport_manager(Box::new(mock_manager)).await;
-        read_sender
+        let (router, router_system) = crate::router::RouterActor::spawn(test_system.clone());
+        router_system.set_transport_manager(Box::new(mock_manager)).await;
+        router_system.initialize().await;
+        let hci = BluetoothHci::new(test_system, router, router_system.clone());
+        (hci, router_system, read_sender)
     }
 
     #[tokio::test]
     async fn test_initialize_already_initialized() {
-        let mut hci = BluetoothHci::new();
+        let (mut hci, _, _) = create_test_hci();
         let mut mock_cb = MockBluetoothHciCallback::new();
 
         mock_cb
@@ -300,14 +323,14 @@ mod tests {
 
     #[tokio::test]
     async fn test_handle_service_died_without_task_handle() {
-        let mut hci = BluetoothHci::new();
+        let (mut hci, _, _) = create_test_hci();
         hci.handle_service_died().await;
         assert!(hci.task_handle.is_none());
     }
 
     #[tokio::test]
     async fn test_close_resets_client_state() {
-        let mut hci = BluetoothHci::new();
+        let (mut hci, _, _) = create_test_hci();
         assert!(hci.close().await);
         assert!(hci.callback.is_none());
         assert!(hci.task_handle.is_none());
@@ -316,15 +339,14 @@ mod tests {
 
     #[tokio::test]
     async fn test_send_hci_command_when_shutdown_returns_false() {
-        let hci = BluetoothHci::new();
+        let (hci, _, _) = create_test_hci();
         let command = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
         assert_eq!(hci.send_hci_command(command).await, false);
     }
 
     #[tokio::test]
     async fn test_packet_dispatch_to_right_callbacks() {
-        let read_sender = setup_mock_transport_for_hci().await;
-        let mut hci = BluetoothHci::new();
+        let (mut hci, _router_system, read_sender) = setup_mock_transport_for_hci().await;
         let mut mock_cb = MockBluetoothHciCallback::new();
 
         mock_cb
@@ -390,13 +412,11 @@ mod tests {
         assert_eq!(recvd_iso.get_type(), HciPacketType::IsoData);
 
         hci.close().await;
-        crate::shutdown().await;
     }
 
     #[tokio::test]
     async fn test_send_hci_command_routes_response_to_hci_event_received() {
-        let read_sender = setup_mock_transport_for_hci().await;
-        let mut hci = BluetoothHci::new();
+        let (mut hci, _router_system, read_sender) = setup_mock_transport_for_hci().await;
         let mut mock_cb = MockBluetoothHciCallback::new();
 
         mock_cb
@@ -426,13 +446,11 @@ mod tests {
         assert_eq!(recvd.get_type(), HciPacketType::Event);
 
         hci.close().await;
-        crate::shutdown().await;
     }
 
     #[tokio::test]
     async fn test_initialization_complete_triggered_only_once() {
-        let _read_sender = setup_mock_transport_for_hci().await;
-        let mut hci = BluetoothHci::new();
+        let (mut hci, router_system, _read_sender) = setup_mock_transport_for_hci().await;
         let mut mock_cb = MockBluetoothHciCallback::new();
 
         let (init_sender, mut init_receiver) = mpsc::channel(1);
@@ -449,12 +467,11 @@ mod tests {
         assert_eq!(status, BluetoothHciStatus::Success);
 
         // Force a state change on the router to verify receiver was dropped after one callback
-        crate::system_router().transition_state(HalState::Shutdown).await;
+        router_system.transition_state(HalState::Shutdown).await;
         // Yield runtime to allow any potential unwanted select loops to execute
         tokio::task::yield_now().await;
         tokio::task::yield_now().await;
 
         hci.close().await;
-        crate::shutdown().await;
     }
 }

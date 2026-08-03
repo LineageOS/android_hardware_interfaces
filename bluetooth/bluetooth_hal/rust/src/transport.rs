@@ -26,6 +26,7 @@ use std::sync::{Arc, Weak};
 use std::{fmt, io, result};
 use thiserror::Error;
 
+use crate::hal::HalSystem;
 use crate::hal_enum;
 use crate::packet::Packet;
 use crate::transport::backend::TransportBackend;
@@ -46,7 +47,8 @@ pub enum TransportType {
     Unknown = 1000,
 }
 
-pub type FactoryFn = Arc<dyn Fn() -> Result<Box<dyn TransportBackend>> + Send + Sync>;
+pub type FactoryFn =
+    Arc<dyn Fn(&Arc<HalSystem>) -> Result<Box<dyn TransportBackend>> + Send + Sync>;
 
 #[derive(Error, Debug)]
 pub enum TransportError {
@@ -78,14 +80,25 @@ pub trait TransportManager: Send + Sync {
 }
 
 pub struct TransportManagerImpl {
+    system: Arc<HalSystem>,
     active_transports: HashMap<TransportType, Weak<dyn TransportBackend>>,
     registered_factories: HashMap<TransportType, FactoryFn>,
     priorities: Vec<TransportType>,
 }
 
 impl TransportManagerImpl {
-    pub fn new(priorities: Vec<TransportType>) -> Self {
-        Self { active_transports: HashMap::new(), registered_factories: HashMap::new(), priorities }
+    pub fn new(system: Arc<HalSystem>, priorities: Vec<TransportType>) -> Self {
+        Self {
+            system,
+            active_transports: HashMap::new(),
+            registered_factories: HashMap::new(),
+            priorities,
+        }
+    }
+
+    /// Returns a reference to the `HalSystem` context.
+    pub fn system(&self) -> &Arc<HalSystem> {
+        &self.system
     }
 }
 
@@ -105,16 +118,16 @@ impl TransportManager for TransportManagerImpl {
             // Check if there is already an active upgraded reference for this type.
             if let Some(weak_inst) = self.active_transports.get(&transport_type) {
                 if let Some(arc_inst) = weak_inst.upgrade() {
-                    return Ok(ActiveTransport::new(arc_inst));
+                    return Ok(ActiveTransport::new(Arc::clone(&self.system), arc_inst));
                 }
             }
 
             if let Some(factory) = self.registered_factories.get(&transport_type).cloned() {
-                match factory() {
+                match factory(&self.system) {
                     Ok(new_instance) => {
                         let arc_inst: Arc<dyn TransportBackend> = Arc::from(new_instance);
                         self.active_transports.insert(transport_type, Arc::downgrade(&arc_inst));
-                        return Ok(ActiveTransport::new(arc_inst));
+                        return Ok(ActiveTransport::new(Arc::clone(&self.system), arc_inst));
                     }
                     Err(error) => {
                         log::warn!(
@@ -155,16 +168,11 @@ impl TransportManager for TransportManagerImpl {
     }
 }
 
-impl Default for TransportManagerImpl {
-    fn default() -> Self {
-        Self::new(vec![TransportType::UartH4])
-    }
-}
-
 // A high-level ergonomic handle to an active transport backend.
 // Automatically shuts down hardware when the last handle is dropped.
 #[derive(Clone)]
 pub struct ActiveTransport {
+    system: Arc<HalSystem>,
     backend: Arc<dyn TransportBackend>,
 }
 
@@ -175,8 +183,18 @@ impl fmt::Debug for ActiveTransport {
 }
 
 impl ActiveTransport {
-    pub fn new(backend: Arc<dyn TransportBackend>) -> Self {
-        Self { backend }
+    pub fn new(system: Arc<HalSystem>, backend: Arc<dyn TransportBackend>) -> Self {
+        Self { system, backend }
+    }
+
+    /// Accesses the `HalSystem` infrastructure context.
+    pub fn system(&self) -> &Arc<HalSystem> {
+        &self.system
+    }
+
+    /// Accesses the underlying `TransportBackend`.
+    pub fn backend(&self) -> &Arc<dyn TransportBackend> {
+        &self.backend
     }
 
     // Transmits a single `Packet`.
@@ -205,7 +223,6 @@ mod tests {
     use super::{Result, *};
     use futures::future::BoxFuture;
     use googletest::prelude::*;
-    use std::error;
     use std::sync::Mutex;
 
     struct TestBackend {
@@ -236,18 +253,25 @@ mod tests {
         }
     }
 
-    type TestResult = result::Result<(), Box<dyn error::Error>>;
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    fn create_test_system() -> Arc<HalSystem> {
+        Arc::new(HalSystem::new().expect("Failed to create HalSystem"))
+    }
 
     // --- acquire_transport Tests ---
 
     #[googletest::test]
     fn test_acquire_transport_explicit_type_success() -> TestResult {
+        let rt = tokio::runtime::Runtime::new()?;
+        let _guard = rt.enter();
         // Given: A TransportManagerImpl with a registered factory for UartH4.
-        let mut manager = TransportManagerImpl::new(vec![TransportType::UartH4]);
+        let mut manager =
+            TransportManagerImpl::new(create_test_system(), vec![TransportType::UartH4]);
 
         manager.register_transport_factory(
             TransportType::UartH4,
-            Arc::new(move || {
+            Arc::new(move |_sys| {
                 let mut mock = backend::MockTransportBackend::new();
                 mock.expect_transport_type().returning(|| TransportType::UartH4);
                 mock.expect_shutdown_hardware().returning(|| ());
@@ -265,8 +289,11 @@ mod tests {
 
     #[googletest::test]
     fn test_acquire_transport_caching_returns_same_backend() -> TestResult {
+        let rt = tokio::runtime::Runtime::new()?;
+        let _guard = rt.enter();
         // Given: An active transport successfully acquired.
-        let mut manager = TransportManagerImpl::new(vec![TransportType::UartH4]);
+        let mut manager =
+            TransportManagerImpl::new(create_test_system(), vec![TransportType::UartH4]);
         let shutdown_tracker = Arc::new(Mutex::new(false));
 
         // Track factory invocations to verify caching.
@@ -276,7 +303,7 @@ mod tests {
         let factory_count = factory_invocations.clone();
         manager.register_transport_factory(
             TransportType::UartH4,
-            Arc::new(move || {
+            Arc::new(move |_sys| {
                 let mut count_guard = factory_count.lock().unwrap();
                 *count_guard += 1;
 
@@ -307,8 +334,11 @@ mod tests {
 
     #[googletest::test]
     fn test_acquire_transport_recreates_backend_after_drop() -> TestResult {
+        let rt = tokio::runtime::Runtime::new()?;
+        let _guard = rt.enter();
         // Given: An active transport acquired and then immediately dropped.
-        let mut manager = TransportManagerImpl::new(vec![TransportType::UartH4]);
+        let mut manager =
+            TransportManagerImpl::new(create_test_system(), vec![TransportType::UartH4]);
         let shutdown_tracker = Arc::new(Mutex::new(false));
         let factory_invocations = Arc::new(Mutex::new(0));
 
@@ -316,7 +346,7 @@ mod tests {
         let factory_count = factory_invocations.clone();
         manager.register_transport_factory(
             TransportType::UartH4,
-            Arc::new(move || {
+            Arc::new(move |_sys| {
                 let mut count_guard = factory_count.lock().unwrap();
                 *count_guard += 1;
 
@@ -346,14 +376,18 @@ mod tests {
 
     #[googletest::test]
     fn test_acquire_transport_unknown_loops_priorities() -> TestResult {
+        let rt = tokio::runtime::Runtime::new()?;
+        let _guard = rt.enter();
         // Given: A TransportManagerImpl with UartH4 as fallback priority.
         // VendorStart factory is NOT registered, but UartH4 IS.
-        let mut manager =
-            TransportManagerImpl::new(vec![TransportType::VendorStart, TransportType::UartH4]);
+        let mut manager = TransportManagerImpl::new(
+            create_test_system(),
+            vec![TransportType::VendorStart, TransportType::UartH4],
+        );
 
         manager.register_transport_factory(
             TransportType::UartH4,
-            Arc::new(move || {
+            Arc::new(move |_sys| {
                 let mut mock = backend::MockTransportBackend::new();
                 mock.expect_transport_type().returning(|| TransportType::UartH4);
                 mock.expect_shutdown_hardware().returning(|| ());
@@ -371,8 +405,11 @@ mod tests {
 
     #[googletest::test]
     fn test_acquire_transport_unregistered_factory_fails() -> TestResult {
+        let rt = tokio::runtime::Runtime::new()?;
+        let _guard = rt.enter();
         // Given: A TransportManagerImpl with no factories registered.
-        let mut manager = TransportManagerImpl::new(vec![TransportType::UartH4]);
+        let mut manager =
+            TransportManagerImpl::new(create_test_system(), vec![TransportType::UartH4]);
 
         // When: acquire_transport is called.
         let result = manager.acquire_transport(TransportType::UartH4);
@@ -384,11 +421,14 @@ mod tests {
 
     #[googletest::test]
     fn test_acquire_transport_factory_error_fails() -> TestResult {
+        let rt = tokio::runtime::Runtime::new()?;
+        let _guard = rt.enter();
         // Given: A TransportManagerImpl with a factory returning error.
-        let mut manager = TransportManagerImpl::new(vec![TransportType::UartH4]);
+        let mut manager =
+            TransportManagerImpl::new(create_test_system(), vec![TransportType::UartH4]);
         manager.register_transport_factory(
             TransportType::UartH4,
-            Arc::new(|| Err(TransportError::HardwareError("Factory failed".to_string()))),
+            Arc::new(|_| Err(TransportError::HardwareError("Factory failed".to_string()))),
         );
 
         // When: acquire_transport is called.
@@ -403,12 +443,15 @@ mod tests {
 
     #[googletest::test]
     fn test_register_and_unregister_transport_factory() -> TestResult {
+        let rt = tokio::runtime::Runtime::new()?;
+        let _guard = rt.enter();
         // Given: A TransportManagerImpl.
-        let mut manager = TransportManagerImpl::new(vec![TransportType::UartH4]);
+        let mut manager =
+            TransportManagerImpl::new(create_test_system(), vec![TransportType::UartH4]);
 
         manager.register_transport_factory(
             TransportType::UartH4,
-            Arc::new(move || {
+            Arc::new(move |_sys| {
                 let mut mock = backend::MockTransportBackend::new();
                 mock.expect_transport_type().returning(|| TransportType::UartH4);
                 mock.expect_shutdown_hardware().returning(|| ());
@@ -432,15 +475,19 @@ mod tests {
 
     #[googletest::test]
     fn test_notify_hal_state_change_propagates_to_active_backends() -> TestResult {
+        let rt = tokio::runtime::Runtime::new()?;
+        let _guard = rt.enter();
         // Given: A manager with two distinct active transports (UartH4 and VendorStart).
-        let mut manager =
-            TransportManagerImpl::new(vec![TransportType::UartH4, TransportType::VendorStart]);
+        let mut manager = TransportManagerImpl::new(
+            create_test_system(),
+            vec![TransportType::UartH4, TransportType::VendorStart],
+        );
 
         let state_tracker_uart = Arc::new(Mutex::new(Vec::new()));
         let factory_state_uart = state_tracker_uart.clone();
         manager.register_transport_factory(
             TransportType::UartH4,
-            Arc::new(move || {
+            Arc::new(move |_sys| {
                 let mut mock = backend::MockTransportBackend::new();
                 mock.expect_transport_type().returning(|| TransportType::UartH4);
                 mock.expect_shutdown_hardware().returning(|| ());
@@ -458,7 +505,7 @@ mod tests {
         let factory_state_vendor = state_tracker_vendor.clone();
         manager.register_transport_factory(
             TransportType::VendorStart,
-            Arc::new(move || {
+            Arc::new(move |_sys| {
                 let mut mock = backend::MockTransportBackend::new();
                 mock.expect_transport_type().returning(|| TransportType::VendorStart);
                 mock.expect_shutdown_hardware().returning(|| ());

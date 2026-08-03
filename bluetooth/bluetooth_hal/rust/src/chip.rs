@@ -23,15 +23,17 @@ pub use default::DefaultChipProvisioner;
 use futures::future::BoxFuture;
 use std::sync::Arc;
 
+use crate::hal::HalSystem;
+use crate::router::RouterHandle;
+
 /// Factory function type for creating `ChipProvisioner` instances.
 pub type ChipProvisionerFactory = Arc<dyn Fn() -> Arc<dyn ChipProvisioner> + Send + Sync>;
 
 /// Interface for chip firmware download, reset, and initialization state machines.
 #[cfg_attr(test, mockall::automock)]
 pub trait ChipProvisioner: Send + Sync {
-    /// Initializes the provisioner. Implementations can acquire a router handle
-    /// via `crate::router()` to subscribe to state changes or send commands.
-    fn initialize(&self);
+    /// Initializes the provisioner with system context and RouterHandle.
+    fn initialize(&self, sys: &Arc<HalSystem>, router: &RouterHandle);
 
     /// Prepares the chip hardware for firmware transfer (HalState::PreFirmwareDownload).
     fn pre_firmware_download(&self) -> BoxFuture<'_, bool>;

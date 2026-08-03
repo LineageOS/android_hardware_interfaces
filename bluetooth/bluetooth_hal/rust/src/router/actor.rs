@@ -17,6 +17,7 @@
 //! RouterActor asynchronous event loop, self-cleaning monitor registry, and state broadcasting.
 
 use crate::chip::{ChipProvisioner, ChipProvisionerFactory, DefaultChipProvisioner};
+use crate::hal::HalSystem;
 use crate::packet::Packet;
 use crate::router::command_queue::HciCommandQueue;
 use crate::router::handle::{RouterHandle, RouterTask};
@@ -40,6 +41,7 @@ struct ActiveMonitor {
 }
 
 pub struct RouterActor {
+    system: Arc<HalSystem>,
     router_task_receiver: mpsc::Receiver<RouterTask>,
     router_sys_receiver: mpsc::Receiver<RouterSystemTask>,
     transports: HashMap<TransportType, ActiveTransport>,
@@ -60,7 +62,7 @@ pub struct RouterActor {
 impl RouterActor {
     /// Spawns a background `RouterActor` event loop onto the async runtime and returns a
     /// cloneable pair of `RouterHandle` and `RouterSystemHandle` for communicating with it.
-    pub(crate) fn spawn() -> (RouterHandle, RouterSystemHandle) {
+    pub(crate) fn spawn(system: Arc<HalSystem>) -> (RouterHandle, RouterSystemHandle) {
         let (task_sender, task_receiver) = mpsc::channel(DEFAULT_CHANNEL_CAPACITY);
         let (sys_sender, sys_receiver) = mpsc::channel(DEFAULT_CHANNEL_CAPACITY);
         let (hal_state_sender, hal_state_receiver) = watch::channel(HalState::Shutdown);
@@ -68,6 +70,7 @@ impl RouterActor {
         let handle = RouterHandle::new(task_sender.clone(), hal_state_receiver);
 
         let mut actor = Self {
+            system,
             router_task_receiver: task_receiver,
             router_sys_receiver: sys_receiver,
             transports: HashMap::new(),
@@ -247,7 +250,10 @@ impl RouterActor {
 
     fn init_transport_stream(&mut self, transport_type: TransportType) -> bool {
         if self.transport_manager.is_none() {
-            self.transport_manager = Some(Box::new(TransportManagerImpl::default()));
+            self.transport_manager = Some(Box::new(TransportManagerImpl::new(
+                Arc::clone(&self.system),
+                vec![TransportType::UartH4, TransportType::Default],
+            )));
         }
         if let Some(manager) = self.transport_manager.as_mut() {
             match manager.acquire_transport(transport_type) {
@@ -345,6 +351,10 @@ impl RouterActor {
 
         // 3. Launch staged firmware provisioning sequence in background task
         if let Some(sys_sender) = self.weak_router_sys_sender.upgrade() {
+            let system = Arc::clone(&self.system);
+            let weak_task_sender = self.weak_router_task_sender.clone();
+            let hal_state_sender = self.hal_state_sender.clone();
+
             tokio::spawn(async move {
                 let transition = |state: HalState| {
                     let sender = sys_sender.clone();
@@ -365,7 +375,10 @@ impl RouterActor {
                 };
 
                 transition(HalState::Init).await;
-                provisioner.initialize();
+                if let Some(task_sender) = weak_task_sender.upgrade() {
+                    let handle = RouterHandle::new(task_sender, hal_state_sender.subscribe());
+                    provisioner.initialize(&system, &handle);
+                }
 
                 transition(HalState::PreFirmwareDownload).await;
                 if !provisioner.pre_firmware_download().await {
@@ -688,11 +701,16 @@ impl RouterActor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chip::MockChipProvisioner;
     use crate::router::MonitorType;
     use crate::transport::MockTransportManager;
     use crate::transport::backend::MockTransportBackend;
     use std::sync::Mutex;
     use tokio::task;
+
+    fn create_test_system() -> Arc<HalSystem> {
+        Arc::new(HalSystem::new().expect("Failed to create HalSystem"))
+    }
 
     async fn setup_router_with_mock_transport() -> (
         RouterHandle,
@@ -700,7 +718,7 @@ mod tests {
         mpsc::Sender<Result<Packet, TransportError>>,
         mpsc::Receiver<Packet>,
     ) {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let (mock_transport_read_sender, mock_transport_read_receiver) =
             mpsc::channel::<Result<Packet, TransportError>>(128);
         let (mock_transport_write_sender, mock_transport_write_receiver) =
@@ -728,7 +746,7 @@ mod tests {
                 Ok(())
             })
         });
-        let active_transport = ActiveTransport::new(Arc::new(mock_backend));
+        let active_transport = ActiveTransport::new(create_test_system(), Arc::new(mock_backend));
 
         let mut mock_manager = MockTransportManager::new();
         mock_manager.expect_acquire_transport().returning(move |_| Ok(active_transport.clone()));
@@ -740,8 +758,7 @@ mod tests {
     }
 
     async fn setup_test_router() -> (RouterHandle, RouterSystemHandle) {
-        let router = crate::router();
-        let sys = crate::system_router();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let mut mock_manager = MockTransportManager::new();
         mock_manager.expect_acquire_transport().returning(|_| {
             let mut mock_backend = MockTransportBackend::new();
@@ -750,7 +767,7 @@ mod tests {
             mock_backend.expect_notify_hal_state_change().returning(|_| ());
             mock_backend.expect_read().returning(|| Box::pin(futures::stream::empty()));
             mock_backend.expect_write().returning(|_| Box::pin(async { Ok(()) }));
-            Ok(ActiveTransport::new(Arc::new(mock_backend)))
+            Ok(ActiveTransport::new(create_test_system(), Arc::new(mock_backend)))
         });
         mock_manager.expect_notify_hal_state_change().returning(|_| ());
         sys.set_transport_manager(Box::new(mock_manager)).await;
@@ -770,7 +787,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_hal_state_machine_transitions() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let mut hal_state_receiver = router.subscribe_hal_state();
         assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
 
@@ -795,7 +812,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_router_monitor_registration_and_raii_cleanup() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
 
         let opcode = 0x0C03; // HciReset
         let monitor =
@@ -866,7 +883,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_router_send_packet_when_shutdown_returns_false() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let mut hal_state_receiver = router.subscribe_hal_state();
         assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
 
@@ -1105,7 +1122,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_router_double_shutdown() {
-        let (_router, sys) = RouterActor::spawn();
+        let (_router, sys) = RouterActor::spawn(create_test_system());
         sys.shutdown().await;
         sys.shutdown().await;
     }
@@ -1168,7 +1185,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_dynamic_transport_acquisition_and_caching() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let (mock_transport_read_sender, mock_transport_read_receiver) =
             mpsc::channel::<Result<Packet, TransportError>>(128);
         let (mock_transport_write_sender, mut mock_transport_write_receiver) =
@@ -1195,7 +1212,7 @@ mod tests {
                 Ok(())
             })
         });
-        let active_uarth4 = ActiveTransport::new(Arc::new(mock_uarth4));
+        let active_uarth4 = ActiveTransport::new(create_test_system(), Arc::new(mock_uarth4));
 
         let mut mock_manager = MockTransportManager::new();
         mock_manager
@@ -1208,7 +1225,7 @@ mod tests {
                 default_backend.expect_notify_hal_state_change().returning(|_| ());
                 default_backend.expect_read().returning(|| Box::pin(futures::stream::empty()));
                 default_backend.expect_write().returning(|_| Box::pin(async { Ok(()) }));
-                Ok(ActiveTransport::new(Arc::new(default_backend)))
+                Ok(ActiveTransport::new(create_test_system(), Arc::new(default_backend)))
             });
 
         // UartH4 should be acquired EXACTLY ONCE even when sending multiple UartH4 packets
@@ -1256,7 +1273,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_acquire_transport_failure() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let mut mock_manager = MockTransportManager::new();
 
         // Default transport succeeds on initialization
@@ -1270,7 +1287,7 @@ mod tests {
                 default_backend.expect_notify_hal_state_change().returning(|_| ());
                 default_backend.expect_read().returning(|| Box::pin(futures::stream::empty()));
                 default_backend.expect_write().returning(|_| Box::pin(async { Ok(()) }));
-                Ok(ActiveTransport::new(Arc::new(default_backend)))
+                Ok(ActiveTransport::new(create_test_system(), Arc::new(default_backend)))
             });
 
         // UartH4 fails to acquire (simulating hardware acquisition failure)
@@ -1295,7 +1312,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_initialize_fails_when_default_transport_acquisition_fails() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let mut mock_manager = MockTransportManager::new();
 
         // Default transport acquisition fails immediately
@@ -1604,7 +1621,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_router_ignore_state_update_after_shutdown_no_crash() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         sys.shutdown().await;
         assert_eq!(router.get_hal_state(), HalState::Shutdown);
 
@@ -1765,9 +1782,9 @@ mod tests {
         let hal_state_receiver = router.subscribe_hal_state();
         assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
 
-        let mut mock_prov = crate::chip::MockChipProvisioner::new();
+        let mut mock_prov = MockChipProvisioner::new();
         let init_state_receiver = hal_state_receiver.clone();
-        mock_prov.expect_initialize().times(1).returning(move || {
+        mock_prov.expect_initialize().times(1).returning(move |_, _| {
             assert_eq!(*init_state_receiver.borrow(), HalState::Init);
         });
 
@@ -1827,8 +1844,8 @@ mod tests {
         let (router, sys) = setup_test_router().await;
         let mut hal_state_receiver = router.subscribe_hal_state();
 
-        let mut mock_prov = crate::chip::MockChipProvisioner::new();
-        mock_prov.expect_initialize().times(1).returning(|| ());
+        let mut mock_prov = MockChipProvisioner::new();
+        mock_prov.expect_initialize().times(1).returning(|_, _| ());
         mock_prov.expect_pre_firmware_download().times(1).returning(|| Box::pin(async { false }));
         mock_prov.expect_stop().returning(|| ());
         let mock_prov_holder = Arc::new(Mutex::new(Some(mock_prov)));
