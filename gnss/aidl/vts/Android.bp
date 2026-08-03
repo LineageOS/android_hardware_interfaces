@@ -24,7 +24,6 @@ package {
 
 cc_test {
     name: "VtsHalGnssTargetTest",
-    disable_framework: true,
     defaults: [
         "VtsHalTargetTestDefaults",
         "use_libaidlvintf_gtest_helper_static",
