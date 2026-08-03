@@ -494,7 +494,7 @@ TEST_P(SupplicantStaIfaceAidlTest, SetWpsDeviceName) {
  * SetWpsDeviceType
  */
 TEST_P(SupplicantStaIfaceAidlTest, SetWpsDeviceType) {
-    const std::vector<uint8_t> deviceType = {8, 0x1};
+    const std::vector<uint8_t> deviceType(8, 0x1);
     EXPECT_TRUE(sta_iface_->setWpsDeviceType(deviceType).isOk());
 }
 
