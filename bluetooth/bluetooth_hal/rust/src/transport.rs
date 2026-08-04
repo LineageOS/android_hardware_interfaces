@@ -19,6 +19,7 @@
 pub mod backend;
 pub mod hci_packet_rescuer;
 pub mod packetizer;
+pub mod root_canal;
 mod uart_h4;
 
 pub use packetizer::H4Packetizer;
@@ -33,6 +34,7 @@ use crate::hal::HalSystem;
 use crate::hal_enum;
 use crate::packet::Packet;
 use crate::transport::backend::TransportBackend;
+use crate::transport::root_canal::RootCanalTransport;
 use crate::types::HalState;
 
 pub type Result<T> = result::Result<T, TransportError>;
@@ -44,6 +46,7 @@ pub const MAX_TRANSPORT_TYPES: i32 = 1000;
 pub enum TransportType {
     Default = 0,
     UartH4 = 1,
+    RootCanal = 99,
     VendorStart = 100,
     VendorEnd = 199, // Reserve types from 100 to 199 for vendors.
     #[default]
@@ -117,7 +120,7 @@ impl TransportManager for TransportManagerImpl {
             vec![requested_type]
         };
 
-        for transport_type in types_to_try {
+        for &transport_type in &types_to_try {
             // Check if there is already an active upgraded reference for this type.
             if let Some(weak_inst) = self.active_transports.get(&transport_type) {
                 if let Some(arc_inst) = weak_inst.upgrade() {
@@ -143,6 +146,21 @@ impl TransportManager for TransportManagerImpl {
             }
         }
 
+        // Fallback to RootCanalTransport when requested explicitly, included in priorities,
+        // or Default is requested with an empty active transport list.
+        if requested_type == TransportType::RootCanal
+            || types_to_try.contains(&TransportType::RootCanal)
+            || (requested_type == TransportType::Default && self.active_transports.is_empty())
+        {
+            if let Ok(rc_transport) = RootCanalTransport::new(Arc::clone(&self.system)) {
+                let arc_inst: Arc<dyn TransportBackend> = Arc::new(rc_transport);
+                self.active_transports.insert(TransportType::RootCanal, Arc::downgrade(&arc_inst));
+                if requested_type != TransportType::RootCanal {
+                    self.active_transports.insert(requested_type, Arc::downgrade(&arc_inst));
+                }
+                return Ok(ActiveTransport::new(Arc::clone(&self.system), arc_inst));
+            }
+        }
         Err(TransportError::HardwareError(format!(
             "Failed to acquire transport for type {:?}",
             requested_type
@@ -534,6 +552,34 @@ mod tests {
 
         drop(uart_transport);
         drop(vendor_transport);
+        Ok(())
+    }
+
+    #[googletest::test]
+    fn test_acquire_transport_root_canal_registered() -> TestResult {
+        let rt = tokio::runtime::Runtime::new()?;
+        let _guard = rt.enter();
+
+        let factory_called = Arc::new(Mutex::new(false));
+        let factory_called_clone = Arc::clone(&factory_called);
+
+        let mut manager =
+            TransportManagerImpl::new(create_test_system(), vec![TransportType::RootCanal]);
+
+        manager.register_transport_factory(
+            TransportType::RootCanal,
+            Arc::new(move |_sys| {
+                *factory_called_clone.lock().unwrap() = true;
+                let mut mock = backend::MockTransportBackend::new();
+                mock.expect_transport_type().returning(|| TransportType::RootCanal);
+                mock.expect_shutdown_hardware().returning(|| ());
+                Ok(Box::new(mock) as Box<dyn TransportBackend>)
+            }),
+        );
+
+        let transport = manager.acquire_transport(TransportType::RootCanal)?;
+        expect_that!(transport.transport_type(), eq(TransportType::RootCanal));
+        expect_that!(*factory_called.lock().unwrap(), eq(true));
         Ok(())
     }
 }
