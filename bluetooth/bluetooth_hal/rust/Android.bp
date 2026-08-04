@@ -16,6 +16,7 @@
 rust_defaults {
     name: "libbluetooth_hal_rust_defaults",
     edition: "2024",
+    prefer_rlib: true,
     proc_macros: [
         "libbluetooth_hal_macros",
     ],
@@ -28,6 +29,17 @@ rust_defaults {
         "libnix",
         "libnum_enum",
     ],
+    target: {
+        android: {
+            rustlibs: [
+                "android.hardware.bluetooth-V1-rust",
+                "libbinder_rs",
+                "libbluetooth_offload_a2dp_hci",
+                "libbluetooth_offload_hal",
+                "libbluetooth_offload_leaudio_hci",
+            ],
+        },
+    },
 }
 
 rust_library {

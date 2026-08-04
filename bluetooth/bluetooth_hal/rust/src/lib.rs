@@ -32,6 +32,8 @@ pub use bluetooth_address::BluetoothAddress;
 pub use bluetooth_hal_macros::hal_enum;
 pub use chip::{ChipProvisioner, ChipProvisionerFactory, DefaultChipProvisioner};
 pub use hal::{BluetoothHal, BluetoothHalBuilder, Client, HalSystem, builder};
+#[cfg(target_os = "android")]
+pub use hci::offload_proxy::OffloadHciProxy;
 pub use hci::{BluetoothHci, BluetoothHciCallback, BluetoothHciStatus};
 pub use packet::Packet;
 pub use router::{HciMonitor, RouterHandle};

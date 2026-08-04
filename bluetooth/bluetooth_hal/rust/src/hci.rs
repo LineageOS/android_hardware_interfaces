@@ -16,6 +16,9 @@
 
 //! Bluetooth HAL HCI module, equivalent to C++ `BluetoothHci`.
 
+#[cfg(target_os = "android")]
+pub mod offload_proxy;
+
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;

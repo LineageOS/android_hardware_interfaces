@@ -163,9 +163,59 @@ impl BluetoothHal {
         self.router = Some(router);
         let success = system_router.initialize().await;
         self.system_router = Some(system_router);
-        self.is_started = true;
-        // TODO(b/516412062): Register BluetoothHci binder service and join HAL binder thread pool.
-        success
+        self.is_started = success;
+
+        if success {
+            let registered = self.register_service();
+            if registered {
+                #[cfg(all(target_os = "android", not(test)))]
+                binder::ProcessState::join_thread_pool();
+            }
+            return registered;
+        }
+
+        false
+    }
+
+    #[cfg(all(target_os = "android", not(test)))]
+    fn register_service(&self) -> bool {
+        use android_hardware_bluetooth::aidl::android::hardware::bluetooth::IBluetoothHci::{
+            BnBluetoothHci, BpBluetoothHci, IBluetoothHci,
+        };
+        use binder::{BinderFeatures, ProcessState};
+        use bluetooth_offload_a2dp_hci::A2dpModuleBuilder;
+        use bluetooth_offload_hal::HciProxy;
+        use bluetooth_offload_leaudio_hci::LeAudioModuleBuilder;
+
+        let Some(hci) = self.create_hci() else {
+            log::error!("Failed to create BluetoothHci client for service registration");
+            return false;
+        };
+
+        let proxy = crate::hci::offload_proxy::OffloadHciProxy::new(hci);
+        ProcessState::set_thread_pool_max_thread_count(0);
+        ProcessState::start_thread_pool();
+
+        let service_descriptor = format!("{}/default", BpBluetoothHci::get_descriptor());
+        let hci_binder = BnBluetoothHci::new_binder(
+            HciProxy::new(
+                vec![Box::new(LeAudioModuleBuilder {}), Box::new(A2dpModuleBuilder {})],
+                proxy,
+            ),
+            BinderFeatures::default(),
+        );
+
+        log::info!("Registering IBluetoothHci binder service: {service_descriptor}");
+        if let Err(e) = binder::add_service(&service_descriptor, hci_binder.as_binder()) {
+            log::error!("Failed to register IBluetoothHci binder service: {e:?}");
+            return false;
+        }
+        true
+    }
+
+    #[cfg(not(all(target_os = "android", not(test))))]
+    fn register_service(&self) -> bool {
+        true
     }
 }
 
@@ -197,6 +247,7 @@ mod tests {
             backend.expect_transport_type().returning(|| TransportType::Default);
             backend.expect_shutdown_hardware().returning(|| ());
             backend.expect_notify_hal_state_change().returning(|_| ());
+            backend.expect_set_hci_router_busy().returning(|_| ());
             backend.expect_read().returning(|| Box::pin(futures::stream::empty()));
             backend.expect_write().returning(|_| Box::pin(async { Ok(()) }));
             Ok(Box::new(backend))
