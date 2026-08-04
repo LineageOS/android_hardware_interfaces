@@ -38,4 +38,4 @@ pub use hci::{BluetoothHci, BluetoothHciCallback, BluetoothHciStatus};
 pub use packet::Packet;
 pub use router::{HciMonitor, RouterHandle};
 pub use system::{Timer, TimerManager, TimerTask};
-pub use transport::TransportManager;
+pub use transport::{H4Packetizer, TransportManager};

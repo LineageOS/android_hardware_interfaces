@@ -18,7 +18,10 @@
 
 pub mod backend;
 pub mod hci_packet_rescuer;
+pub mod packetizer;
 mod uart_h4;
+
+pub use packetizer::H4Packetizer;
 
 use futures::stream::BoxStream;
 use std::collections::HashMap;

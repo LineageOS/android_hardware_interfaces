@@ -41,7 +41,7 @@ struct ParserContext {
     payload_length: usize,
 }
 
-pub(super) struct H4Packetizer {
+pub struct H4Packetizer {
     context: ParserContext,
     pool: Arc<Pool<Vec<u8>>>,
     rescuer: Option<HciPacketRescuer>,
@@ -64,17 +64,17 @@ impl ParserContext {
 }
 
 impl H4Packetizer {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         let pool = Pool::new();
         Self { context: ParserContext::new(&pool), pool, rescuer: None }
     }
 
-    pub(super) fn with_rescuer(rescuer: HciPacketRescuer) -> Self {
+    pub fn with_rescuer(rescuer: HciPacketRescuer) -> Self {
         let pool = Pool::new();
         Self { context: ParserContext::new(&pool), pool, rescuer: Some(rescuer) }
     }
 
-    pub(super) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.context.reset(&self.pool);
     }
 
@@ -120,7 +120,7 @@ impl H4Packetizer {
         )
     }
 
-    pub(super) fn process_data(
+    pub fn process_data(
         &mut self,
         data: &[u8],
         mut on_packet: impl FnMut(Packet),
@@ -379,7 +379,8 @@ mod tests {
 
     #[googletest::test]
     fn test_recovery_with_rescuer_success() {
-        // Given: A packetizer with a rescuer, and a stream with garbage followed by a valid Thread packet.
+        // Given: A packetizer with a rescuer, and a stream with garbage followed by a valid Thread
+        // packet.
         let rescuer = HciPacketRescuer::new(None, None);
         let mut packetizer = H4Packetizer::with_rescuer(rescuer);
         let data = [0xFF, 0xFF, 0x70, 0x00, 0x00, 0x01, 0x00, 0x80];
