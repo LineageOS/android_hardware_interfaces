@@ -384,7 +384,6 @@ impl RouterActor {
                 if !provisioner.pre_firmware_download().await {
                     log::error!("pre_firmware_download failed; shutting down HAL.");
                     transition(HalState::Shutdown).await;
-                    let _ = init_response_sender.send(false);
                     return;
                 }
 
@@ -392,7 +391,6 @@ impl RouterActor {
                 if !provisioner.firmware_downloading().await {
                     log::error!("firmware_downloading failed; shutting down HAL.");
                     transition(HalState::Shutdown).await;
-                    let _ = init_response_sender.send(false);
                     return;
                 }
 
@@ -400,7 +398,6 @@ impl RouterActor {
                 if !provisioner.firmware_download_completed().await {
                     log::error!("firmware_download_completed failed; shutting down HAL.");
                     transition(HalState::Shutdown).await;
-                    let _ = init_response_sender.send(false);
                     return;
                 }
 
@@ -408,7 +405,6 @@ impl RouterActor {
                 if !provisioner.firmware_ready().await {
                     log::error!("firmware_ready failed; shutting down HAL.");
                     transition(HalState::Shutdown).await;
-                    let _ = init_response_sender.send(false);
                     return;
                 }
 
@@ -416,12 +412,11 @@ impl RouterActor {
                 if !provisioner.bt_chip_ready().await {
                     log::error!("bt_chip_ready failed; shutting down HAL.");
                     transition(HalState::Shutdown).await;
-                    let _ = init_response_sender.send(false);
                     return;
                 }
-
-                let _ = init_response_sender.send(true);
             });
+
+            let _ = init_response_sender.send(true);
         } else {
             let _ = init_response_sender.send(false);
         }
@@ -1857,7 +1852,7 @@ mod tests {
 
         assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
         let init_res = sys.initialize().await;
-        assert_eq!(init_res, false);
+        assert_eq!(init_res, true);
 
         while *hal_state_receiver.borrow() != HalState::Shutdown {
             hal_state_receiver.changed().await.unwrap();
