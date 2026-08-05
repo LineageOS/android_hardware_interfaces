@@ -24,6 +24,18 @@ package {
     default_team: "trendy_team_machine_learning",
 }
 
+genrule {
+    name: "npu_support_vts_zip_gen",
+    tools: ["soong_zip"],
+    srcs: [
+        "setup.sh",
+        "teardown.sh",
+        "run-test-inference",
+    ],
+    out: ["npu_support_vts.zip"],
+    cmd: "args=(); for f in $(in); do args+=(-f $$f); done; $(location soong_zip) -o $(out) -j \"$${args[@]}\"",
+}
+
 cc_test {
     name: "VtsHalNpuSchedulingTargetTest",
     defaults: [
@@ -42,6 +54,9 @@ cc_test {
     static_libs: [
         "android.hardware.npu-V1-ndk",
         "libgmock",
+    ],
+    data: [
+        ":npu_support_vts_zip_gen",
     ],
     test_suites: [
         "general-tests",
