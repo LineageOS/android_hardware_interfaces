@@ -51,10 +51,8 @@ if [ "$#" -gt 0 ]; then
     BENCHMARK_NAMES=("$@")
 else
     BENCHMARK_NAMES=(
-        "drm_wv_hal_benchmark_l1"
-        "drm_wv_hal_benchmark_l3"
-        "drm_wv_hal_cold_start_benchmark_l1"
-        "drm_wv_hal_cold_start_benchmark_l3"
+        "drm_wv_hal_benchmark"
+        "drm_wv_hal_cold_benchmark"
     )
 fi
 
