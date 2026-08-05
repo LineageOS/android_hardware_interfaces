@@ -51,6 +51,11 @@ static_assert(kMaxReadFailureAttempts * kReadAttemptSleepFrames * 7 <
                       kDefaultPipePeriodSizeFrames * 5,
               "Duration of attempts * sleep must be significantly less than the period size");
 
+// Maximum duration in milliseconds to wait for available space in the MonoPipe when writing
+// to an output stream before timing out. Prevents deadlocks if the capture stream stalls.
+static constexpr int kMaxWriteTimeoutMs = 1000;
+static constexpr int kMaxWriteFailureAttempts = 3;
+
 // Configuration of the audio stream.
 struct AudioConfig {
     int sampleRate = kDefaultSampleRateHz;
