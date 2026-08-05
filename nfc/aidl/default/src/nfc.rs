@@ -267,10 +267,11 @@ impl INfcAsyncServer for NfcService {
             }
         };
         if let Some(callback) = callback {
-            if let Err(e) = callback.sendEvent(NfcEvent::CLOSE_CPLT, NfcStatus::OK) {
-                info!("Failed to send CLOSE_CPLT event: {e}");
-                return Err(e);
-            }
+            tokio::spawn(async move {
+                if let Err(e) = callback.sendEvent(NfcEvent::CLOSE_CPLT, NfcStatus::OK) {
+                    info!("Failed to send CLOSE_CPLT event: {e}");
+                }
+            });
         }
         Ok(())
     }
