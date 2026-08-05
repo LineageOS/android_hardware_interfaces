@@ -18,6 +18,7 @@ package android.hardware.gnss.gnss_assistance;
 
 import android.hardware.gnss.gnss_assistance.AuxiliaryInformation;
 import android.hardware.gnss.gnss_assistance.BeidouSatelliteEphemeris;
+import android.hardware.gnss.gnss_assistance.DgnssCorrection;
 import android.hardware.gnss.gnss_assistance.GalileoIonosphericModel;
 import android.hardware.gnss.gnss_assistance.GalileoSatelliteEphemeris;
 import android.hardware.gnss.gnss_assistance.GlonassAlmanac;
@@ -58,6 +59,9 @@ parcelable GnssAssistance {
 
         /** Ionospheric corrections */
         IonosphericCorrection[] ionosphericCorrections;
+
+        /** DGNSS corrections */
+        DgnssCorrection[] dgnssCorrections = {};
     }
 
     /** Contains GPS assistance. */

@@ -76,6 +76,7 @@ using android::hardware::gnss::SatellitePvt;
 using android::hardware::gnss::common::ThresholdRange;
 using android::hardware::gnss::common::Utils;
 using android::hardware::gnss::gnss_assistance::AuxiliaryInformation;
+using android::hardware::gnss::gnss_assistance::DgnssCorrection;
 using android::hardware::gnss::gnss_assistance::GnssAssistance;
 using android::hardware::gnss::gnss_assistance::GpsSatelliteEphemeris;
 using android::hardware::gnss::gnss_assistance::IGnssAssistanceInterface;
@@ -1996,6 +1997,9 @@ TEST_P(GnssHalTest, TestSvStatusIntervals) {
  * 3. Injects non-empty GnssAssistance data and verifies that a success status is returned.
  * 4. Injects valid ionexAssistance and verifies that a success status is returned.
  * 5. Injects invalid ionexAssistance and verifies that that it returns an error.
+ * 6. Injects valid dgnssCorrections and verifies that a success status is returned.
+ * 7. Injects invalid dgnssCorrections (invalid validityInterval) and verifies that it returns an
+ * error.
  */
 TEST_P(GnssHalTest, TestGnssAssistanceExtension) {
     // Only runs on devices launched in Android 16+
@@ -2034,6 +2038,30 @@ TEST_P(GnssHalTest, TestGnssAssistanceExtension) {
             nonEmptyGnssAssistance.ionexAssistance = invalidIonex;
             status = iGnssAssistance->injectGnssAssistance(nonEmptyGnssAssistance);
             ASSERT_FALSE(status.isOk());
+
+            // Reset ionexAssistance for dgnss correction test
+            nonEmptyGnssAssistance.ionexAssistance.reset();
+            if (aidl_gnss_hal_->getInterfaceVersion() >= 8) {
+                // Inject valid DgnssCorrection
+                nonEmptyGnssAssistance.gpsAssistance->satelliteCorrections.emplace_back();
+                nonEmptyGnssAssistance.gpsAssistance->satelliteCorrections.back().svid = 1;
+                nonEmptyGnssAssistance.gpsAssistance->satelliteCorrections.back()
+                        .dgnssCorrections.push_back(Utils::getMockDgnssCorrection(
+                                /* startMillisSinceGpsEpoch= */ 1000,
+                                /* endMillisSinceGpsEpoch= */ 2000));
+                status = iGnssAssistance->injectGnssAssistance(nonEmptyGnssAssistance);
+                ASSERT_TRUE(status.isOk());
+
+                // Inject invalid DgnssCorrection (start > end in validityInterval)
+                nonEmptyGnssAssistance.gpsAssistance->satelliteCorrections.back()
+                        .dgnssCorrections.clear();
+                nonEmptyGnssAssistance.gpsAssistance->satelliteCorrections.back()
+                        .dgnssCorrections.push_back(Utils::getMockDgnssCorrection(
+                                /* startMillisSinceGpsEpoch= */ 2000,
+                                /* endMillisSinceGpsEpoch= */ 1000));
+                status = iGnssAssistance->injectGnssAssistance(nonEmptyGnssAssistance);
+                ASSERT_FALSE(status.isOk());
+            }
         }
     }
 }

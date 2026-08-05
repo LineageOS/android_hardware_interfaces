@@ -20,6 +20,7 @@
 #include <android/hardware/gnss/1.0/IGnss.h>
 #include <android/hardware/gnss/2.0/IGnss.h>
 #include <android/hardware/gnss/IGnss.h>
+#include <android/hardware/gnss/gnss_assistance/DgnssCorrection.h>
 #include <android/hardware/gnss/measurement_corrections/1.0/IMeasurementCorrections.h>
 #include <android/hardware/gnss/measurement_corrections/1.1/IMeasurementCorrections.h>
 #include <android/hardware/gnss/measurement_corrections/BnMeasurementCorrectionsInterface.h>
@@ -60,6 +61,8 @@ struct Utils {
     getMockMeasurementCorrections_1_1();
     static const android::hardware::gnss::measurement_corrections::MeasurementCorrections
     getMockMeasurementCorrections_aidl();
+    static const android::hardware::gnss::gnss_assistance::DgnssCorrection getMockDgnssCorrection(
+            int64_t startMillisSinceGpsEpoch, int64_t endMillisSinceGpsEpoch);
 
     static V1_0::GnssConstellationType mapConstellationType(
             V2_0::GnssConstellationType constellation);
