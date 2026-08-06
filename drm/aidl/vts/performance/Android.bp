@@ -53,46 +53,20 @@ cc_defaults {
     ],
 }
 
-cc_defaults {
-    name: "drm_wv_hal_benchmark_defaults",
+cc_benchmark {
+    name: "drm_wv_hal_benchmark",
     defaults: ["drm_wv_hal_common_defaults"],
     srcs: [
         "benchmark.cpp",
     ],
+    test_config: "drm_wv_hal_benchmark.xml",
 }
 
 cc_benchmark {
-    name: "drm_wv_hal_benchmark_l3",
-    defaults: ["drm_wv_hal_benchmark_defaults"],
-    cflags: ["-DCOMPILE_SECURITY_LEVEL_L3"],
-    test_config: "drm_wv_hal_benchmark_l3.xml",
-}
-
-cc_benchmark {
-    name: "drm_wv_hal_benchmark_l1",
-    defaults: ["drm_wv_hal_benchmark_defaults"],
-    cflags: ["-DCOMPILE_SECURITY_LEVEL_L1"],
-    test_config: "drm_wv_hal_benchmark_l1.xml",
-}
-
-cc_defaults {
-    name: "drm_wv_hal_cold_start_benchmark",
+    name: "drm_wv_hal_cold_benchmark",
     defaults: ["drm_wv_hal_common_defaults"],
     srcs: [
         "cold_benchmark.cpp",
     ],
-}
-
-cc_benchmark {
-    name: "drm_wv_hal_cold_start_benchmark_l3",
-    defaults: ["drm_wv_hal_cold_start_benchmark"],
-    cflags: ["-DCOMPILE_SECURITY_LEVEL_L3"],
-    test_config: "drm_wv_hal_cold_start_benchmark_l3.xml",
-}
-
-cc_benchmark {
-    name: "drm_wv_hal_cold_start_benchmark_l1",
-    defaults: ["drm_wv_hal_cold_start_benchmark"],
-    cflags: ["-DCOMPILE_SECURITY_LEVEL_L1"],
-    test_config: "drm_wv_hal_cold_start_benchmark_l1.xml",
+    test_config: "drm_wv_hal_cold_benchmark.xml",
 }

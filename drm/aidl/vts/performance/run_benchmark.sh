@@ -46,15 +46,21 @@ case "$ARCH" in
         ;;
 esac
 
-# Check for benchmark binaries
-if [ "$#" -gt 0 ]; then
-    BENCHMARK_NAMES=("$@")
-else
+# Parse arguments: separate benchmark names from benchmark flags (e.g. --benchmark_repetitions=10)
+BENCHMARK_NAMES=()
+BENCHMARK_ARGS=()
+for arg in "$@"; do
+    if [[ "$arg" == -* ]]; then
+        BENCHMARK_ARGS+=("$arg")
+    else
+        BENCHMARK_NAMES+=("$arg")
+    fi
+done
+
+if [ ${#BENCHMARK_NAMES[@]} -eq 0 ]; then
     BENCHMARK_NAMES=(
-        "drm_wv_hal_benchmark_l1"
-        "drm_wv_hal_benchmark_l3"
-        "drm_wv_hal_cold_start_benchmark_l1"
-        "drm_wv_hal_cold_start_benchmark_l3"
+        "drm_wv_hal_benchmark"
+        "drm_wv_hal_cold_benchmark"
     )
 fi
 
@@ -114,8 +120,8 @@ echo ""
 echo "Setup complete! Running benchmarks..."
 for name in "${BUILT_BINARIES[@]}"; do
     echo "=================================================="
-    echo "Running $name..."
+    echo "Running $name ${BENCHMARK_ARGS[*]}..."
     echo "=================================================="
-    adb shell "LD_LIBRARY_PATH=/data/local/tmp/64/lib:/data/local/tmp/32/lib /data/local/tmp/$name"
+    adb shell "LD_LIBRARY_PATH=/data/local/tmp/64/lib:/data/local/tmp/32/lib /data/local/tmp/$name ${BENCHMARK_ARGS[*]}"
 done
 

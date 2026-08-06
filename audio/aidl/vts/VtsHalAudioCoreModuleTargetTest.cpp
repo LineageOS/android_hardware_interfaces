@@ -7681,6 +7681,20 @@ TEST_P(AudioModuleRemoteSubmix, BlockedOutputUnblocksOnClose) {
             streamIn->JoinWorkerAfterBurstCommands(false /*callPrepareToCloseBeforeJoin*/));
 }
 
+TEST_P(AudioModuleRemoteSubmix, OutputDoesNotBlockOnStalledInput) {
+    ASSERT_NO_FATAL_FAILURE(CreateOutputStream());
+    ASSERT_NO_FATAL_FAILURE(CreateInputStream());
+    ASSERT_NO_FATAL_FAILURE(streamOut->StartWorkerToSendBurstCommands(5));
+    // Send just 3 burst commands, but do not enter standby. This is a stalled input.
+    ASSERT_NO_FATAL_FAILURE(streamIn->StartWorkerToSendBurstCommands(3));
+    // The output must not block indefinitely even if the input stalls and 'prepareToClose' is not
+    // called. It should time out after the bounded write duration and join cleanly.
+    ASSERT_NO_FATAL_FAILURE(
+            streamOut->JoinWorkerAfterBurstCommands(false /*callPrepareToCloseBeforeJoin*/));
+    ASSERT_NO_FATAL_FAILURE(
+            streamIn->JoinWorkerAfterBurstCommands(false /*callPrepareToCloseBeforeJoin*/));
+}
+
 TEST_P(AudioModuleRemoteSubmix, OutputBlocksUntilInputStarts) {
     // Create and start output stream before creating the input side.
     ASSERT_NO_FATAL_FAILURE(CreateOutputStream());

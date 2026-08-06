@@ -14,23 +14,21 @@ You can execute the benchmarks using `atest` or directly on the device using ADB
 
 The tests are divided into **Warm Path** and **Cold Start**, and compiled separately for **L1** (Hardware) and **L3** (Software) security levels.
 
-**Warm Path Benchmarks:**
+**Warm Path Benchmarks (runs both L1 and L3):**
 ```bash
-atest drm_wv_hal_benchmark_l1
-atest drm_wv_hal_benchmark_l3
+atest drm_wv_hal_benchmark
 ```
 
-**Cold Start Benchmarks:**
+**Cold Start Benchmarks (runs both L1 and L3):**
 (Requires the lazy widevine service installed on the device)
 ```bash
-atest drm_wv_hal_cold_start_benchmark_l1
-atest drm_wv_hal_cold_start_benchmark_l3
+atest drm_wv_hal_cold_benchmark
 ```
 
 #### Running with Custom Settings (e.g., Repetitions)
 You can configure Google Benchmark parameters (like `--benchmark_repetitions`) by passing environment variables (e.g. `BENCHMARK_REPETITIONS=10`) through the `ld-library-path` option:
 ```bash
-atest drm_wv_hal_cold_start_benchmark_l3 -- --test-arg com.android.tradefed.testtype.GoogleBenchmarkTest:ld-library-path:"/data/local/tmp/64/lib BENCHMARK_REPETITIONS=10"
+atest drm_wv_hal_cold_benchmark -- --test-arg com.android.tradefed.testtype.GoogleBenchmarkTest:ld-library-path:"/data/local/tmp/64/lib BENCHMARK_REPETITIONS=10"
 ```
 
 ---
@@ -41,12 +39,12 @@ For custom setup or direct device testing, you can use `run_benchmark.sh` to pus
 
 1. Build the benchmark you want:
    ```bash
-   m drm_wv_hal_cold_start_benchmark_l3
+   m drm_wv_hal_cold_benchmark
    ```
 2. Run the script to push dependencies and execute on the device:
    ```bash
    # Run a specific benchmark
-   ./run_benchmark.sh drm_wv_hal_cold_start_benchmark_l3
+   ./run_benchmark.sh drm_wv_hal_cold_benchmark
 
    # Or run all built benchmarks
    ./run_benchmark.sh

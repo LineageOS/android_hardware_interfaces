@@ -87,9 +87,19 @@ std::string SubmixRoute::dumpRoutes() {
 bool SubmixRoute::isStreamConfigValid(bool isInput, const AudioConfig& streamConfig) {
     // If the stream is already open, don't open it again.
     // ENABLE_LEGACY_INPUT_OPEN is default behaviour
-    if (!isInput && isStreamOutOpen()) {
-        LOG(ERROR) << __func__ << ": output stream already open.";
-        return false;
+    if (!isInput) {
+        if (isStreamOutOpen()) {
+            LOG(ERROR) << __func__ << ": output stream already open.";
+            return false;
+        }
+        if (streamConfig.sampleRate > 0 &&
+            r_submix::kMaxWriteTimeoutMs * 1000 <= static_cast<long>(streamConfig.frameCount) *
+                                                           MICROS_PER_SECOND /
+                                                           streamConfig.sampleRate) {
+            LOG(ERROR) << __func__
+                       << ": the write timeout must be strictly longer than a buffer duration";
+            return false;
+        }
     }
     // If either stream is open, verify the existing pipe config matches the stream config.
     if (hasAtleastOneStreamOpen() && !isStreamConfigCompatible(streamConfig)) {
@@ -200,8 +210,8 @@ void SubmixRoute::closeStream(bool isInput) {
     LOG(VERBOSE) << __func__ << ": creating pipe, rate : " << streamConfig.sampleRate
                  << ", pipe size : " << pipeSizeInFrames;
 
-    // Create a MonoPipe with optional blocking set to true.
-    sp<MonoPipe> sink = sp<MonoPipe>::make(pipeSizeInFrames, format, true /*writeCanBlock*/);
+    // Create a MonoPipe with optional blocking set to false.
+    sp<MonoPipe> sink = sp<MonoPipe>::make(pipeSizeInFrames, format, false /*writeCanBlock*/);
     if (sink == nullptr) {
         LOG(FATAL) << __func__ << ": sink is null";
         return ::android::UNEXPECTED_NULL;
