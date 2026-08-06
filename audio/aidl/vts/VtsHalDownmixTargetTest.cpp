@@ -674,12 +674,12 @@ class DownmixNegativeTest : public ::testing::TestWithParam<DownmixNegativeTestP
 
 TEST_P(DownmixNegativeTest, InvalidOutputLayout) {
     ASSERT_NO_FATAL_FAILURE(SetUpDownmix(kAcnOrder1, makeLayout(AudioChannelLayout::LAYOUT_STEREO),
-                                         EX_ILLEGAL_ARGUMENT));
+                                         expectedStatusForInvalidArgs(mFactory)));
 }
 
 TEST_P(DownmixNegativeTest, MismatchedLayouts) {
     ASSERT_NO_FATAL_FAILURE(SetUpDownmix(makeLayout(AudioChannelLayout::LAYOUT_5POINT1), kAcnOrder1,
-                                         EX_ILLEGAL_ARGUMENT));
+                                         expectedStatusForInvalidArgs(mFactory)));
 }
 
 INSTANTIATE_TEST_SUITE_P(DownmixTest, DownmixNegativeTest,
