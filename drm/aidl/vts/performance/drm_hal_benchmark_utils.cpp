@@ -20,6 +20,7 @@
 #include <cmath>
 #include <iostream>
 #include <numeric>
+#include <unistd.h>
 
 #include <aidlcommonsupport/NativeHandle.h>
 #include <android/binder_manager.h>
@@ -32,8 +33,9 @@
 #endif
 #include <log/log.h>
 
-#include <aidl/android/hardware/drm/ProvisionRequest.h>
+#include <aidl/android/hardware/drm/CryptoSchemes.h>
 #include <aidl/android/hardware/drm/ProvideProvisionResponseResult.h>
+#include <aidl/android/hardware/drm/ProvisionRequest.h>
 #include <aidl/android/hardware/drm/Status.h>
 
 using namespace aidl::android::hardware::drm;
@@ -47,6 +49,8 @@ double StatisticsPercentile(const std::vector<double>& v, double p) {
     double rank = p * (copy.size() - 1);
     size_t low = static_cast<size_t>(std::floor(rank));
     size_t high = static_cast<size_t>(std::ceil(rank));
+    high = std::min(high, copy.size() - 1);
+    low = std::min(low, high);
     double weight = rank - low;
     return copy[low] * (1.0 - weight) + copy[high] * weight;
 }
@@ -110,22 +114,34 @@ std::string HalFullName(const std::string& iface, const std::string& basename) {
 DrmBenchmarkWrapper::DrmBenchmarkWrapper(std::shared_ptr<IDrmFactory> drmFactory,
                                          std::unique_ptr<DrmHalVTSVendorModule_V1> vendorModule,
                                          std::unique_ptr<drm_vts::VendorModules> vendorModules,
-                                         std::string service_name,
+                                         std::string serviceName,
                                          std::string packageName)
-    : drmFactory_(drmFactory), vendorModules_(std::move(vendorModules)), vendorModule_(std::move(vendorModule)), service_name_(service_name) {
-    contentConfigurations_ = vendorModule_->getContentConfigurations();
-    vendor_uuid_ = vendorModule_->getUUID();
-    std::array<uint8_t, 16> a{};
-    std::copy_n(vendor_uuid_.begin(), std::min(vendor_uuid_.size(), a.size()), a.begin());
-    aidl_uuid_ = Uuid{a};
+    : drmFactory_(std::move(drmFactory)),
+      vendorModules_(std::move(vendorModules)),
+      vendorModule_(std::move(vendorModule)),
+      serviceName_(std::move(serviceName)) {
+    if (vendorModule_) {
+        contentConfigurations_ = vendorModule_->getContentConfigurations();
+        vendorUuid_ = vendorModule_->getUUID();
+        aidlUuid_ = toUuid(vendorUuid_);
+    }
 
-    drmFactory_->createDrmPlugin(aidl_uuid_, packageName, &drmPlugin_);
+    if (drmFactory_) {
+        auto retDrm = drmFactory_->createDrmPlugin(aidlUuid_, packageName, &drmPlugin_);
+        if (!retDrm.isOk()) {
+            ALOGE("createDrmPlugin failed: %s", retDrm.getDescription().c_str());
+        }
 
-    std::vector<uint8_t> initVec;
-    drmFactory_->createCryptoPlugin(aidl_uuid_, initVec, &cryptoPlugin_);
+        std::vector<uint8_t> initVec;
+        auto retCrypto = drmFactory_->createCryptoPlugin(aidlUuid_, initVec, &cryptoPlugin_);
+        if (!retCrypto.isOk()) {
+            ALOGE("createCryptoPlugin failed: %s", retCrypto.getDescription().c_str());
+        }
+    }
 }
 
-DrmBenchmarkWrapper* DrmBenchmarkWrapper::newInstance(const std::string& service_name, const std::string& packageName) {
+std::unique_ptr<DrmBenchmarkWrapper> DrmBenchmarkWrapper::newInstance(
+        const std::string& serviceName, const std::string& packageName) {
 #if defined(__LP64__)
     const char* kModulePath = "/data/local/tmp/64/lib";
 #else
@@ -133,23 +149,22 @@ DrmBenchmarkWrapper* DrmBenchmarkWrapper::newInstance(const std::string& service
 #endif
     auto vendorModules = std::make_unique<drm_vts::VendorModules>(kModulePath);
 
-    if (vendorModules->getPathList().size() == 0) {
+    if (vendorModules->getPathList().empty()) {
         std::cerr << "WARNING: No vendor modules found in " << kModulePath << std::endl;
         return nullptr;
     }
 
-    std::string halName = HalBaseName(service_name);
-    DrmHalVTSVendorModule_V1* module = nullptr;
-    module = static_cast<DrmHalVTSVendorModule_V1*>(vendorModules->getModuleByName(halName));
+    std::string halName = HalBaseName(serviceName);
+    auto* module = static_cast<DrmHalVTSVendorModule_V1*>(vendorModules->getModuleByName(halName));
 
     if (!module) {
-         std::cerr << "WARNING: Could not load module for " << halName << std::endl;
-         return nullptr;
+        std::cerr << "WARNING: Could not load module for " << halName << std::endl;
+        return nullptr;
     }
     std::unique_ptr<DrmHalVTSVendorModule_V1> vendorModule(module);
 
     const std::string kDrmIface = "android.hardware.drm.IDrmFactory";
-    const std::string drmInstance = HalFullName(kDrmIface, service_name);
+    const std::string drmInstance = HalFullName(kDrmIface, serviceName);
     auto drmFactory = IDrmFactory::fromBinder(
             ::ndk::SpAIBinder(AServiceManager_waitForService(drmInstance.c_str())));
     if (!drmFactory) {
@@ -160,17 +175,15 @@ DrmBenchmarkWrapper* DrmBenchmarkWrapper::newInstance(const std::string& service
 
     CryptoSchemes schemes{};
     auto ret = drmFactory->getSupportedCryptoSchemes(&schemes);
-
-    std::array<uint8_t, 16> vendor_uuid_arr{};
-    std::vector<uint8_t> vendor_u_vec = vendorModule->getUUID();
-    std::copy_n(vendor_u_vec.begin(), std::min(vendor_u_vec.size(), (size_t)16), vendor_uuid_arr.begin());
-    Uuid uid{vendor_uuid_arr};
+    Uuid uid = toUuid(vendorModule->getUUID());
     if (!ret.isOk() || !std::count(schemes.uuids.begin(), schemes.uuids.end(), uid)) {
         std::cerr << "Crypto scheme not supported for " << drmInstance << std::endl;
         return nullptr;
     }
 
-    return new DrmBenchmarkWrapper(drmFactory, std::move(vendorModule), std::move(vendorModules), service_name, packageName);
+    return std::unique_ptr<DrmBenchmarkWrapper>(new DrmBenchmarkWrapper(
+            drmFactory, std::move(vendorModule), std::move(vendorModules), serviceName,
+            packageName));
 }
 
 void DrmBenchmarkWrapper::setSecurityLevel(SecurityLevel level) {
@@ -181,9 +194,17 @@ bool DrmBenchmarkWrapper::isValid() const {
     return drmPlugin_ != nullptr && cryptoPlugin_ != nullptr;
 }
 
-std::shared_ptr<IDrmPlugin> DrmBenchmarkWrapper::getDrmPlugin() { return drmPlugin_; }
-std::shared_ptr<ICryptoPlugin> DrmBenchmarkWrapper::getCryptoPlugin() { return cryptoPlugin_; }
-DrmHalVTSVendorModule_V1* DrmBenchmarkWrapper::getVendorModule() { return vendorModule_.get(); }
+std::shared_ptr<IDrmPlugin> DrmBenchmarkWrapper::getDrmPlugin() const {
+    return drmPlugin_;
+}
+
+std::shared_ptr<ICryptoPlugin> DrmBenchmarkWrapper::getCryptoPlugin() const {
+    return cryptoPlugin_;
+}
+
+DrmHalVTSVendorModule_V1* DrmBenchmarkWrapper::getVendorModule() const {
+    return vendorModule_.get();
+}
 
 DrmHalVTSVendorModule_V1::ContentConfiguration DrmBenchmarkWrapper::getContent() const {
     if (!contentConfigurations_.empty()) {
@@ -192,12 +213,21 @@ DrmHalVTSVendorModule_V1::ContentConfiguration DrmBenchmarkWrapper::getContent()
     return {};
 }
 
-std::string DrmBenchmarkWrapper::getServiceName() { return service_name_; }
+std::string DrmBenchmarkWrapper::getServiceName() const {
+    return serviceName_;
+}
 
-SecurityLevel DrmBenchmarkWrapper::getSecurityLevel() { return securityLevel_; }
+SecurityLevel DrmBenchmarkWrapper::getSecurityLevel() const {
+    return securityLevel_;
+}
 
 std::vector<uint8_t> DrmBenchmarkWrapper::openSession() {
     std::vector<uint8_t> sessionId;
+    if (!drmPlugin_) {
+        ALOGE("openSession called with null drmPlugin");
+        return sessionId;
+    }
+
     int attempt = 0;
     while (attempt++ < 3) {
         auto ret = drmPlugin_->openSession(securityLevel_, &sessionId);
@@ -216,10 +246,16 @@ std::vector<uint8_t> DrmBenchmarkWrapper::openSession() {
 }
 
 void DrmBenchmarkWrapper::closeSession(const std::vector<uint8_t>& sessionId) {
-    drmPlugin_->closeSession(sessionId);
+    if (drmPlugin_ && !sessionId.empty()) {
+        drmPlugin_->closeSession(sessionId);
+    }
 }
 
 void DrmBenchmarkWrapper::provision() {
+    if (!drmPlugin_ || !vendorModule_) {
+        ALOGE("provision called with null plugin or module");
+        return;
+    }
     ALOGD("provision() called");
     std::string certificateType;
     std::string certificateAuthority;
@@ -232,14 +268,14 @@ void DrmBenchmarkWrapper::provision() {
         provisionRequest = result.request;
         defaultUrl = result.defaultUrl;
     } else {
-         ALOGD("getProvisionRequest failed: %s", ret.getDescription().c_str());
+        ALOGD("getProvisionRequest failed: %s", ret.getDescription().c_str());
     }
 
-    if (provisionRequest.size() > 0) {
+    if (!provisionRequest.empty()) {
         ALOGD("Got provision request of size %zu", provisionRequest.size());
         std::vector<uint8_t> response =
                 vendorModule_->handleProvisioningRequest(provisionRequest, defaultUrl);
-        if (response.size() > 0) {
+        if (!response.empty()) {
             ALOGD("Got provision response of size %zu", response.size());
             ProvideProvisionResponseResult res;
             auto res_ret = drmPlugin_->provideProvisionResponse(response, &res);
@@ -256,36 +292,60 @@ void DrmBenchmarkWrapper::provision() {
     }
 }
 
-std::vector<KeyValue> DrmBenchmarkWrapper::toAidlKeyedVector(const std::map<std::string, std::string>& params) {
+std::vector<KeyValue> DrmBenchmarkWrapper::toAidlKeyedVector(
+        const std::map<std::string, std::string>& params) {
     std::vector<KeyValue> stdKeyedVector;
-    for (auto it = params.begin(); it != params.end(); ++it) {
+    stdKeyedVector.reserve(params.size());
+    for (const auto& [key, value] : params) {
         KeyValue keyValue;
-        keyValue.key = it->first;
-        keyValue.value = it->second;
-        stdKeyedVector.push_back(keyValue);
+        keyValue.key = key;
+        keyValue.value = value;
+        stdKeyedVector.push_back(std::move(keyValue));
     }
     return stdKeyedVector;
 }
 
 void DrmBenchmarkWrapper::getDecryptMemory(size_t size, size_t index, SharedBuffer& out) {
+    if (!cryptoPlugin_) {
+        ALOGE("getDecryptMemory called with null cryptoPlugin");
+        return;
+    }
+
     out.bufferId = static_cast<int32_t>(index);
     out.offset = 0;
     out.size = static_cast<int64_t>(size);
 
     int fd = ASharedMemory_create("drmVtsSharedMemory", size);
-    auto handle = native_handle_create(1, 0);
+    if (fd < 0) {
+        ALOGE("ASharedMemory_create failed for size %zu", size);
+        return;
+    }
+
+    auto* handle = native_handle_create(1, 0);
+    if (!handle) {
+        ALOGE("native_handle_create failed");
+        close(fd);
+        return;
+    }
     handle->data[0] = fd;
     out.handle = ::android::makeToAidl(handle);
 
     cryptoPlugin_->setSharedBufferBase(out);
+
+    // makeToAidl transfers ownership of the file descriptor to out.handle (ScopedFileDescriptor),
+    // so only the native_handle structure is deleted here.
     native_handle_delete(handle);
 }
 
 std::array<uint8_t, 16> DrmBenchmarkWrapper::toStdArray(const std::vector<uint8_t>& vec) {
     std::array<uint8_t, 16> arr{};
-    size_t size = std::min(vec.size(), (size_t)16);
+    size_t size = std::min(vec.size(), static_cast<size_t>(16));
     std::copy_n(vec.begin(), size, arr.begin());
     return arr;
+}
+
+Uuid DrmBenchmarkWrapper::toUuid(const std::vector<uint8_t>& vec) {
+    return Uuid{toStdArray(vec)};
 }
 
 bool DecryptTestSession::init(benchmark::State& state, SecurityLevel secLevel,
@@ -338,6 +398,7 @@ std::vector<SubSample> CreateSubSamples(int32_t msgSize, int numSubSamples, int3
     std::vector<SubSample> subSamples;
     if (msgSize <= 0) return subSamples;
     if (numSubSamples <= 0) numSubSamples = 1;
+    if (clearBytes < 0) clearBytes = 0;
     int32_t bytesPerFrag = msgSize / numSubSamples;
     if (bytesPerFrag == 0) {
         numSubSamples = 1;
@@ -362,8 +423,10 @@ void PerformDecryptWorkload(benchmark::State& state, Mode mode, const Pattern& p
         return;
     }
 
+    state.SetLabel("hal:" + drmBenchmark->getServiceName());
+
     const auto& key = session.content->keys[0];
-    std::vector<uint8_t> iv(AES_BLOCK_SIZE, 0);
+    std::vector<uint8_t> iv(kAesBlockSize, 0);
     const std::vector<SubSample> subSamples = CreateSubSamples(msgSize);
 
     SharedBuffer sourceBuffer;
@@ -403,6 +466,8 @@ void PerformDecryptWorkload(benchmark::State& state, Mode mode, const Pattern& p
         std::chrono::duration<double> elapsed = end - start;
         state.SetIterationTime(elapsed.count());
     }
+
+    state.counters["Total_Iterations"] = state.iterations();
 }
 
 void PerformDelayedDecryptWorkload(benchmark::State& state, Mode mode, const Pattern& pattern,
@@ -414,8 +479,10 @@ void PerformDelayedDecryptWorkload(benchmark::State& state, Mode mode, const Pat
         return;
     }
 
+    state.SetLabel("hal:" + drmBenchmark->getServiceName());
+
     const auto& key = session.content->keys[0];
-    std::vector<uint8_t> iv(AES_BLOCK_SIZE, 0);
+    std::vector<uint8_t> iv(kAesBlockSize, 0);
     const std::vector<SubSample> subSamples = CreateSubSamples(msgSize);
 
     SharedBuffer sourceBuffer;

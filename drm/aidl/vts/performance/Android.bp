@@ -44,29 +44,46 @@ cc_defaults {
     srcs: [
         "drm_hal_benchmark_utils.cpp",
     ],
-    compile_multilib: "both",
+}
+
+cc_benchmark {
+    name: "drm_wv_hal_microbenchmark",
+    defaults: ["drm_wv_hal_common_defaults"],
+    srcs: [
+        "microbenchmark.cpp",
+    ],
     data: [
         ":libvtswidevine-arm-prebuilts",
         ":libvtswidevine-arm64-prebuilts",
         ":libvtswidevine-x86-prebuilts",
         ":libvtswidevine-x86_64-prebuilts",
     ],
+    test_suites: [
+        "general-tests",
+        "performance-tests",
+        "device-tests",
+        "vts",
+    ],
+    test_config: "drm_wv_hal_microbenchmark.xml",
 }
 
 cc_benchmark {
-    name: "drm_wv_hal_benchmark",
+    name: "drm_wv_hal_local_benchmark",
     defaults: ["drm_wv_hal_common_defaults"],
     srcs: [
-        "benchmark.cpp",
+        "local_benchmark.cpp",
     ],
-    test_config: "drm_wv_hal_benchmark.xml",
-}
-
-cc_benchmark {
-    name: "drm_wv_hal_cold_benchmark",
-    defaults: ["drm_wv_hal_common_defaults"],
-    srcs: [
-        "cold_benchmark.cpp",
+    data: [
+        ":libvtswidevine-arm-prebuilts",
+        ":libvtswidevine-arm64-prebuilts",
+        ":libvtswidevine-x86-prebuilts",
+        ":libvtswidevine-x86_64-prebuilts",
     ],
-    test_config: "drm_wv_hal_cold_benchmark.xml",
+    test_suites: [
+        "general-tests",
+        "performance-tests",
+        "device-tests",
+        "vts",
+    ],
+    test_config: "drm_wv_hal_local_benchmark.xml",
 }
