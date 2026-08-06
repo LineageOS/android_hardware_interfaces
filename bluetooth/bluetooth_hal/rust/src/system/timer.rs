@@ -350,3 +350,141 @@ impl Drop for Timer {
         self.cancel();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn test_timer_schedule_and_fire() {
+        let manager = TimerManager::new().expect("Failed to create TimerManager");
+        let timer = manager.create();
+        let (test_sender, test_receiver) = oneshot::channel();
+
+        let scheduled = timer.schedule(
+            move || {
+                let _ = test_sender.send("fired");
+            },
+            Duration::from_millis(30),
+        );
+        assert_eq!(scheduled, true);
+        assert_eq!(timer.is_scheduled(), true);
+
+        let res = tokio::time::timeout(Duration::from_millis(150), test_receiver).await;
+        assert_eq!(res.is_ok(), true);
+        assert_eq!(timer.is_scheduled(), false);
+    }
+
+    #[tokio::test]
+    async fn test_timer_cancel_prevents_firing() {
+        let manager = TimerManager::new().expect("Failed to create TimerManager");
+        let timer = manager.create();
+        let sentinel = manager.create();
+        let (fired_sender, mut fired_receiver) = oneshot::channel();
+        let (sentinel_sender, sentinel_receiver) = oneshot::channel();
+
+        timer.schedule(
+            move || {
+                let _ = fired_sender.send(());
+            },
+            Duration::from_millis(10),
+        );
+        assert_eq!(timer.is_scheduled(), true);
+
+        let canceled = timer.cancel();
+        assert_eq!(canceled, true);
+        assert_eq!(timer.is_scheduled(), false);
+
+        sentinel.schedule(
+            move || {
+                let _ = sentinel_sender.send(());
+            },
+            Duration::from_millis(15),
+        );
+
+        let res = tokio::time::timeout(Duration::from_millis(100), sentinel_receiver).await;
+        assert_eq!(res.is_ok(), true);
+        assert_eq!(fired_receiver.try_recv().is_err(), true);
+    }
+
+    #[tokio::test]
+    async fn test_timer_reschedule_replaces_old_task() {
+        let manager = TimerManager::new().expect("Failed to create TimerManager");
+        let timer = manager.create();
+        let (first_sender, mut first_receiver) = oneshot::channel();
+        let (second_sender, second_receiver) = oneshot::channel();
+
+        timer.schedule(
+            move || {
+                let _ = first_sender.send("first");
+            },
+            Duration::from_millis(50),
+        );
+
+        timer.schedule(
+            move || {
+                let _ = second_sender.send("second");
+            },
+            Duration::from_millis(10),
+        );
+
+        let res = tokio::time::timeout(Duration::from_millis(100), second_receiver).await;
+        assert_eq!(res.is_ok(), true);
+        assert_eq!(first_receiver.try_recv().is_err(), true);
+    }
+
+    #[tokio::test]
+    async fn test_timer_raii_drop_cancels_task() {
+        let manager = TimerManager::new().expect("Failed to create TimerManager");
+        let sentinel = manager.create();
+        let (fired_sender, mut fired_receiver) = oneshot::channel();
+        let (sentinel_sender, sentinel_receiver) = oneshot::channel();
+
+        {
+            let timer = manager.create();
+            timer.schedule(
+                move || {
+                    let _ = fired_sender.send(());
+                },
+                Duration::from_millis(10),
+            );
+        } // timer goes out of scope and calls cancel()
+
+        sentinel.schedule(
+            move || {
+                let _ = sentinel_sender.send(());
+            },
+            Duration::from_millis(15),
+        );
+
+        let res = tokio::time::timeout(Duration::from_millis(100), sentinel_receiver).await;
+        assert_eq!(res.is_ok(), true);
+        assert_eq!(fired_receiver.try_recv().is_err(), true);
+    }
+
+    #[tokio::test]
+    async fn test_timer_creation_from_manager() {
+        let manager = TimerManager::new().expect("Failed to create TimerManager");
+        let timer = manager.create();
+        assert_eq!(timer.is_scheduled(), false);
+    }
+
+    #[tokio::test]
+    async fn test_timer_schedule_zero_duration_fires_immediately() {
+        let manager = TimerManager::new().expect("Failed to create TimerManager");
+        let timer = manager.create();
+        let (test_sender, test_receiver) = oneshot::channel();
+
+        let scheduled = timer.schedule(
+            move || {
+                let _ = test_sender.send("immediate");
+            },
+            Duration::ZERO,
+        );
+        assert_eq!(scheduled, true);
+
+        let res = tokio::time::timeout(Duration::from_millis(100), test_receiver).await;
+        assert_eq!(res.is_ok(), true);
+    }
+}
