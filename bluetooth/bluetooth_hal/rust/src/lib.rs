@@ -22,6 +22,7 @@ pub mod hardware;
 pub mod hci;
 pub mod packet;
 pub mod router;
+pub mod system;
 pub mod transport;
 pub mod types;
 pub(crate) mod util;
@@ -35,6 +36,7 @@ pub use chip::{ChipProvisioner, ChipProvisionerFactory, DefaultChipProvisioner};
 pub use hci::{BluetoothHci, BluetoothHciCallback, BluetoothHciStatus};
 pub use packet::Packet;
 pub use router::{HciMonitor, RouterHandle};
+pub use system::{Timer, TimerManager, TimerTask};
 pub use transport::TransportManager;
 
 #[cfg(not(test))]
