@@ -96,6 +96,8 @@ class DriverOffloadStubImpl : public DriverStubImpl {
     void shutdown() override;
 
     ::android::status_t refinePosition(StreamDescriptor::Position* position) override;
+    void updateOffloadMetadata(
+            const ::aidl::android::hardware::audio::common::AudioOffloadMetadata& offloadMetadata);
 
   private:
     ::android::status_t startWorkerIfNeeded();
@@ -113,8 +115,10 @@ class DriverOffloadStubImpl : public DriverStubImpl {
     std::optional<offload::DspSimulatorWorker> mDspWorker;
     bool mDspWorkerStarted = false;
     MpegFrameState mMpegFrameState;
-    bool mNextTransferStartsNewClip = true;
+    bool mNextTransferStartsNewClip GUARDED_BY(mState.lock) = true;
     int64_t mPreviousTransferNs = -1;
+    int64_t mPendingDelayFrames GUARDED_BY(mState.lock) = 0;
+    int64_t mPendingPaddingFrames GUARDED_BY(mState.lock) = 0;
 };
 
 class StreamOffloadStub : public StreamCommonImpl, public DriverOffloadStubImpl {
@@ -134,6 +138,10 @@ class StreamOutOffloadStub final : public StreamOut, public StreamOffloadStub {
             const ::aidl::android::hardware::audio::common::SourceMetadata& sourceMetadata,
             const std::optional<::aidl::android::media::audio::common::AudioOffloadInfo>&
                     offloadInfo);
+
+    ndk::ScopedAStatus updateOffloadMetadata(
+            const ::aidl::android::hardware::audio::common::AudioOffloadMetadata&
+                    in_offloadMetadata) override;
 
   private:
     void onClose(StreamDescriptor::State) override { defaultOnClose(); }
