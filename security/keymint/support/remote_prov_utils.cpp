@@ -763,8 +763,10 @@ ErrMsgOr<hwtrust::DiceChain::Kind> getDiceChainKind() {
         return hwtrust::DiceChain::Kind::kVsr14;
     } else if (vendor_api_level == 202404) {
         return hwtrust::DiceChain::Kind::kVsr15;
-    } else if (vendor_api_level > 202404) {
+    } else if (vendor_api_level == 202504 || vendor_api_level == 202604) {
         return hwtrust::DiceChain::Kind::kVsr16;
+    } else if (vendor_api_level >= 202704) {
+        return hwtrust::DiceChain::Kind::kVsr18;
     } else {
         return "Unsupported vendor API level: " + std::to_string(vendor_api_level);
     }
