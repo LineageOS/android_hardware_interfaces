@@ -98,6 +98,7 @@ static constexpr int kIoHandle = AUDIO_IO_HANDLE_NONE;
 static constexpr float kFrameCount = 0x100;
 
 static constexpr float kLn10Div20 = 0.11512925f;  // ln(10)/20
+static constexpr int32_t kExpectedIllegalArgumentVersion = 5;
 
 class EffectHelper {
   public:
@@ -722,6 +723,12 @@ class EffectHelper {
 
     static int getHalVersion(const std::shared_ptr<IFactory>& factory) {
         return EffectFactoryHelper::getHalVersion(factory);
+    }
+
+    static binder_exception_t expectedStatusForInvalidArgs(
+            const std::shared_ptr<IFactory>& factory) {
+        return getHalVersion(factory) >= kExpectedIllegalArgumentVersion ? EX_ILLEGAL_ARGUMENT
+                                                                         : EX_NULL_POINTER;
     }
 
     bool mIsSpatializer, mIsEraser;
