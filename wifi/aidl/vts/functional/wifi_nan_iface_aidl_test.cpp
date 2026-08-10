@@ -127,11 +127,11 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
 
         // Determine if the device falls under a category where NAN support is not strictly required
         // or if the VSR level doesn't mandate it.
-        bool can_skip_if_nan_unsupported = is_emulator || is_tv_device || is_wearable_device ||
+        can_skip_if_nan_unsupported_ = is_emulator || is_tv_device || is_wearable_device ||
                                            is_enterprise_device || is_essential_tier_device ||
                                            is_pc_device || !is_vsr_202604_;
 
-        if (can_skip_if_nan_unsupported && !is_nan_supported) {
+        if (can_skip_if_nan_unsupported_ && !is_nan_supported) {
             GTEST_SKIP() << "Skipping test because device does not support Aware on this device "
                             "type or VSR level.";
         }
@@ -606,6 +606,7 @@ class WifiNanIfaceAidlTest : public testing::TestWithParam<std::string> {
 
     bool is_vsr_202604_;
     bool is_ax_supported_;
+    bool can_skip_if_nan_unsupported_;
 
     static NanEnableRequest createNanConfigRequest() {
         NanBandSpecificConfig config24 = {};
@@ -801,7 +802,8 @@ TEST_P(WifiNanIfaceAidlTest, NotifyCapabilitiesResponse) {
     EXPECT_GT(capabilities_.maxQueuedTransmitFollowupMsgs, 0);
     EXPECT_GT(capabilities_.maxSubscribeInterfaceAddresses, 0);
     EXPECT_NE(static_cast<int32_t>(capabilities_.supportedCipherSuites), 0);
-    if (is_vsr_202604_ && is_ax_supported_ && !isAwarePairingExemptDevice()) {
+    if (is_vsr_202604_ && is_ax_supported_ && !can_skip_if_nan_unsupported_ &&
+        !isAwarePairingExemptDevice()) {
         EXPECT_TRUE(capabilities_.supportsPairing);
     }
 }
