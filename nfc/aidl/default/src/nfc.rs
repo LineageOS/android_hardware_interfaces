@@ -95,14 +95,16 @@ pub struct NfcService {
 }
 
 fn set_console_fd_raw(file: &File) {
-    let mut attrs = termios::tcgetattr(file).expect("Failed to setup virtio-console to raw mode");
-    termios::cfmakeraw(&mut attrs);
-    termios::tcsetattr(file, termios::SetArg::TCSANOW, &attrs)
-        .expect("Failed to set virtio-console to raw mode");
+    if nix::unistd::isatty(file).expect("Failed to check isatty") {
+        let mut attrs = termios::tcgetattr(file).expect("Failed to get console attributes");
+        termios::cfmakeraw(&mut attrs);
+        termios::tcsetattr(file, termios::SetArg::TCSANOW, &attrs)
+            .expect("Failed to set virtio-console to raw mode");
 
-    let raw_attrs = termios::tcgetattr(file).expect("Failed to validate virtio-console mode");
-    if attrs != raw_attrs {
-        panic!("Failed to set virtio-console to raw mode. Only partially applied");
+        let raw_attrs = termios::tcgetattr(file).expect("Failed to validate virtio-console mode");
+        if attrs != raw_attrs {
+            panic!("Failed to set virtio-console to raw mode. Only partially applied");
+        }
     }
 }
 
