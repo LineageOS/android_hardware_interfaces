@@ -99,3 +99,25 @@ impl RouterSystemHandle {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_system_handle_transition_state() {
+        let (system_task_sender, mut system_task_receiver) = mpsc::channel(1);
+        let handle = RouterSystemHandle::new(system_task_sender);
+        tokio::spawn(async move {
+            handle.transition_state(HalState::Init).await;
+        });
+        if let Some(RouterSystemTask::TransitionState(state, ack_sender)) =
+            system_task_receiver.recv().await
+        {
+            assert_eq!(state, HalState::Init);
+            let _ = ack_sender.send(());
+        } else {
+            panic!("Unexpected system task received");
+        }
+    }
+}
