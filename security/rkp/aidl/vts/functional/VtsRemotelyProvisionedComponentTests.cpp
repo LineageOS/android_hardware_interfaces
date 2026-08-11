@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <android-base/properties.h>
 #include <memory>
 #include <string>
 #define LOG_TAG "VtsRemotelyProvisionableComponentTests"
@@ -561,7 +562,14 @@ TEST(NonParameterizedTests, DefaultKeyMintInstanceHasZeroRkpVmMarkers) {
             countTrailingRkpVmMarkersInCsr(csr, DEFAULT_INSTANCE_NAME, readTrustAnchors());
     ASSERT_TRUE(markerCount) << markerCount.message();
 
-    ASSERT_EQ(*markerCount, 0) << "For KeyMint in TEE, expected 0 RKP VM markers.";
+    // TODO(b/552020713): Handle the desktop case separately. On desktop, the
+    // Trusty VM gets RKP VM markers. These must either be removed, or
+    // accepted on the RKP server side.
+    std::string characteristics = ::android::base::GetProperty("ro.build.characteristics", "");
+    bool isDesktop = (characteristics.find("desktop") != std::string::npos);
+    int expectedMarkers = isDesktop ? 2 : 0;
+    ASSERT_EQ(*markerCount, expectedMarkers)
+            << "For KeyMint in TEE, expected " << expectedMarkers << " RKP VM markers.";
 }
 
 /**
@@ -626,7 +634,15 @@ TEST(NonParameterizedTests, KeyMintInVmHasTrailingRkpVmMarkers) {
             countTrailingRkpVmMarkersInCsr(csr, DEFAULT_INSTANCE_NAME, readTrustAnchors());
     ASSERT_TRUE(markerCount) << markerCount.message();
 
-    ASSERT_GE(*markerCount, 3) << "For KeyMint in VM, expected at least 3 trailing RKP VM markers.";
+    // TODO(b/552020713): Handle the desktop case separately. On desktop, the
+    // Trusty VM boots directly from pvmfw without an intermediate microdroid
+    // kernel. This results in only two RKP VM markers in the chain.
+    std::string characteristics = ::android::base::GetProperty("ro.build.characteristics", "");
+    bool isDesktop = (characteristics.find("desktop") != std::string::npos);
+    int expectedMinMarkers = isDesktop ? 2 : 3;
+    ASSERT_GE(*markerCount, expectedMinMarkers)
+            << "For KeyMint in VM, expected at least " << expectedMinMarkers
+            << " trailing RKP VM markers.";
 }
 
 using GetHardwareInfoTests = VtsRemotelyProvisionedComponentTests;
