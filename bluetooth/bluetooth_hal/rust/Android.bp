@@ -16,15 +16,17 @@
 rust_defaults {
     name: "libbluetooth_hal_rust_defaults",
     edition: "2024",
-    proc_macros: ["libbluetooth_hal_macros"],
+    proc_macros: [
+        "libbluetooth_hal_macros",
+    ],
     rustlibs: [
-        "libnum_enum",
         "libfutures",
         "libthiserror",
         "libtokio",
         "libtokio_stream",
         "liblog_rust",
         "libnix",
+        "libnum_enum",
     ],
 }
 
@@ -45,6 +47,7 @@ rust_test {
     rustlibs: [
         "libmockall",
         "libgoogletest_rust",
+        "libtokio_test",
     ],
     test_suites: ["general-tests"],
     auto_gen_config: true,

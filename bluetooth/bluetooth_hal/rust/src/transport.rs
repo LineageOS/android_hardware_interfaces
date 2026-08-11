@@ -16,7 +16,7 @@
 
 //! Bluetooth HAL Transport Module.
 
-mod backend;
+pub mod backend;
 pub mod hci_packet_rescuer;
 mod uart_h4;
 
