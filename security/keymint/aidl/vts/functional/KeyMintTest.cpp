@@ -4034,16 +4034,6 @@ TEST_P(VerificationOperationsTest, HmacVerificationFailsForCorruptSignature) {
 
 INSTANTIATE_KEYMINT_AIDL_TEST(VerificationOperationsTest);
 
-typedef KeyMintAidlTestBase ExportKeyTest;
-
-/*
- * ExportKeyTest.RsaUnsupportedKeyFormat
- *
- * Verifies that attempting to export RSA keys in PKCS#8 format fails with the correct error.
- */
-// TODO(seleneh) add ExportKey to GenerateKey
-// check result
-
 class ImportKeyTest : public NewKeyGenerationTest {
   public:
     template <TagType tag_type, Tag tag, typename ValueT>
