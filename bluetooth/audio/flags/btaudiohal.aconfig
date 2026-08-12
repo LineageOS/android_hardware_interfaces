@@ -28,3 +28,10 @@ flag {
     description: "Flag to guard the LE Audio LC3 software offload support and general software offload refactoring"
     bug: "523125133"
 }
+
+flag {
+    name: "leaudio_peripheral_capabilities_scenarios"
+    namespace: "bluetooth"
+    description: "Gates the loading and parsing of LE Audio peripheral capabilities and scenarios"
+    bug: "489061427"
+}
