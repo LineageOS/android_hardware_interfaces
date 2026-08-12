@@ -23,15 +23,55 @@
 #include <android/binder_manager.h>
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <memory>
 #include <vector>
 
 namespace aidl::android::hardware::security::sharedsecret::test {
 using ::aidl::android::hardware::security::keymint::ErrorCode;
 using ::std::shared_ptr;
+using ::std::unique_ptr;
 using ::std::vector;
 using Status = ::ndk::ScopedAStatus;
 
-class SharedSecretAidlTest : public ::testing::Test {
+class SharedSecretWrapper {
+  public:
+    virtual ~SharedSecretWrapper() = default;
+    virtual Status getSharedSecretParameters(SharedSecretParameters* params) = 0;
+    virtual Status computeSharedSecret(const vector<SharedSecretParameters>& params,
+                                       vector<uint8_t>* sharingCheck) = 0;
+};
+
+class V1Wrapper : public SharedSecretWrapper {
+  public:
+    V1Wrapper(shared_ptr<ISharedSecret> service) : service_(service) {}
+    Status getSharedSecretParameters(SharedSecretParameters* params) override {
+        return service_->getSharedSecretParameters(params);
+    }
+    Status computeSharedSecret(const vector<SharedSecretParameters>& params,
+                               vector<uint8_t>* sharingCheck) override {
+        return service_->computeSharedSecret(params, sharingCheck);
+    }
+
+  private:
+    shared_ptr<ISharedSecret> service_;
+};
+
+template <class F>
+class final_action {
+  public:
+    explicit final_action(F f) : f_(std::move(f)) {}
+    ~final_action() { f_(); }
+
+  private:
+    F f_;
+};
+
+template <class F>
+inline final_action<F> finally(const F& f) {
+    return final_action<F>(f);
+}
+
+class SharedSecretAidlTestBase : public ::testing::Test {
   public:
     struct GetParamsResult {
         ErrorCode error;
@@ -45,41 +85,46 @@ class SharedSecretAidlTest : public ::testing::Test {
         auto tie() { return std::tie(error, sharing_check); }
     };
 
-    GetParamsResult getSharedSecretParameters(shared_ptr<ISharedSecret>& sharedSecret) {
+    GetParamsResult getSharedSecretParameters(SharedSecretWrapper* wrapper) {
         SharedSecretParameters params;
-        auto error = GetReturnErrorCode(sharedSecret->getSharedSecretParameters(&params));
-        EXPECT_EQ(ErrorCode::OK, error);
-        EXPECT_TRUE(params.seed.size() == 0 || params.seed.size() == 32);
-        EXPECT_TRUE(params.nonce.size() == 32);
+        auto status = wrapper->getSharedSecretParameters(&params);
+        auto error = GetReturnErrorCode(status);
+        if (status.isOk()) {
+            EXPECT_TRUE(params.seed.size() == 0 || params.seed.size() == 32);
+            EXPECT_TRUE(params.nonce.size() == 32);
+        }
 
         GetParamsResult result;
         result.tie() = std::tie(error, params);
         return result;
     }
 
-    vector<SharedSecretParameters> getAllSharedSecretParameters() {
+    vector<SharedSecretParameters> getAllSharedSecretParameters(
+            const vector<unique_ptr<SharedSecretWrapper>>& wrappers) {
         vector<SharedSecretParameters> paramsVec;
-        for (auto& sharedSecret : allSharedSecrets_) {
-            auto result = getSharedSecretParameters(sharedSecret);
+        for (auto& wrapper : wrappers) {
+            auto result = getSharedSecretParameters(wrapper.get());
             EXPECT_EQ(ErrorCode::OK, result.error);
             if (result.error == ErrorCode::OK) paramsVec.push_back(std::move(result.params));
         }
         return paramsVec;
     }
 
-    ComputeResult computeSharedSecret(shared_ptr<ISharedSecret>& sharedSecret,
+    ComputeResult computeSharedSecret(SharedSecretWrapper* wrapper,
                                       const vector<SharedSecretParameters>& params) {
         std::vector<uint8_t> sharingCheck;
-        auto error = GetReturnErrorCode(sharedSecret->computeSharedSecret(params, &sharingCheck));
+        auto error = GetReturnErrorCode(wrapper->computeSharedSecret(params, &sharingCheck));
         ComputeResult result;
         result.tie() = std::tie(error, sharingCheck);
         return result;
     }
 
-    vector<ComputeResult> computeAllSharedSecrets(const vector<SharedSecretParameters>& params) {
+    vector<ComputeResult> computeAllSharedSecrets(
+            const vector<unique_ptr<SharedSecretWrapper>>& wrappers,
+            const vector<SharedSecretParameters>& params) {
         vector<ComputeResult> result;
-        for (auto& sharedSecret : allSharedSecrets_) {
-            result.push_back(computeSharedSecret(sharedSecret, params));
+        for (auto& wrapper : wrappers) {
+            result.push_back(computeSharedSecret(wrapper.get(), params));
         }
         return result;
     }
@@ -130,244 +175,266 @@ class SharedSecretAidlTest : public ::testing::Test {
     void SetUp() override {}
     void TearDown() override {}
 
+    void runGetParametersTest(const vector<unique_ptr<SharedSecretWrapper>>& wrappers) {
+        for (auto& wrapper : wrappers) {
+            auto result1 = getSharedSecretParameters(wrapper.get());
+            EXPECT_EQ(ErrorCode::OK, result1.error);
+            auto result2 = getSharedSecretParameters(wrapper.get());
+            EXPECT_EQ(ErrorCode::OK, result2.error);
+            ASSERT_EQ(result1.params.seed, result2.params.seed)
+                    << "A given shared secret service should always return the same seed.";
+            ASSERT_EQ(result1.params.nonce, result2.params.nonce)
+                    << "A given shared secret service should always return the same nonce until "
+                       "restart.";
+        }
+    }
+
+    void runComputeSharedSecretTest(const vector<unique_ptr<SharedSecretWrapper>>& wrappers) {
+        auto params = getAllSharedSecretParameters(wrappers);
+        ASSERT_EQ(wrappers.size(), params.size())
+                << "One or more shared secret services failed to provide parameters.";
+        auto nonces = copyNonces(params);
+        EXPECT_EQ(wrappers.size(), nonces.size());
+        std::sort(nonces.begin(), nonces.end());
+        nonces.erase(std::unique(nonces.begin(), nonces.end()), nonces.end());
+        EXPECT_EQ(wrappers.size(), nonces.size());
+
+        auto responses = computeAllSharedSecrets(wrappers, params);
+        ASSERT_GT(responses.size(), 0U);
+        verifyResponses(responses[0].sharing_check, responses);
+
+        // Do it a second time.  Should get the same answers.
+        params = getAllSharedSecretParameters(wrappers);
+        ASSERT_EQ(wrappers.size(), params.size())
+                << "One or more shared secret services failed to provide parameters.";
+
+        responses = computeAllSharedSecrets(wrappers, params);
+        ASSERT_GT(responses.size(), 0U);
+        ASSERT_EQ(32U, responses[0].sharing_check.size());
+        verifyResponses(responses[0].sharing_check, responses);
+    }
+
+    void runComputeSharedSecretCorruptNonceTest(
+            const vector<unique_ptr<SharedSecretWrapper>>& wrappers) {
+        auto fixup_hmac = finally([&]() {
+            computeAllSharedSecrets(wrappers, getAllSharedSecretParameters(wrappers));
+        });
+
+        auto params = getAllSharedSecretParameters(wrappers);
+        ASSERT_EQ(wrappers.size(), params.size())
+                << "One or more shared secret services failed to provide parameters.";
+
+        // All should be well in the normal case
+        auto responses = computeAllSharedSecrets(wrappers, params);
+
+        ASSERT_GT(responses.size(), 0U);
+        vector<uint8_t> correct_response = responses[0].sharing_check;
+        verifyResponses(correct_response, responses);
+
+        // Pick a random param, a random byte within the param's nonce, and a random bit within
+        // the byte.  Flip that bit.
+        size_t param_to_tweak = rand() % params.size();
+        uint8_t byte_to_tweak = rand() % sizeof(params[param_to_tweak].nonce);
+        uint8_t bit_to_tweak = rand() % 8;
+        params[param_to_tweak].nonce[byte_to_tweak] ^= (1 << bit_to_tweak);
+
+        responses = computeAllSharedSecrets(wrappers, params);
+        for (size_t i = 0; i < responses.size(); ++i) {
+            if (i == param_to_tweak) {
+                EXPECT_EQ(ErrorCode::INVALID_ARGUMENT, responses[i].error)
+                        << "Shared secret service that provided tweaked param should fail to "
+                           "compute shared secret";
+            } else {
+                EXPECT_EQ(ErrorCode::OK, responses[i].error) << "Others should succeed";
+                EXPECT_NE(correct_response, responses[i].sharing_check)
+                        << "Others should calculate a different shared secret, due to the tweaked "
+                           "nonce.";
+            }
+        }
+    }
+
+    void runComputeSharedSecretShortNonceTest(
+            const vector<unique_ptr<SharedSecretWrapper>>& wrappers) {
+        auto fixup_hmac = finally([&]() {
+            computeAllSharedSecrets(wrappers, getAllSharedSecretParameters(wrappers));
+        });
+
+        auto params = getAllSharedSecretParameters(wrappers);
+        ASSERT_EQ(wrappers.size(), params.size())
+                << "One or more shared secret services failed to provide parameters.";
+
+        // All should be well in the normal case
+        auto responses = computeAllSharedSecrets(wrappers, params);
+
+        ASSERT_GT(responses.size(), 0U);
+        vector<uint8_t> correct_response = responses[0].sharing_check;
+        verifyResponses(correct_response, responses);
+
+        // Pick a random param and shorten that nonce by one.
+        size_t param_to_tweak = rand() % params.size();
+        auto& to_tweak = params[param_to_tweak].nonce;
+        ASSERT_TRUE(to_tweak.size() == 32);
+        to_tweak.resize(31);
+
+        responses = computeAllSharedSecrets(wrappers, params);
+        for (size_t i = 0; i < responses.size(); ++i) {
+            if (i == param_to_tweak) {
+                EXPECT_EQ(ErrorCode::INVALID_ARGUMENT, responses[i].error)
+                        << "Shared secret service that provided tweaked param should fail to "
+                           "compute shared secret";
+            } else {
+                // Other services *may* succeed, or may notice the invalid size for the nonce.
+                // However, if another service completes the computation, it should get the 'wrong'
+                // answer.
+                if (responses[i].error == ErrorCode::OK) {
+                    EXPECT_NE(correct_response, responses[i].sharing_check)
+                            << "Others should calculate a different shared secret, due to the "
+                               "tweaked nonce.";
+                } else {
+                    EXPECT_EQ(ErrorCode::INVALID_ARGUMENT, responses[i].error);
+                }
+            }
+        }
+    }
+
+    void runComputeSharedSecretCorruptSeedTest(
+            const vector<unique_ptr<SharedSecretWrapper>>& wrappers) {
+        auto fixup_hmac = finally([&]() {
+            computeAllSharedSecrets(wrappers, getAllSharedSecretParameters(wrappers));
+        });
+        auto params = getAllSharedSecretParameters(wrappers);
+        ASSERT_EQ(wrappers.size(), params.size())
+                << "One or more shared secret service failed to provide parameters.";
+
+        // All should be well in the normal case
+        auto responses = computeAllSharedSecrets(wrappers, params);
+
+        ASSERT_GT(responses.size(), 0U);
+        vector<uint8_t> correct_response = responses[0].sharing_check;
+        verifyResponses(correct_response, responses);
+
+        // Pick a random param and modify the seed.
+        auto param_to_tweak = rand() % params.size();
+        auto& to_tweak = params[param_to_tweak].seed;
+        ASSERT_TRUE(to_tweak.size() == 32 || to_tweak.size() == 0);
+        if (!to_tweak.size()) {
+            to_tweak.resize(32);  // Contents don't matter; a little randomization is nice.
+        }
+        to_tweak[0]++;
+
+        responses = computeAllSharedSecrets(wrappers, params);
+        for (size_t i = 0; i < responses.size(); ++i) {
+            if (i == param_to_tweak) {
+                EXPECT_EQ(ErrorCode::INVALID_ARGUMENT, responses[i].error)
+                        << "Shared secret service that provided tweaked param should fail to "
+                           "compute shared secret";
+            } else {
+                EXPECT_EQ(ErrorCode::OK, responses[i].error) << "Others should succeed";
+                EXPECT_NE(correct_response, responses[i].sharing_check)
+                        << "Others should calculate a different shared secret, due to the tweaked "
+                           "seed.";
+            }
+        }
+    }
+
+    void runComputeSharedSecretShortSeedTest(
+            const vector<unique_ptr<SharedSecretWrapper>>& wrappers) {
+        auto fixup_hmac = finally([&]() {
+            computeAllSharedSecrets(wrappers, getAllSharedSecretParameters(wrappers));
+        });
+        auto params = getAllSharedSecretParameters(wrappers);
+        ASSERT_EQ(wrappers.size(), params.size())
+                << "One or more shared secret service failed to provide parameters.";
+
+        // All should be well in the normal case
+        auto responses = computeAllSharedSecrets(wrappers, params);
+
+        ASSERT_GT(responses.size(), 0U);
+        vector<uint8_t> correct_response = responses[0].sharing_check;
+        verifyResponses(correct_response, responses);
+
+        // Pick a random param and modify the seed to be of (invalid) length 31.
+        auto param_to_tweak = rand() % params.size();
+        auto& to_tweak = params[param_to_tweak].seed;
+        ASSERT_TRUE(to_tweak.size() == 32 || to_tweak.size() == 0);
+        to_tweak.resize(31);
+
+        responses = computeAllSharedSecrets(wrappers, params);
+        for (size_t i = 0; i < responses.size(); ++i) {
+            if (i == param_to_tweak) {
+                EXPECT_EQ(ErrorCode::INVALID_ARGUMENT, responses[i].error)
+                        << "Shared secret service that provided tweaked param should fail to "
+                           "compute shared secret";
+            } else {
+                // Other services *may* succeed, or may notice the invalid size for the seed.
+                // However, if another service completes the computation, it should get the 'wrong'
+                // answer.
+                if (responses[i].error == ErrorCode::OK) {
+                    EXPECT_NE(correct_response, responses[i].sharing_check)
+                            << "Others should calculate a different shared secret, due to the "
+                               "tweaked seed.";
+                } else {
+                    EXPECT_EQ(ErrorCode::INVALID_ARGUMENT, responses[i].error);
+                }
+            }
+        }
+    }
+
+    static vector<unique_ptr<SharedSecretWrapper>> getV1Wrappers() {
+        vector<unique_ptr<SharedSecretWrapper>> wrappers;
+        for (auto& service : allSharedSecrets_) {
+            wrappers.push_back(std::make_unique<V1Wrapper>(service));
+        }
+        return wrappers;
+    }
+
   private:
     static vector<shared_ptr<ISharedSecret>> allSharedSecrets_;
 };
 
-vector<shared_ptr<ISharedSecret>> SharedSecretAidlTest::allSharedSecrets_;
+vector<shared_ptr<ISharedSecret>> SharedSecretAidlTestBase::allSharedSecrets_;
 
-TEST_F(SharedSecretAidlTest, GetParameters) {
-    auto sharedSecrets = allSharedSecrets();
-    if (sharedSecrets.empty()) {
-        GTEST_SKIP() << "Skipping the test because no shared secret service is found.";
+class SharedSecretAidlTest
+    : public SharedSecretAidlTestBase,
+      public ::testing::WithParamInterface<vector<unique_ptr<SharedSecretWrapper>> (*)()> {
+  protected:
+    vector<unique_ptr<SharedSecretWrapper>> wrappers;
+
+    void SetUp() override {
+        SharedSecretAidlTestBase::SetUp();
+        wrappers = GetParam()();
+        if (wrappers.empty()) {
+            GTEST_SKIP() << "No wrappers available";
+        }
     }
-    for (auto sharedSecret : sharedSecrets) {
-        auto result1 = getSharedSecretParameters(sharedSecret);
-        EXPECT_EQ(ErrorCode::OK, result1.error);
-        auto result2 = getSharedSecretParameters(sharedSecret);
-        EXPECT_EQ(ErrorCode::OK, result2.error);
-        ASSERT_EQ(result1.params.seed, result2.params.seed)
-                << "A given shared secret service should always return the same seed.";
-        ASSERT_EQ(result1.params.nonce, result2.params.nonce)
-                << "A given shared secret service should always return the same nonce until "
-                   "restart.";
-    }
-}
-
-TEST_F(SharedSecretAidlTest, ComputeSharedSecret) {
-    auto sharedSecrets = allSharedSecrets();
-    if (sharedSecrets.empty()) {
-        GTEST_SKIP() << "Skipping the test as no shared secret service is found.";
-    }
-    auto params = getAllSharedSecretParameters();
-    ASSERT_EQ(sharedSecrets.size(), params.size())
-            << "One or more shared secret services failed to provide parameters.";
-    auto nonces = copyNonces(params);
-    EXPECT_EQ(sharedSecrets.size(), nonces.size());
-    std::sort(nonces.begin(), nonces.end());
-    nonces.erase(std::unique(nonces.begin(), nonces.end()), nonces.end());
-    EXPECT_EQ(sharedSecrets.size(), nonces.size());
-
-    auto responses = computeAllSharedSecrets(params);
-    ASSERT_GT(responses.size(), 0U);
-    verifyResponses(responses[0].sharing_check, responses);
-
-    // Do it a second time.  Should get the same answers.
-    params = getAllSharedSecretParameters();
-    ASSERT_EQ(sharedSecrets.size(), params.size())
-            << "One or more shared secret services failed to provide parameters.";
-
-    responses = computeAllSharedSecrets(params);
-    ASSERT_GT(responses.size(), 0U);
-    ASSERT_EQ(32U, responses[0].sharing_check.size());
-    verifyResponses(responses[0].sharing_check, responses);
-}
-
-template <class F>
-class final_action {
-  public:
-    explicit final_action(F f) : f_(std::move(f)) {}
-    ~final_action() { f_(); }
-
-  private:
-    F f_;
 };
 
-template <class F>
-inline final_action<F> finally(const F& f) {
-    return final_action<F>(f);
+TEST_P(SharedSecretAidlTest, GetParameters) {
+    runGetParametersTest(wrappers);
 }
 
-TEST_F(SharedSecretAidlTest, ComputeSharedSecretCorruptNonce) {
-    auto sharedSecrets = allSharedSecrets();
-    if (sharedSecrets.empty()) {
-        GTEST_SKIP() << "Skipping the test as no shared secret service is found.";
-    }
-    auto fixup_hmac = finally([&]() { computeAllSharedSecrets(getAllSharedSecretParameters()); });
-
-    auto params = getAllSharedSecretParameters();
-    ASSERT_EQ(sharedSecrets.size(), params.size())
-            << "One or more shared secret services failed to provide parameters.";
-
-    // All should be well in the normal case
-    auto responses = computeAllSharedSecrets(params);
-
-    ASSERT_GT(responses.size(), 0U);
-    vector<uint8_t> correct_response = responses[0].sharing_check;
-    verifyResponses(correct_response, responses);
-
-    // Pick a random param, a random byte within the param's nonce, and a random bit within
-    // the byte.  Flip that bit.
-    size_t param_to_tweak = rand() % params.size();
-    uint8_t byte_to_tweak = rand() % sizeof(params[param_to_tweak].nonce);
-    uint8_t bit_to_tweak = rand() % 8;
-    params[param_to_tweak].nonce[byte_to_tweak] ^= (1 << bit_to_tweak);
-
-    responses = computeAllSharedSecrets(params);
-    for (size_t i = 0; i < responses.size(); ++i) {
-        if (i == param_to_tweak) {
-            EXPECT_EQ(ErrorCode::INVALID_ARGUMENT, responses[i].error)
-                    << "Shared secret service that provided tweaked param should fail to compute "
-                       "shared secret";
-        } else {
-            EXPECT_EQ(ErrorCode::OK, responses[i].error) << "Others should succeed";
-            EXPECT_NE(correct_response, responses[i].sharing_check)
-                    << "Others should calculate a different shared secret, due to the tweaked "
-                       "nonce.";
-        }
-    }
+TEST_P(SharedSecretAidlTest, ComputeSharedSecret) {
+    runComputeSharedSecretTest(wrappers);
 }
 
-TEST_F(SharedSecretAidlTest, ComputeSharedSecretShortNonce) {
-    auto sharedSecrets = allSharedSecrets();
-    if (sharedSecrets.empty()) {
-        GTEST_SKIP() << "Skipping the test as no shared secret service is found.";
-    }
-    auto fixup_hmac = finally([&]() { computeAllSharedSecrets(getAllSharedSecretParameters()); });
-
-    auto params = getAllSharedSecretParameters();
-    ASSERT_EQ(sharedSecrets.size(), params.size())
-            << "One or more shared secret services failed to provide parameters.";
-
-    // All should be well in the normal case
-    auto responses = computeAllSharedSecrets(params);
-
-    ASSERT_GT(responses.size(), 0U);
-    vector<uint8_t> correct_response = responses[0].sharing_check;
-    verifyResponses(correct_response, responses);
-
-    // Pick a random param and shorten that nonce by one.
-    size_t param_to_tweak = rand() % params.size();
-    auto& to_tweak = params[param_to_tweak].nonce;
-    ASSERT_TRUE(to_tweak.size() == 32);
-    to_tweak.resize(31);
-
-    responses = computeAllSharedSecrets(params);
-    for (size_t i = 0; i < responses.size(); ++i) {
-        if (i == param_to_tweak) {
-            EXPECT_EQ(ErrorCode::INVALID_ARGUMENT, responses[i].error)
-                    << "Shared secret service that provided tweaked param should fail to compute "
-                       "shared secret";
-        } else {
-            // Other services *may* succeed, or may notice the invalid size for the nonce.
-            // However, if another service completes the computation, it should get the 'wrong'
-            // answer.
-            if (responses[i].error == ErrorCode::OK) {
-                EXPECT_NE(correct_response, responses[i].sharing_check)
-                        << "Others should calculate a different shared secret, due to the tweaked "
-                           "nonce.";
-            } else {
-                EXPECT_EQ(ErrorCode::INVALID_ARGUMENT, responses[i].error);
-            }
-        }
-    }
+TEST_P(SharedSecretAidlTest, ComputeSharedSecretCorruptNonce) {
+    runComputeSharedSecretCorruptNonceTest(wrappers);
 }
 
-TEST_F(SharedSecretAidlTest, ComputeSharedSecretCorruptSeed) {
-    auto sharedSecrets = allSharedSecrets();
-    if (sharedSecrets.empty()) {
-        GTEST_SKIP() << "Skipping the test as no shared secret service is found.";
-    }
-    auto fixup_hmac = finally([&]() { computeAllSharedSecrets(getAllSharedSecretParameters()); });
-    auto params = getAllSharedSecretParameters();
-    ASSERT_EQ(sharedSecrets.size(), params.size())
-            << "One or more shared secret service failed to provide parameters.";
-
-    // All should be well in the normal case
-    auto responses = computeAllSharedSecrets(params);
-
-    ASSERT_GT(responses.size(), 0U);
-    vector<uint8_t> correct_response = responses[0].sharing_check;
-    verifyResponses(correct_response, responses);
-
-    // Pick a random param and modify the seed.  We just increase the seed length by 1.  It doesn't
-    // matter what value is in the additional byte; it changes the seed regardless.
-    auto param_to_tweak = rand() % params.size();
-    auto& to_tweak = params[param_to_tweak].seed;
-    ASSERT_TRUE(to_tweak.size() == 32 || to_tweak.size() == 0);
-    if (!to_tweak.size()) {
-        to_tweak.resize(32);  // Contents don't matter; a little randomization is nice.
-    }
-    to_tweak[0]++;
-
-    responses = computeAllSharedSecrets(params);
-    for (size_t i = 0; i < responses.size(); ++i) {
-        if (i == param_to_tweak) {
-            EXPECT_EQ(ErrorCode::INVALID_ARGUMENT, responses[i].error)
-                    << "Shared secret service that provided tweaked param should fail to compute "
-                       "shared secret";
-        } else {
-            EXPECT_EQ(ErrorCode::OK, responses[i].error) << "Others should succeed";
-            EXPECT_NE(correct_response, responses[i].sharing_check)
-                    << "Others should calculate a different shared secret, due to the tweaked "
-                       "nonce.";
-        }
-    }
+TEST_P(SharedSecretAidlTest, ComputeSharedSecretShortNonce) {
+    runComputeSharedSecretShortNonceTest(wrappers);
 }
 
-TEST_F(SharedSecretAidlTest, ComputeSharedSecretShortSeed) {
-    auto sharedSecrets = allSharedSecrets();
-    if (sharedSecrets.empty()) {
-        GTEST_SKIP() << "Skipping the test as no shared secret service is found.";
-    }
-    auto fixup_hmac = finally([&]() { computeAllSharedSecrets(getAllSharedSecretParameters()); });
-    auto params = getAllSharedSecretParameters();
-    ASSERT_EQ(sharedSecrets.size(), params.size())
-            << "One or more shared secret service failed to provide parameters.";
-
-    // All should be well in the normal case
-    auto responses = computeAllSharedSecrets(params);
-
-    ASSERT_GT(responses.size(), 0U);
-    vector<uint8_t> correct_response = responses[0].sharing_check;
-    verifyResponses(correct_response, responses);
-
-    // Pick a random param and modify the seed to be of (invalid) length 31.
-    auto param_to_tweak = rand() % params.size();
-    auto& to_tweak = params[param_to_tweak].seed;
-    ASSERT_TRUE(to_tweak.size() == 32 || to_tweak.size() == 0);
-    to_tweak.resize(31);
-
-    responses = computeAllSharedSecrets(params);
-    for (size_t i = 0; i < responses.size(); ++i) {
-        if (i == param_to_tweak) {
-            EXPECT_EQ(ErrorCode::INVALID_ARGUMENT, responses[i].error)
-                    << "Shared secret service that provided tweaked param should fail to compute "
-                       "shared secret";
-        } else {
-            // Other services *may* succeed, or may notice the invalid size for the seed.
-            // However, if another service completes the computation, it should get the 'wrong'
-            // answer.
-            if (responses[i].error == ErrorCode::OK) {
-                EXPECT_NE(correct_response, responses[i].sharing_check)
-                        << "Others should calculate a different shared secret, due to the tweaked "
-                           "seed.";
-            } else {
-                EXPECT_EQ(ErrorCode::INVALID_ARGUMENT, responses[i].error);
-            }
-        }
-    }
+TEST_P(SharedSecretAidlTest, ComputeSharedSecretCorruptSeed) {
+    runComputeSharedSecretCorruptSeedTest(wrappers);
 }
+
+TEST_P(SharedSecretAidlTest, ComputeSharedSecretShortSeed) {
+    runComputeSharedSecretShortSeedTest(wrappers);
+}
+
+INSTANTIATE_TEST_SUITE_P(V1, SharedSecretAidlTest,
+                         ::testing::Values(SharedSecretAidlTestBase::getV1Wrappers));
 
 }  // namespace aidl::android::hardware::security::sharedsecret::test
 
