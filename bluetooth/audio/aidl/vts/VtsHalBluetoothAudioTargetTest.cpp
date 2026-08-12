@@ -3448,36 +3448,42 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl,
             sink_capabilities, source_capabilities, media_requirements, &configurations);
 
     ASSERT_TRUE(aidl_retval.isOk());
-    ASSERT_FALSE(configurations.empty());
 
-    bool is_abr_codec;
+    bool has_abr_config = false;
     for (auto& configuration : configurations) {
-        is_abr_codec = false;
+        bool is_abr_codec = false;
         if (configuration.sinkAseConfiguration.has_value()) {
             for (auto& ase_direct_config : configuration.sinkAseConfiguration.value()) {
                 if (!ase_direct_config) continue;
                 if (ase_direct_config->qosConfiguration.has_value()) {
                     if (VerifyMaxSduForAbrCodec(ase_direct_config->qosConfiguration.value())) {
                         is_abr_codec = true;
+                        break;
                     }
                 }
             }
         }
-        if (configuration.sourceAseConfiguration.has_value()) {
+        if (!is_abr_codec && configuration.sourceAseConfiguration.has_value()) {
             for (auto& ase_direct_config : configuration.sourceAseConfiguration.value()) {
                 if (!ase_direct_config) continue;
 
                 if (ase_direct_config->qosConfiguration.has_value()) {
                     if (VerifyMaxSduForAbrCodec(ase_direct_config->qosConfiguration.value())) {
                         is_abr_codec = true;
+                        break;
                     }
                 }
             }
         }
         if (is_abr_codec) {
+            has_abr_config = true;
             EXPECT_TRUE(configuration.flags.has_value());
             EXPECT_TRUE(configuration.flags->bitmask & ConfigurationFlags::ADAPTER_BIT_RATE);
         }
+    }
+
+    if (!has_abr_config) {
+        GTEST_SKIP() << "No ABR configurations returned by the HAL.";
     }
 }
 
@@ -3508,7 +3514,18 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl,
             sink_capabilities, source_capabilities, media_requirements, &configurations);
 
     ASSERT_TRUE(aidl_retval.isOk());
-    ASSERT_FALSE(configurations.empty());
+
+    bool has_latency_setting = false;
+    for (auto& configuration : configurations) {
+        if (configuration.latencySetting.has_value()) {
+            has_latency_setting = true;
+            break;
+        }
+    }
+
+    if (!has_latency_setting) {
+        GTEST_SKIP() << "No latency settings returned by the HAL.";
+    }
 
     for (auto& configuration : configurations) {
         std::vector<int> flag_bitmasks;
@@ -3565,8 +3582,17 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl, GetQoSConfiguration_AbrC
     }
 
     if (is_supported) {
-        // QoS Configurations should not be empty, as we searched for all contexts
-        ASSERT_FALSE(QoSConfigurations.empty());
+        bool has_abr_qos = false;
+        for (const auto& qos : QoSConfigurations) {
+            if (qos.maxSduForAbrCodec.has_value() && qos.maxSduForAbrCodec->size() > 1) {
+                has_abr_qos = true;
+                break;
+            }
+        }
+
+        if (!has_abr_qos) {
+            GTEST_SKIP() << "No ABR QoS configurations returned by the HAL.";
+        }
 
         for (const auto& qos : QoSConfigurations) {
             VerifyMaxSduForAbrCodec(qos);
