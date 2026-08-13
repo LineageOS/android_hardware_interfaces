@@ -4425,6 +4425,30 @@ TEST_P(ImportKeyTest, EcdsaAttestMultiPurposeFail) {
 }
 
 /*
+ * ImportKeyTest.Curve25519RandomRawEmptyPurposeSuccess
+ *
+ * Verifies that importing 32 arbitrary bytes with CURVE_25519 but no key purpose succeeds in RAW
+ * format.
+ *
+ * The KeyMint reference implementation internally treats these bytes as an Ed25519 key, but this
+ * behaviour is not mandated by the specification. There would be no value in mandating (and
+ * testing) this behaviour since keys without a purpose can't be used for any operations.
+ */
+TEST_P(ImportKeyTest, Curve25519RandomRawEmptyPurposeSuccess) {
+    if (!Curve25519Supported()) {
+        GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
+    }
+
+    // 32 arbitrary bytes
+    string random_key_material = "abcdefghijklmnopqrstuvwxyz012345";
+    ASSERT_EQ(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
+                                               .EcdsaKey(EcCurve::CURVE_25519)
+                                               .Digest(Digest::NONE)
+                                               .SetDefaultValidity(),
+                                       KeyFormat::RAW, random_key_material));
+}
+
+/*
  * ImportKeyTest.Ed25519RawSuccess
  *
  * Verifies that importing and using a raw Ed25519 private key works correctly.
@@ -4551,18 +4575,43 @@ TEST_P(ImportKeyTest, Ed25519PurposeMismatch) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
-    // Can't have both SIGN and ATTEST_KEY
+    // Can't have both SIGN (added by `EcdsaSigningKey`) and ATTEST_KEY. Check both formats.
     ASSERT_NE(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
                                                .EcdsaSigningKey(EcCurve::CURVE_25519)
                                                .Authorization(TAG_PURPOSE, KeyPurpose::ATTEST_KEY)
                                                .Digest(Digest::NONE)
                                                .SetDefaultValidity(),
                                        KeyFormat::RAW, ed25519_key));
-    // AGREE_KEY is for X25519 (but can only tell the difference if the import key is in
-    // PKCS#8 format and so includes an OID).
     ASSERT_NE(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
-                                               .EcdsaKey(EcCurve::CURVE_25519)
+                                               .EcdsaSigningKey(EcCurve::CURVE_25519)
+                                               .Authorization(TAG_PURPOSE, KeyPurpose::ATTEST_KEY)
+                                               .Digest(Digest::NONE)
+                                               .SetDefaultValidity(),
+                                       KeyFormat::PKCS8, ed25519_pkcs8_key));
+
+    // Can't have AGREE_KEY anywhere in the authorization set. Check only PKCS#8 format (RAW doesn't
+    // include an OID, so KeyMint can't distinguish between Ed25519 and X25519 and therefore
+    // treats the key as Ed25519).
+    ASSERT_NE(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
+                                               .EcdsaSigningKey(EcCurve::CURVE_25519)
                                                .Authorization(TAG_PURPOSE, KeyPurpose::AGREE_KEY)
+                                               .Digest(Digest::NONE)
+                                               .SetDefaultValidity(),
+                                       KeyFormat::PKCS8, ed25519_pkcs8_key));
+}
+
+/*
+ * ImportKeyTest.Ed25519EmptyPurposeSuccess
+ *
+ * Verifies that importing an Ed25519 key in PKCS#8 format without specifying a purpose succeeds.
+ */
+TEST_P(ImportKeyTest, Ed25519EmptyPurposeSuccess) {
+    if (!Curve25519Supported()) {
+        GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
+    }
+
+    ASSERT_EQ(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
+                                               .EcdsaKey(EcCurve::CURVE_25519)
                                                .Digest(Digest::NONE)
                                                .SetDefaultValidity(),
                                        KeyFormat::PKCS8, ed25519_pkcs8_key));
@@ -4662,13 +4711,42 @@ TEST_P(ImportKeyTest, X25519PurposeMismatch) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
+    // Can't have ATTEST_KEY alongside any other purpose. Check both formats.
     ASSERT_NE(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
                                                .EcdsaKey(EcCurve::CURVE_25519)
+                                               .Authorization(TAG_PURPOSE, KeyPurpose::AGREE_KEY)
+                                               .Authorization(TAG_PURPOSE, KeyPurpose::ATTEST_KEY)
+                                               .SetDefaultValidity(),
+                                       KeyFormat::RAW, x25519_key));
+    ASSERT_NE(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
+                                               .EcdsaKey(EcCurve::CURVE_25519)
+                                               .Authorization(TAG_PURPOSE, KeyPurpose::AGREE_KEY)
                                                .Authorization(TAG_PURPOSE, KeyPurpose::ATTEST_KEY)
                                                .SetDefaultValidity(),
                                        KeyFormat::PKCS8, x25519_pkcs8_key));
+
+    // Must have AGREE_KEY (here, `EcdsaSigningKey` adds SIGN). Check only PKCS#8 format (RAW
+    // doesn't include an OID, so KeyMint can't distinguish between Ed25519 and X25519 and therefore
+    // treats the key as Ed25519 even without the SIGN purpose).
     ASSERT_NE(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
                                                .EcdsaSigningKey(EcCurve::CURVE_25519)
+                                               .SetDefaultValidity(),
+                                       KeyFormat::PKCS8, x25519_pkcs8_key));
+}
+
+/*
+ * ImportKeyTest.X25519EmptyPurposeSuccess
+ *
+ * Verifies that importing an X25519 key in PKCS#8 format without specifying a purpose succeeds.
+ */
+TEST_P(ImportKeyTest, X25519EmptyPurposeSuccess) {
+    if (!Curve25519Supported()) {
+        GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
+    }
+
+    // PKCS8 format
+    ASSERT_EQ(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
+                                               .EcdsaKey(EcCurve::CURVE_25519)
                                                .SetDefaultValidity(),
                                        KeyFormat::PKCS8, x25519_pkcs8_key));
 }
