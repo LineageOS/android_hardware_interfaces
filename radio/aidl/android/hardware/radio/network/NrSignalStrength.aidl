@@ -76,10 +76,13 @@ parcelable NrSignalStrength {
      */
     byte[] csiCqiReport;
     /**
-     * Timing advance in micro seconds for a one way trip from cell to device. Approximate distance
-     * is calculated using 300m/us * timingAdvance. Range: 0 to 1282 inclusive.
+     * Timing advance for a one way trip from cell to device.
+     * Note: This value represents the raw 3GPP TS 38.213 Section 4.2 Timing Advance
+     * command index (T_A), not physical microseconds.
+     *
+     * Range: 0 to 3846 (raw index).
      * RadioConst:VALUE_UNAVAILABLE denotes invalid/unreported value.
-     * Reference: 3GPP 36.213 section 4.2.3
+     * Reference: 3GPP TS 38.213 section 4.2
      */
     int timingAdvance = RadioConst.VALUE_UNAVAILABLE;
 }
