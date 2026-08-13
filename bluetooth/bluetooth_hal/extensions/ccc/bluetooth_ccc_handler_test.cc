@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cstring>
 /*
  * Copyright 2025 The Android Open Source Project
  *
@@ -16,6 +18,7 @@
 
 #include "bluetooth_hal/extensions/ccc/bluetooth_ccc_handler.h"
 
+#include <fcntl.h>
 #include <chrono>
 #include <cstdint>
 #include <future>
@@ -427,9 +430,9 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringHighToggleCount) {
     auto timesync_event = CreateTimesyncEvent(address_, 10);  // toggle count = 10
 
     // One additional system wrapper invoke for Enabling BT
-    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(1);
+    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(10);
     EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(10);
-    EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(1);
+    EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(10);
     EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(1);
     EXPECT_CALL(*mock_callback, OnRegistered(true)).Times(1);
     EXPECT_CALL(*mock_callback, OnEventGenerated(_, address_, _, _, _)).Times(1);
@@ -500,6 +503,46 @@ TEST_F(BluetoothCccHandlerTest, RegisterLmpEventsNoDeadlockWithCallback) {
             << "Deadlock detected in client thread!";
 
     EXPECT_TRUE(future_1.get());
+}
+
+TEST_F(BluetoothCccHandlerTest, HandleMonitoringTimeSyncEventMultipleToggleCount) {
+    std::vector<CccLmpEventId> lmp_ids = {CccLmpEventId::kConnectInd};
+    auto mock_callback = std::make_shared<MockCallbackVerifier>();
+    auto timesync_event = CreateTimesyncEvent(address_, 3);
+
+    EXPECT_CALL(mock_system_call_wrapper_,
+                Open(testing::StrEq("/proc/bluetooth/timesync"), O_RDONLY))
+            .Times(3)
+            .WillRepeatedly(Return(1));
+
+    int call_count = 0;
+    EXPECT_CALL(mock_system_call_wrapper_, Read(1, _, _))
+            .Times(3)
+            .WillRepeatedly(Invoke([&call_count](int, void* buf, size_t count) {
+                call_count++;
+                std::string val = std::to_string(call_count * 10000);  // "10000", "20000", "30000"
+                size_t bytes_to_copy = std::min(count, val.size());
+                std::memcpy(buf, val.c_str(), bytes_to_copy);
+                return static_cast<int>(bytes_to_copy);
+            }));
+
+    EXPECT_CALL(mock_system_call_wrapper_, Close(1)).Times(3);
+
+    EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(1);
+    EXPECT_CALL(*mock_callback, OnRegistered(true)).Times(1);
+
+    // Final read: 30000. Offset: 0x1234 (4660).
+    // expected system_time = 30000 - 4660 = 25340.
+    EXPECT_CALL(*mock_callback, OnEventGenerated(testing::Field(&CccTimestamp::system_time, 25340),
+                                                 address_, _, _, _))
+            .Times(1);
+
+    EnableBluetooth();
+    EXPECT_TRUE(ccc_handler_->RegisterForLmpEvents(
+            std::make_unique<MockBluetoothCccHandlerCallback>(address_, lmp_ids, mock_callback)));
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+
+    ccc_handler_->OnPacketCallback(timesync_event);
 }
 
 }  // namespace
