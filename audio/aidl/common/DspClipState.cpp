@@ -49,8 +49,8 @@ int64_t DspClipState::eraseAllNext() {
     return sourceTrimmed;
 }
 
-int64_t DspClipState::processCurrentClip(int64_t* framesToProcess, bool fromFront) {
-    Clip& clip = mClips[0];
+int64_t DspClipState::processClip(Clip& clip, int64_t* framesToProcess, bool fromFront) {
+    const int64_t initialFramesToProcess = *framesToProcess;
     int64_t sourceProcessed = 0;
     while (!clip.chunks.empty() &&
            (*framesToProcess > 0 ||
@@ -81,7 +81,67 @@ int64_t DspClipState::processCurrentClip(int64_t* framesToProcess, bool fromFron
             }
         }
     }
+    if (fromFront) {
+        if (clip.delayFramesLeft > 0) {
+            const int64_t framesConsumed = initialFramesToProcess - *framesToProcess;
+            clip.delayFramesLeft =
+                    std::max(static_cast<int64_t>(0), clip.delayFramesLeft - framesConsumed);
+        }
+        // Clamp paddingFrames if consuming from the front cuts into the end padding.
+        clip.paddingFrames = std::min(clip.paddingFrames, clip.framesLeft);
+    } else {
+        if (clip.paddingFrames > 0) {
+            const int64_t framesTrimmed = initialFramesToProcess - *framesToProcess;
+            clip.paddingFrames =
+                    std::max(static_cast<int64_t>(0), clip.paddingFrames - framesTrimmed);
+        }
+        // Clamp delayFramesLeft if aggressive backward trimming cuts into the initial delay.
+        clip.delayFramesLeft = std::min(clip.delayFramesLeft, clip.framesLeft);
+    }
     return sourceProcessed;
+}
+
+int64_t DspClipState::consumeCurrent(int64_t* frames) {
+    if (mClips.empty()) return kError;
+    return processClip(mClips.front(), frames, true /*fromFront*/);
+}
+
+int64_t DspClipState::removeCurrent() {
+    if (!empty()) {
+        int64_t sourceLeft = 0;
+        for (const auto& chunk : mClips.front().chunks) {
+            sourceLeft += chunk.sourceCount;
+        }
+        mClips.erase(mClips.begin());
+        return sourceLeft;
+    }
+    return 0;
+}
+
+int64_t DspClipState::trimClipFrames(Clip& clip, int64_t targetRemainingFrames) {
+    if (clip.framesLeft <= targetRemainingFrames) return 0;
+    int64_t framesToTrim = clip.framesLeft - targetRemainingFrames;
+    return processClip(clip, &framesToTrim, false /*fromFront*/);
+}
+
+int64_t DspClipState::trimCurrentFrames(int64_t targetRemainingFrames) {
+    if (mClips.empty()) return kError;
+    return trimClipFrames(mClips.front(), targetRemainingFrames);
+}
+
+int64_t DspClipState::trimLastFrames(int64_t targetRemainingFrames) {
+    if (mClips.empty()) return kError;
+    return trimClipFrames(mClips.back(), targetRemainingFrames);
+}
+
+void DspClipState::setLastMetadata(int64_t delay, int64_t padding) {
+    if (!mClips.empty()) {
+        auto& clip = mClips.back();
+        const int64_t consumedDelay = clip.delayFrames - clip.delayFramesLeft;
+        clip.delayFramesLeft = std::max(static_cast<int64_t>(0), delay - consumedDelay);
+        clip.delayFrames = delay;
+        clip.paddingFrames = padding;
+    }
 }
 
 std::string DspClipState::log() const {

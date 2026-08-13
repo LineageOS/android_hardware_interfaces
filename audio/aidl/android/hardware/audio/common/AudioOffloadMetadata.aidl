@@ -30,13 +30,13 @@ parcelable AudioOffloadMetadata {
     /** Average bit rate in bits per second. */
     int averageBitRatePerSecond;
     /**
-     * Number of frames to be ignored at the beginning of the stream.
+     * Number of frames to be ignored at the beginning of the clip.
      * The value must be non-negative. A value of 0 indicates no delay
      * has to be applied.
      */
     int delayFrames;
     /**
-     * Number of frames to be ignored at the end of the stream.
+     * Number of frames to be ignored at the end of the clip.
      * The value must be non-negative. A value of 0 indicates no padding
      * has to be applied.
      */
