@@ -255,6 +255,7 @@ func (g *vintfCompatibilityMatrixRule) GenerateAndroidBuildActions(ctx android.M
 		},
 	})
 
+	ctx.SetOutputFiles(android.Paths{g.genFile}, ".matrix_file")
 	ctx.InstallFile(android.PathForModuleInstall(ctx, "etc", relpath), outputFilename, g.genFile)
 }
 
