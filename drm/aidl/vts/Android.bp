@@ -82,3 +82,30 @@ cc_test {
         "dts",
     ],
 }
+
+cc_test {
+    name: "VtsAidlDrmDecryptChannelTargetTest",
+    test_config: "VtsAidlDrmDecryptChannelTargetTest.xml",
+    defaults: [
+        "android.hardware.drm-media_drm-ndk-v3-defaults",
+        "VtsHalTargetTestDefaults",
+        "use_libaidlvintf_gtest_helper_static",
+    ],
+    srcs: [
+        "VtsAidlDrmDecryptChannelTargetTest.cpp",
+    ],
+    shared_libs: [
+        "libbinder_ndk",
+        "liblog",
+    ],
+    static_libs: [
+        "android.hardware.drm.common-V1-ndk",
+        "android.hardware.common-V2-ndk",
+        "libgmock_ndk",
+    ],
+    test_suites: [
+        "general-tests",
+        "vts",
+        "device-tests",
+    ],
+}

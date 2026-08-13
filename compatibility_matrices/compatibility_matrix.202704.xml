@@ -220,9 +220,13 @@
     </hal>
     <hal format="aidl" updatable-via-apex="true">
         <name>android.hardware.drm</name>
-        <version>1-2</version>
+        <version>1-3</version>
         <interface>
             <name>IDrmFactory</name>
+            <regex-instance>.*</regex-instance>
+        </interface>
+        <interface>
+            <name>IDecryptFactory</name>
             <regex-instance>.*</regex-instance>
         </interface>
     </hal>
