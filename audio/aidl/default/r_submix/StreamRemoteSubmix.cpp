@@ -15,6 +15,7 @@
  */
 
 #define LOG_TAG "AHAL_StreamRemoteSubmix"
+#include <cmath>
 #include <vector>
 
 #include <Log.h>
@@ -46,7 +47,10 @@ StreamRemoteSubmix::StreamRemoteSubmix(StreamContext* context, const Metadata& m
                     .channelLayout = context->getChannelLayout(),
                     .frameSize = context->getFrameSize(),
                     .frameCount = context->getBufferSizeInFrames()},
-      mIoAttemptSleepUs(getDurationInUsForFrameCount(r_submix::kReadAttemptSleepFrames)),
+      mIoAttemptSleepUs(getDurationInUsForFrameCount(
+              std::max(size_t{1},
+                       static_cast<size_t>(std::lround(mStreamConfig.frameCount *
+                                                       r_submix::kIoAttemptSleepBufferFraction))))),
       mStreamReleased(false) {}
 
 StreamRemoteSubmix::~StreamRemoteSubmix() {

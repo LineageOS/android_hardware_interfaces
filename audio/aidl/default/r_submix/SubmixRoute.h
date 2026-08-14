@@ -42,13 +42,13 @@ static constexpr int kDefaultPipePeriodSizeFrames = 1024;
 // NOTE: This value will be rounded up to the nearest power of 2 by MonoPipe.
 static constexpr int kDefaultPipeSizeInFrames =
         kDefaultPipePeriodSizeFrames * kDefaultPipePeriodCount;
-// The duration of kMaxReadFailureAttempts * kReadAttemptSleepUs must be strictly inferior to the
-// duration of a record buffer (kDefaultPipePeriodSizeFrames) at the current record sample rate (of
-// the device, not of the recording itself). Here we have: 3 * 240 = 720 < 1024 frames
+// The duration of kMaxReadFailureAttempts * mIoAttemptSleepUs must be strictly inferior to the
+// duration of a buffer at the current stream sample rate.
 static constexpr int kMaxReadFailureAttempts = 3;
-static constexpr int kReadAttemptSleepFrames = 240;
-static_assert(kMaxReadFailureAttempts * kReadAttemptSleepFrames * 7 <
-                      kDefaultPipePeriodSizeFrames * 5,
+static constexpr double kIoAttemptSleepBufferFraction = 240.0 / kDefaultPipePeriodSizeFrames;
+static_assert(kIoAttemptSleepBufferFraction > 0 && kIoAttemptSleepBufferFraction < 1,
+              "Sleep buffer fraction must be within (0, 1)");
+static_assert(kMaxReadFailureAttempts * kIoAttemptSleepBufferFraction * 7 < 5,
               "Duration of attempts * sleep must be significantly less than the period size");
 
 // Maximum duration in milliseconds to wait for available space in the MonoPipe when writing
