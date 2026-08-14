@@ -61,7 +61,7 @@ using ::bluetooth_hal::hci::HciPacketType;
 using ::bluetooth_hal::hci::HciRouter;
 
 constexpr char kDevinfoNodePath[] = "/proc/device-tree/chosen/config/bt_addr";
-constexpr char kRandGenBdaddrPath[] = "/mnt/vendor/persist/bluetooth/bdaddr.txt";
+constexpr char kRandomBdaddrPathProp[] = "vendor.bluetooth.random_addr_path";
 constexpr char kEvbDefaultBdaddrProp[] = "ro.vendor.bluetooth.evb_bdaddr";
 constexpr uint16_t kHciVscWriteBdAddress = 0xfc01;
 constexpr uint16_t kHciVscWriteBdAddressLength = 0x0A;
@@ -237,14 +237,21 @@ std::optional<BluetoothAddress> ChipProvisioner::ProvisionBluetoothAddress() {
     LOG(INFO) << __func__;
     std::string bdaddr_str;
     std::ifstream devinfo(kDevinfoNodePath);
-    std::ifstream randgen(kRandGenBdaddrPath);
     BluetoothAddress bluetooth_address;
 
     if (devinfo.is_open()) {
         std::getline(devinfo, bdaddr_str);
-    } else if (randgen.is_open()) {
-        std::getline(randgen, bdaddr_str);
     } else {
+        std::string random_addr_path = GetProperty(kRandomBdaddrPathProp, "");
+        if (!random_addr_path.empty()) {
+            std::ifstream randgen(random_addr_path);
+            if (randgen.is_open()) {
+                std::getline(randgen, bdaddr_str);
+            }
+        }
+    }
+
+    if (bdaddr_str.empty()) {
         bdaddr_str = GetProperty(kEvbDefaultBdaddrProp, "");
     }
 
