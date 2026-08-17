@@ -15,7 +15,9 @@
  */
 
 #include <unistd.h>
+#include <chrono>
 #include <cstdlib>
+#include <memory>
 #include <string>
 
 #include <android/binder_manager.h>
@@ -28,6 +30,11 @@
 #include "drm_hal_benchmark_utils.h"
 
 std::unique_ptr<DrmHalVTSVendorModule_V1::ContentConfiguration> gContentConfig;
+std::unique_ptr<DrmBenchmarkWrapper> gDrmBenchmark;
+
+static void settings(benchmark::internal::Benchmark* benchmark) {
+    benchmark->Unit(benchmark::kMillisecond);
+}
 
 static bool WaitForServiceShutdown(benchmark::State& state, const char* drmInstance) {
     // Wait for HAL to shut down.
@@ -79,8 +86,10 @@ static void BM_ColdStart_GetKeyRequest(benchmark::State& state, SecurityLevel se
         return;
     }
 
+    std::vector<double> latencies_us;
+    latencies_us.reserve(state.max_iterations);
+
     for (auto _ : state) {
-        state.PauseTiming();
         if (!WaitForServiceShutdown(state, drmInstance)) {
             return;
         }
@@ -102,62 +111,80 @@ static void BM_ColdStart_GetKeyRequest(benchmark::State& state, SecurityLevel se
 
             // The first key request triggers the heavy initialization cost of the HAL.
             KeyRequest result;
-            // Resume timing to measure cold getKeyRequest.
-            state.ResumeTiming();
+            auto start = std::chrono::high_resolution_clock::now();
             auto ret = plugin->getKeyRequest(
                     sessionId, gContentConfig->initData, gContentConfig->mimeType,
                     KeyType::STREAMING,
                     DrmBenchmarkWrapper::toAidlKeyedVector(gContentConfig->optionalParameters),
                     &result);
+            auto end = std::chrono::high_resolution_clock::now();
 
             if (!ret.isOk()) {
                 state.SkipWithError("Failed to getKeyRequest");
                 break;
             }
-            state.PauseTiming();
             plugin->closeSession(sessionId);
+            std::chrono::duration<double, std::micro> elapsed_us = end - start;
+            latencies_us.push_back(elapsed_us.count());
+
+            std::chrono::duration<double> elapsed = end - start;
+            state.SetIterationTime(elapsed.count());
         }
     }
 
-    state.counters["Total_Iterations"] = state.iterations();
+    ReportLatencyStats(state, latencies_us);
 }
 
 BENCHMARK_CAPTURE(BM_ColdStart_GetKeyRequest, L1, SecurityLevel::HW_SECURE_ALL)
         ->Unit(benchmark::kMillisecond)
-        ->Iterations(10);
+        ->Iterations(50)
+        ->UseManualTime();
 BENCHMARK_CAPTURE(BM_ColdStart_GetKeyRequest, L3, SecurityLevel::SW_SECURE_CRYPTO)
         ->Unit(benchmark::kMillisecond)
-        ->Iterations(10);
+        ->Iterations(50)
+        ->UseManualTime();
 
 static void BM_ColdStart_WaitForService(benchmark::State& state) {
     const char* drmInstance = "android.hardware.drm.IDrmFactory/widevine";
 
+    std::vector<double> latencies_us;
+    latencies_us.reserve(state.max_iterations);
+
     for (auto _ : state) {
-        state.PauseTiming();
         if (!WaitForServiceShutdown(state, drmInstance)) {
             return;
         }
 
-        state.ResumeTiming();
+        auto start = std::chrono::high_resolution_clock::now();
         ::ndk::SpAIBinder binder(AServiceManager_waitForService(drmInstance));
-        state.PauseTiming();
+        auto end = std::chrono::high_resolution_clock::now();
 
         if (binder.get() == nullptr) {
             state.SkipWithError("Failed to wait for service");
             return;
         }
+        std::chrono::duration<double, std::micro> elapsed_us = end - start;
+        latencies_us.push_back(elapsed_us.count());
+
+        std::chrono::duration<double> elapsed = end - start;
+        state.SetIterationTime(elapsed.count());
     }
 
-    state.counters["Total_Iterations"] = state.iterations();
+    ReportLatencyStats(state, latencies_us);
 }
 
-BENCHMARK(BM_ColdStart_WaitForService)->Unit(benchmark::kMillisecond)->Iterations(10);
+BENCHMARK(BM_ColdStart_WaitForService)
+        ->Unit(benchmark::kMillisecond)
+        ->Iterations(50)
+        ->UseManualTime();
 
 static void BM_ColdStart_OpenSession(benchmark::State& state, SecurityLevel sec_level) {
     const char* drmInstance = "android.hardware.drm.IDrmFactory/widevine";
 
+    std::vector<double> latencies_us;
+    latencies_us.reserve(state.max_iterations);
+
     for (auto _ : state) {
-        state.PauseTiming();
         if (!WaitForServiceShutdown(state, drmInstance)) {
             return;
         }
@@ -170,9 +197,9 @@ static void BM_ColdStart_OpenSession(benchmark::State& state, SecurityLevel sec_
 
         std::vector<uint8_t> sessionId;
 
-        state.ResumeTiming();
+        auto start = std::chrono::high_resolution_clock::now();
         auto open_res = plugin->openSession(sec_level, &sessionId);
-        state.PauseTiming();
+        auto end = std::chrono::high_resolution_clock::now();
 
         if (!open_res.isOk() || sessionId.empty()) {
             std::string error_msg = "Failed to open session: " + open_res.getDescription();
@@ -181,22 +208,124 @@ static void BM_ColdStart_OpenSession(benchmark::State& state, SecurityLevel sec_
         }
 
         plugin->closeSession(sessionId);
+        std::chrono::duration<double, std::micro> elapsed_us = end - start;
+        latencies_us.push_back(elapsed_us.count());
+
+        std::chrono::duration<double> elapsed = end - start;
+        state.SetIterationTime(elapsed.count());
     }
 
-    state.counters["Total_Iterations"] = state.iterations();
+    ReportLatencyStats(state, latencies_us);
 }
 
 BENCHMARK_CAPTURE(BM_ColdStart_OpenSession, L1, SecurityLevel::HW_SECURE_ALL)
         ->Unit(benchmark::kMillisecond)
-        ->Iterations(10);
+        ->Iterations(50)
+        ->UseManualTime();
 BENCHMARK_CAPTURE(BM_ColdStart_OpenSession, L3, SecurityLevel::SW_SECURE_CRYPTO)
         ->Unit(benchmark::kMillisecond)
-        ->Iterations(10);
+        ->Iterations(50)
+        ->UseManualTime();
+
+static void BM_Decrypt_30fps_33msDelay_CENC(benchmark::State& state, SecurityLevel sec_level) {
+    const Pattern noPattern = {0, 0};
+    PerformDelayedDecryptWorkload(state, Mode::AES_CTR, noPattern, 33333, sec_level,
+                                   gDrmBenchmark.get());
+}
+
+static void BM_Decrypt_30fps_33msDelay_CBCS(benchmark::State& state, SecurityLevel sec_level) {
+    const Pattern cbcsPattern = {.encryptBlocks = 1, .skipBlocks = 9};
+    PerformDelayedDecryptWorkload(state, Mode::AES_CBC, cbcsPattern, 33333, sec_level,
+                                  gDrmBenchmark.get());
+}
+
+static void BM_Decrypt_60fps_16msDelay_CENC(benchmark::State& state, SecurityLevel sec_level) {
+    const Pattern noPattern = {0, 0};
+    PerformDelayedDecryptWorkload(state, Mode::AES_CTR, noPattern, 16667, sec_level,
+                                  gDrmBenchmark.get());
+}
+
+static void BM_Decrypt_60fps_16msDelay_CBCS(benchmark::State& state, SecurityLevel sec_level) {
+    const Pattern cbcsPattern = {.encryptBlocks = 1, .skipBlocks = 9};
+    PerformDelayedDecryptWorkload(state, Mode::AES_CBC, cbcsPattern, 16667, sec_level,
+                                  gDrmBenchmark.get());
+}
+
+BENCHMARK_CAPTURE(BM_Decrypt_30fps_33msDelay_CENC, L1, SecurityLevel::HW_SECURE_ALL)
+        ->Args({SD_480P_MESSAGE_SIZE})
+        ->Args({HD_720P_MESSAGE_SIZE})
+        ->Args({FHD_1080P_MESSAGE_SIZE})
+        ->Args({UHD_4K_MESSAGE_SIZE})
+        ->Iterations(1800)
+        ->UseManualTime()
+        ->Apply(settings);
+BENCHMARK_CAPTURE(BM_Decrypt_30fps_33msDelay_CENC, L3, SecurityLevel::SW_SECURE_CRYPTO)
+        ->Args({SD_480P_MESSAGE_SIZE})
+        ->Args({HD_720P_MESSAGE_SIZE})
+        ->Args({FHD_1080P_MESSAGE_SIZE})
+        ->Args({UHD_4K_MESSAGE_SIZE})
+        ->Iterations(1800)
+        ->UseManualTime()
+        ->Apply(settings);
+
+BENCHMARK_CAPTURE(BM_Decrypt_30fps_33msDelay_CBCS, L1, SecurityLevel::HW_SECURE_ALL)
+        ->Args({SD_480P_MESSAGE_SIZE})
+        ->Args({HD_720P_MESSAGE_SIZE})
+        ->Args({FHD_1080P_MESSAGE_SIZE})
+        ->Args({UHD_4K_MESSAGE_SIZE})
+        ->Iterations(1800)
+        ->UseManualTime()
+        ->Apply(settings);
+BENCHMARK_CAPTURE(BM_Decrypt_30fps_33msDelay_CBCS, L3, SecurityLevel::SW_SECURE_CRYPTO)
+        ->Args({SD_480P_MESSAGE_SIZE})
+        ->Args({HD_720P_MESSAGE_SIZE})
+        ->Args({FHD_1080P_MESSAGE_SIZE})
+        ->Args({UHD_4K_MESSAGE_SIZE})
+        ->Iterations(1800)
+        ->UseManualTime()
+        ->Apply(settings);
+
+BENCHMARK_CAPTURE(BM_Decrypt_60fps_16msDelay_CENC, L1, SecurityLevel::HW_SECURE_ALL)
+        ->Args({SD_480P_MESSAGE_SIZE})
+        ->Args({HD_720P_MESSAGE_SIZE})
+        ->Args({FHD_1080P_MESSAGE_SIZE})
+        ->Args({UHD_4K_MESSAGE_SIZE})
+        ->Iterations(1800)
+        ->UseManualTime()
+        ->Apply(settings);
+BENCHMARK_CAPTURE(BM_Decrypt_60fps_16msDelay_CENC, L3, SecurityLevel::SW_SECURE_CRYPTO)
+        ->Args({SD_480P_MESSAGE_SIZE})
+        ->Args({HD_720P_MESSAGE_SIZE})
+        ->Args({FHD_1080P_MESSAGE_SIZE})
+        ->Args({UHD_4K_MESSAGE_SIZE})
+        ->Iterations(1800)
+        ->UseManualTime()
+        ->Apply(settings);
+
+BENCHMARK_CAPTURE(BM_Decrypt_60fps_16msDelay_CBCS, L1, SecurityLevel::HW_SECURE_ALL)
+        ->Args({SD_480P_MESSAGE_SIZE})
+        ->Args({HD_720P_MESSAGE_SIZE})
+        ->Args({FHD_1080P_MESSAGE_SIZE})
+        ->Args({UHD_4K_MESSAGE_SIZE})
+        ->Iterations(1800)
+        ->UseManualTime()
+        ->Apply(settings);
+BENCHMARK_CAPTURE(BM_Decrypt_60fps_16msDelay_CBCS, L3, SecurityLevel::SW_SECURE_CRYPTO)
+        ->Args({SD_480P_MESSAGE_SIZE})
+        ->Args({HD_720P_MESSAGE_SIZE})
+        ->Args({FHD_1080P_MESSAGE_SIZE})
+        ->Args({UHD_4K_MESSAGE_SIZE})
+        ->Iterations(1800)
+        ->UseManualTime()
+        ->Apply(settings);
 
 int main(int argc, char** argv) {
     ::benchmark::Initialize(&argc, argv);
     ABinderProcess_setThreadPoolMaxThreadCount(1);
     ABinderProcess_startThreadPool();
+
+    gDrmBenchmark.reset(DrmBenchmarkWrapper::newInstance(
+            "widevine", "aidl.android.hardware.drm.cold_benchmark"));
 
     // Provision if needed outside the benchmark loop.
     {
