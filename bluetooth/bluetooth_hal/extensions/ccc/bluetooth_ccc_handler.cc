@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <string_view>
@@ -291,30 +292,36 @@ void BluetoothCccHandler::OnBluetoothDisabled() {
 }
 
 uint64_t BluetoothCccHandler::GetSystemTime(uint8_t current_toggle_count, uint16_t offset) {
-    int fd = 0;
-    if ((fd = SystemCallWrapper::GetWrapper().Open(kTimesyncProcNode.data(), O_RDONLY)) < 0) {
-        LOG(WARNING) << __func__ << ": Unable to open timesync node";
-        return 0;
-    }
-
     // Calculate the difference using modular arithmetic to handle overflow
     // This correctly calculates the number of increments, even if
     // current_toggle_count wrapped around.
     uint8_t toggle_count = current_toggle_count - previous_toggle_count_;
-    previous_toggle_count_ = current_toggle_count;
 
-    char buff[TimesyncConstants::kUint64MaxDigitInDec];
+    char buff[TimesyncConstants::kUint64MaxDigitInDec + 1] = {};
     for (uint8_t i = 0; i < toggle_count; i++) {
+        int fd = 0;
+        if ((fd = SystemCallWrapper::GetWrapper().Open(kTimesyncProcNode.data(), O_RDONLY)) < 0) {
+            LOG(WARNING) << __func__ << ": Unable to open timesync node";
+            return 0;
+        }
         // The LMP commands can be sent multiple times to the air and we only care
         // about one that success, which is the one that toggle count points to.
-        SystemCallWrapper::GetWrapper().Read(fd, buff, TimesyncConstants::kUint64MaxDigitInDec);
+        ssize_t bytes_read = SystemCallWrapper::GetWrapper().Read(
+                fd, buff, TimesyncConstants::kUint64MaxDigitInDec);
+        SystemCallWrapper::GetWrapper().Close(fd);
+        if (bytes_read <= 0) {
+            LOG(WARNING) << __func__ << ": Unable to read timesync node";
+            return 0;
+        }
+        buff[bytes_read] = '\0';
     }
-    SystemCallWrapper::GetWrapper().Close(fd);
-
     uint64_t system_time = static_cast<uint64_t>(strtoul(buff, nullptr, 0));
     if (system_time > offset) {
         system_time -= offset;
     }
+
+    // Update counter
+    previous_toggle_count_ = current_toggle_count;
 
     return system_time;
 }
