@@ -22,6 +22,7 @@
 #pragma clang diagnostic ignored "-Wunused-parameter"
 
 #include <tensorflow/lite/c/c_api_types.h>
+#include <tensorflow/lite/c/common.h>
 #include <tensorflow/lite/interpreter.h>
 #include <tensorflow/lite/kernels/register.h>
 #include <tensorflow/lite/model.h>

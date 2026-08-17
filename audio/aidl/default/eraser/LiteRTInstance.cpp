@@ -26,48 +26,6 @@
 namespace aidl::android::hardware::audio::effect {
 
 namespace {
-// Helper to convert TfLiteType to a human-readable string.
-const char* tfliteTypeToString(TfLiteType type) {
-    switch (type) {
-        case kTfLiteNoType:
-            return "NoType";
-        case kTfLiteFloat32:
-            return "Float32";
-        case kTfLiteInt32:
-            return "Int32";
-        case kTfLiteUInt8:
-            return "UInt8";
-        case kTfLiteInt64:
-            return "Int64";
-        case kTfLiteString:
-            return "String";
-        case kTfLiteBool:
-            return "Bool";
-        case kTfLiteInt16:
-            return "Int16";
-        case kTfLiteComplex64:
-            return "Complex64";
-        case kTfLiteInt8:
-            return "Int8";
-        case kTfLiteFloat16:
-            return "Float16";
-        case kTfLiteFloat64:
-            return "Float64";
-        case kTfLiteComplex128:
-            return "Complex128";
-        case kTfLiteUInt64:
-            return "Uint64";
-        case kTfLiteResource:
-            return "Resource";
-        case kTfLiteVariant:
-            return "Variant";
-        case kTfLiteUInt32:
-            return "UInt32";
-        case kTfLiteUInt16:
-            return "UInt16";
-    }
-    return "Unknown";
-}
 
 // Helper to calculate the total number of elements in a tensor.
 size_t getTensorSize(const TfLiteTensor* tensor) {
@@ -216,7 +174,7 @@ std::string LiteRTInstance::dumpTensorShape(const int tensorIndex) const {
     // TODO: move to utility method
     std::ostringstream oss;
     oss << "Name: " << (tensor->name ? tensor->name : "<Unnamed>") << "\n";
-    oss << "Type: " << tfliteTypeToString(tensor->type) << "\n";
+    oss << "Type: " << TfLiteTypeGetName(tensor->type) << "\n";
     oss << "Dimensions: [";
     for (int i = 0; i < tensor->dims->size; ++i) {
         oss << tensor->dims->data[i] << (i == tensor->dims->size - 1 ? "" : ", ");
