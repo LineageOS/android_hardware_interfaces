@@ -308,6 +308,12 @@ bool maybeOverrideAllowAnyMode(bool allowAnyMode) {
     if (!build_type.empty() && build_type != "user") {
         return true;
     }
+    // If the device is unlocked the dice chain cannot be expected to be in
+    // normal mode even on user images.
+    if (::android::base::GetProperty("ro.boot.vbmeta.device_state", "") == "unlocked" ||
+        ::android::base::GetProperty("ro.boot.verifiedbootstate", "green") != "green") {
+        return true;
+    }
     return allowAnyMode;
 }
 
