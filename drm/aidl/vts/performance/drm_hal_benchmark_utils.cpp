@@ -16,7 +16,10 @@
 
 #include "drm_hal_benchmark_utils.h"
 
+#include <algorithm>
+#include <cmath>
 #include <iostream>
+#include <numeric>
 
 #include <aidlcommonsupport/NativeHandle.h>
 #include <android/binder_manager.h>
@@ -34,6 +37,63 @@
 #include <aidl/android/hardware/drm/Status.h>
 
 using namespace aidl::android::hardware::drm;
+
+double StatisticsPercentile(const std::vector<double>& v, double p) {
+    if (v.empty()) return 0.0;
+    if (v.size() == 1) return v[0];
+    p = std::clamp(p, 0.0, 1.0);
+    std::vector<double> copy = v;
+    std::sort(copy.begin(), copy.end());
+    double rank = p * (copy.size() - 1);
+    size_t low = static_cast<size_t>(std::floor(rank));
+    size_t high = static_cast<size_t>(std::ceil(rank));
+    double weight = rank - low;
+    return copy[low] * (1.0 - weight) + copy[high] * weight;
+}
+
+double StatisticsP50(const std::vector<double>& v) {
+    return StatisticsPercentile(v, 0.50);
+}
+
+double StatisticsP75(const std::vector<double>& v) {
+    return StatisticsPercentile(v, 0.75);
+}
+
+double StatisticsP95(const std::vector<double>& v) {
+    return StatisticsPercentile(v, 0.95);
+}
+
+double StatisticsP99(const std::vector<double>& v) {
+    return StatisticsPercentile(v, 0.99);
+}
+
+double StatisticsMin(const std::vector<double>& v) {
+    if (v.empty()) return 0.0;
+    return *std::min_element(v.begin(), v.end());
+}
+
+double StatisticsMax(const std::vector<double>& v) {
+    if (v.empty()) return 0.0;
+    return *std::max_element(v.begin(), v.end());
+}
+
+double StatisticsMean(const std::vector<double>& v) {
+    if (v.empty()) return 0.0;
+    double sum = std::accumulate(v.begin(), v.end(), 0.0);
+    return sum / v.size();
+}
+
+void ReportLatencyStats(benchmark::State& state, const std::vector<double>& latencies_us) {
+    if (latencies_us.empty()) return;
+    state.counters["P50_us"] = StatisticsP50(latencies_us);
+    state.counters["P75_us"] = StatisticsP75(latencies_us);
+    state.counters["P95_us"] = StatisticsP95(latencies_us);
+    state.counters["P99_us"] = StatisticsP99(latencies_us);
+    state.counters["Max_us"] = StatisticsMax(latencies_us);
+    state.counters["Min_us"] = StatisticsMin(latencies_us);
+    state.counters["Mean_us"] = StatisticsMean(latencies_us);
+    state.counters["Total_Iterations"] = latencies_us.size();
+}
 
 std::string HalBaseName(const std::string& fullname) {
     auto idx = fullname.find_last_of('/');
@@ -226,4 +286,187 @@ std::array<uint8_t, 16> DrmBenchmarkWrapper::toStdArray(const std::vector<uint8_
     size_t size = std::min(vec.size(), (size_t)16);
     std::copy_n(vec.begin(), size, arr.begin());
     return arr;
+}
+
+bool DecryptTestSession::init(benchmark::State& state, SecurityLevel secLevel,
+                              DrmBenchmarkWrapper* drmBenchmark) {
+    if (!drmBenchmark || !drmBenchmark->isValid()) {
+        state.SkipWithError("DRM benchmark wrapper is null or invalid");
+        return false;
+    }
+    drmBenchmark_ = drmBenchmark;
+    drmBenchmark_->setSecurityLevel(secLevel);
+    sessionId = drmBenchmark_->openSession();
+    if (sessionId.empty()) {
+        state.SkipWithError("Failed to open session");
+        return false;
+    }
+    content = std::make_unique<DrmHalVTSVendorModule_V1::ContentConfiguration>(
+            drmBenchmark_->getContent());
+    if (content->keys.empty()) {
+        state.SkipWithError("No keys in content config");
+        return false;
+    }
+    KeyRequest result;
+    auto ret = drmBenchmark_->getDrmPlugin()->getKeyRequest(
+            sessionId, content->initData, content->mimeType, KeyType::STREAMING,
+            DrmBenchmarkWrapper::toAidlKeyedVector(content->optionalParameters), &result);
+    if (!ret.isOk()) {
+        state.SkipWithError("Failed to getKeyRequest");
+        return false;
+    }
+    std::vector<uint8_t> keyResponse =
+            drmBenchmark_->getVendorModule()->handleKeyRequest(result.request, content->serverUrl);
+    KeySetId keySetIdResult;
+    auto res = drmBenchmark_->getDrmPlugin()->provideKeyResponse(sessionId, keyResponse,
+                                                                 &keySetIdResult);
+    if (!res.isOk()) {
+        state.SkipWithError("Failed to provideKeyResponse");
+        return false;
+    }
+    drmBenchmark_->getCryptoPlugin()->setMediaDrmSession(sessionId);
+    return true;
+}
+
+DecryptTestSession::~DecryptTestSession() {
+    if (drmBenchmark_ && !sessionId.empty()) {
+        drmBenchmark_->closeSession(sessionId);
+    }
+}
+
+std::vector<SubSample> CreateSubSamples(int32_t msgSize, int numSubSamples, int32_t clearBytes) {
+    std::vector<SubSample> subSamples;
+    if (msgSize <= 0) return subSamples;
+    if (numSubSamples <= 0) numSubSamples = 1;
+    int32_t bytesPerFrag = msgSize / numSubSamples;
+    if (bytesPerFrag == 0) {
+        numSubSamples = 1;
+        bytesPerFrag = msgSize;
+    }
+    subSamples.reserve(numSubSamples);
+    for (int i = 0; i < numSubSamples; ++i) {
+        int32_t currentFrag =
+                (i == numSubSamples - 1) ? (msgSize - i * bytesPerFrag) : bytesPerFrag;
+        int32_t clear = std::min(clearBytes, currentFrag);
+        int32_t encrypted = currentFrag - clear;
+        subSamples.push_back({.numBytesOfClearData = clear, .numBytesOfEncryptedData = encrypted});
+    }
+    return subSamples;
+}
+
+void PerformDecryptWorkload(benchmark::State& state, Mode mode, const Pattern& pattern,
+                            SecurityLevel sec_level, DrmBenchmarkWrapper* drmBenchmark) {
+    int msgSize = state.range(0);
+    DecryptTestSession session;
+    if (!session.init(state, sec_level, drmBenchmark)) {
+        return;
+    }
+
+    const auto& key = session.content->keys[0];
+    std::vector<uint8_t> iv(AES_BLOCK_SIZE, 0);
+    const std::vector<SubSample> subSamples = CreateSubSamples(msgSize);
+
+    SharedBuffer sourceBuffer;
+    drmBenchmark->getDecryptMemory(msgSize * 2, 0, sourceBuffer);
+
+    DecryptArgs args;
+    args.secure = key.isSecure;
+    args.keyId = key.keyId;
+    args.iv = iv;
+    args.mode = mode;
+    args.pattern = pattern;
+    args.subSamples = subSamples;
+
+    SharedBuffer sourceRange;
+    sourceRange.bufferId = 0;
+    sourceRange.offset = 0;
+    sourceRange.size = msgSize;
+
+    SharedBuffer destRange;
+    destRange.bufferId = 0;
+    destRange.offset = msgSize;
+    destRange.size = msgSize;
+
+    args.source = std::move(sourceRange);
+    args.offset = 0;
+    args.destination = std::move(destRange);
+
+    for (auto _ : state) {
+        auto start = std::chrono::high_resolution_clock::now();
+        int32_t bytesWritten = 0;
+        auto res = drmBenchmark->getCryptoPlugin()->decrypt(args, &bytesWritten);
+        auto end = std::chrono::high_resolution_clock::now();
+        if (!res.isOk()) {
+            state.SkipWithError("Failed to decrypt");
+            break;
+        }
+        std::chrono::duration<double> elapsed = end - start;
+        state.SetIterationTime(elapsed.count());
+    }
+}
+
+void PerformDelayedDecryptWorkload(benchmark::State& state, Mode mode, const Pattern& pattern,
+                                   useconds_t sleepUs, SecurityLevel sec_level,
+                                   DrmBenchmarkWrapper* drmBenchmark) {
+    int msgSize = state.range(0);
+    DecryptTestSession session;
+    if (!session.init(state, sec_level, drmBenchmark)) {
+        return;
+    }
+
+    const auto& key = session.content->keys[0];
+    std::vector<uint8_t> iv(AES_BLOCK_SIZE, 0);
+    const std::vector<SubSample> subSamples = CreateSubSamples(msgSize);
+
+    SharedBuffer sourceBuffer;
+    drmBenchmark->getDecryptMemory(msgSize * 2, 0, sourceBuffer);
+
+    DecryptArgs args;
+    args.secure = key.isSecure;
+    args.keyId = key.keyId;
+    args.iv = iv;
+    args.mode = mode;
+    args.pattern = pattern;
+    args.subSamples = subSamples;
+
+    SharedBuffer sourceRange;
+    sourceRange.bufferId = 0;
+    sourceRange.offset = 0;
+    sourceRange.size = msgSize;
+
+    SharedBuffer destRange;
+    destRange.bufferId = 0;
+    destRange.offset = msgSize;
+    destRange.size = msgSize;
+
+    args.source = std::move(sourceRange);
+    args.offset = 0;
+    args.destination = std::move(destRange);
+
+    std::vector<double> latencies_us;
+    latencies_us.reserve(state.max_iterations);
+
+    uint8_t counter = 0;
+    for (auto _ : state) {
+        if (sleepUs > 0) {
+            usleep(sleepUs);
+        }
+        args.iv[0] = ++counter;
+
+        auto start = std::chrono::high_resolution_clock::now();
+        int32_t bytesWritten = 0;
+        auto res = drmBenchmark->getCryptoPlugin()->decrypt(args, &bytesWritten);
+        auto end = std::chrono::high_resolution_clock::now();
+        if (!res.isOk()) {
+            state.SkipWithError("Failed to decrypt");
+            break;
+        }
+        std::chrono::duration<double, std::micro> elapsed_us = end - start;
+        latencies_us.push_back(elapsed_us.count());
+
+        std::chrono::duration<double> elapsed_sec = end - start;
+        state.SetIterationTime(elapsed_sec.count());
+    }
+
+    ReportLatencyStats(state, latencies_us);
 }

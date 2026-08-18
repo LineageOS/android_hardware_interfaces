@@ -17,16 +17,29 @@
 #pragma once
 
 #include <getopt.h>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <string>
+
+#include <unistd.h>
 #include <vector>
 
+#include <benchmark/benchmark.h>
+
+#include <aidl/android/hardware/drm/DecryptArgs.h>
 #include <aidl/android/hardware/drm/ICryptoPlugin.h>
 #include <aidl/android/hardware/drm/IDrmFactory.h>
 #include <aidl/android/hardware/drm/IDrmPlugin.h>
+#include <aidl/android/hardware/drm/KeyRequest.h>
+#include <aidl/android/hardware/drm/KeyRequestType.h>
+#include <aidl/android/hardware/drm/KeySetId.h>
+#include <aidl/android/hardware/drm/KeyType.h>
+#include <aidl/android/hardware/drm/Mode.h>
+#include <aidl/android/hardware/drm/Pattern.h>
 #include <aidl/android/hardware/drm/SecurityLevel.h>
 #include <aidl/android/hardware/drm/SharedBuffer.h>
+#include <aidl/android/hardware/drm/SubSample.h>
 #include <aidl/android/hardware/drm/Uuid.h>
 
 #include "drm_hal_vendor_module_api.h"
@@ -34,8 +47,27 @@
 
 using namespace aidl::android::hardware::drm;
 
+constexpr int SMALL_MESSAGE_SIZE = 64;
+constexpr int MEDIUM_MESSAGE_SIZE = 1024;
+constexpr int SD_480P_MESSAGE_SIZE = 8192;
+constexpr int HD_720P_MESSAGE_SIZE = 16384;
+constexpr int FHD_1080P_MESSAGE_SIZE = 32768;
+constexpr int UHD_4K_MESSAGE_SIZE = 131072;
+constexpr int AES_BLOCK_SIZE = 16;
+
 std::string HalBaseName(const std::string& fullname);
 std::string HalFullName(const std::string& iface, const std::string& basename);
+
+double StatisticsPercentile(const std::vector<double>& v, double p);
+double StatisticsP50(const std::vector<double>& v);
+double StatisticsP75(const std::vector<double>& v);
+double StatisticsP95(const std::vector<double>& v);
+double StatisticsP99(const std::vector<double>& v);
+double StatisticsMin(const std::vector<double>& v);
+double StatisticsMax(const std::vector<double>& v);
+double StatisticsMean(const std::vector<double>& v);
+
+void ReportLatencyStats(benchmark::State& state, const std::vector<double>& latencies_us);
 
 class DrmBenchmarkWrapper {
   private:
@@ -75,3 +107,24 @@ class DrmBenchmarkWrapper {
     void getDecryptMemory(size_t size, size_t index, SharedBuffer& out);
     static std::array<uint8_t, 16> toStdArray(const std::vector<uint8_t>& vec);
 };
+
+struct DecryptTestSession {
+    std::vector<uint8_t> sessionId;
+    std::unique_ptr<DrmHalVTSVendorModule_V1::ContentConfiguration> content;
+
+    bool init(benchmark::State& state, SecurityLevel secLevel, DrmBenchmarkWrapper* drmBenchmark);
+    ~DecryptTestSession();
+
+  private:
+    DrmBenchmarkWrapper* drmBenchmark_ = nullptr;
+};
+
+std::vector<SubSample> CreateSubSamples(int32_t msgSize, int numSubSamples = 16,
+                                        int32_t clearBytes = 16);
+
+void PerformDecryptWorkload(benchmark::State& state, Mode mode, const Pattern& pattern,
+                            SecurityLevel sec_level, DrmBenchmarkWrapper* drmBenchmark);
+
+void PerformDelayedDecryptWorkload(benchmark::State& state, Mode mode, const Pattern& pattern,
+                                   useconds_t sleepUs, SecurityLevel sec_level,
+                                   DrmBenchmarkWrapper* drmBenchmark);
