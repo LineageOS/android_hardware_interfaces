@@ -734,7 +734,7 @@
     </hal>
     <hal format="aidl">
         <name>android.hardware.wifi.hostapd</name>
-        <version>2-3</version>
+        <version>3-4</version>
         <interface>
             <name>IHostapd</name>
             <instance>default</instance>

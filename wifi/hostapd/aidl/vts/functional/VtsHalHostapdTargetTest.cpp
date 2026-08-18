@@ -507,6 +507,24 @@ TEST_P(HostapdAidl, AddAccessPointWithMloConfigAndRemoveInstance) {
     EXPECT_TRUE(hostapd->removeLinkFromMultipleLinkBridgedApIface(br_name, instances[0]).isOk());
 }
 
+/**
+ * AddAccessPointWithEhtBeamforming should pass on V4+ HALs.
+ */
+TEST_P(HostapdAidl, AddAccessPointWithEhtBeamforming) {
+    if (interface_version_ < 4) {
+        GTEST_SKIP() << "EHT Beamforming is available as of Hostapd V4";
+    }
+    std::string ifname = setupApIfaceAndGetName(false);
+    IfaceParams iface_params = getIfaceParamsWithoutAcs(ifname);
+    iface_params.hwModeParams.enable80211BE = true;
+    iface_params.hwModeParams.enableEhtSingleUserBeamformer = true;
+    iface_params.hwModeParams.enableEhtSingleUserBeamformee = true;
+    iface_params.hwModeParams.enableEhtMultiUserBeamformer = true;
+
+    auto status = hostapd->addAccessPoint(iface_params, getOpenNwParams());
+    EXPECT_TRUE(status.isOk());
+}
+
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(HostapdAidl);
 INSTANTIATE_TEST_SUITE_P(
     Hostapd, HostapdAidl,
