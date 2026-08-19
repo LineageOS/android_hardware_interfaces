@@ -65,8 +65,8 @@ using namespace std::chrono_literals;
 
 namespace aidl::android::hardware::health {
 
-static constexpr int32_t kFullChargeDesignCapMinUah = 100 * 1000;
-static constexpr int32_t kFullChargeDesignCapMaxUah = 100 * 1000 * 1000;
+static constexpr int32_t kFullChargeDesignCapMinUah = 100'000;
+static constexpr int32_t kFullChargeDesignCapMaxUah = 100'000'000;
 
 static constexpr int32_t kHandheldBatteryVoltageMinMv = 1'000;
 static constexpr int32_t kHandheldBatteryVoltageMaxMv = 15'000;
@@ -370,7 +370,7 @@ MATCHER_P(IsValidHealthData, version, "") {
         *result_listener << " for batteryModelName.";
         return false;
     }
-    if (!ExplainMatchResult(AnyOf(Eq(0), Ge(2000000)), arg.batteryVoltageMinDesignUv,
+    if (!ExplainMatchResult(AnyOf(Eq(0), Ge(2'000'000)), arg.batteryVoltageMinDesignUv,
                             result_listener)) {
         *result_listener << " for batteryVoltageMinDesignUv";
         return false;
