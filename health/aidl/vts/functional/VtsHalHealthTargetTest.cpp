@@ -68,6 +68,18 @@ namespace aidl::android::hardware::health {
 static constexpr int32_t kFullChargeDesignCapMinUah = 100 * 1000;
 static constexpr int32_t kFullChargeDesignCapMaxUah = 100 * 1000 * 1000;
 
+static constexpr int32_t kHandheldBatteryVoltageMinMv = 1'000;
+static constexpr int32_t kHandheldBatteryVoltageMaxMv = 15'000;
+
+// For some tests, especially around battery values, it makes pragmatic sense
+// to avoid form factors with substantially different battery situations.
+static bool isHandheld() {
+    std::string characteristics = ::android::base::GetProperty("ro.build.characteristics", "");
+    return characteristics.find("watch") == std::string::npos &&
+           characteristics.find("tv") == std::string::npos &&
+           characteristics.find("automotive") == std::string::npos;
+}
+
 MATCHER(IsOk, "") {
     *result_listener << "status is " << arg.getDescription();
     return arg.isOk();
@@ -517,6 +529,39 @@ TEST_P(HealthAidl, getHealthInfo) {
     ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
     if (!status.isOk()) return;
     ASSERT_THAT(value, IsValidHealthInfo());
+}
+
+/*
+ * Tests HealthInfo.batteryVoltageMillivolts from interface IHealth
+ * for handheld devices.
+ *
+ * All devices of all form factors must report this in millivolts.  The
+ * restriction of this test to handhelds is a pragmatic one, as it allows us to
+ * confidently establish a min/max range for this value.
+ */
+TEST_P(HealthAidl, getBatteryVoltageInCorrectUnitsForHandheld) {
+    if (!isHandheld()) {
+        GTEST_SKIP() << "Skipping test for non-handheld device";
+    }
+    HealthInfo info;
+    auto status = health->getHealthInfo(&info);
+    ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
+    if (!status.isOk()) return;
+
+    if (!info.batteryPresent) {
+        GTEST_SKIP() << "Skipping test because battery is not present";
+    }
+
+    // We don't want any devices to have this wrong, but we also want partners
+    // to focus their energy on newer devices.
+    auto apiLevel = ::android::base::GetIntProperty<int32_t>("ro.vendor.api_level", 0);
+    if (apiLevel < 202604) {
+        GTEST_SKIP() << "Skipping enforcement for older device";
+    }
+
+    int32_t value = info.batteryVoltageMillivolts;
+    ASSERT_THAT(value, InClosedRange(kHandheldBatteryVoltageMinMv, kHandheldBatteryVoltageMaxMv))
+            << "batteryVoltageMillivolts does not appear to be reporting in millivolts.";
 }
 
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(HealthAidl);

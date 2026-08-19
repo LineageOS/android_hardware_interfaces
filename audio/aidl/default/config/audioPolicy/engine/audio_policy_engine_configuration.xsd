@@ -420,6 +420,7 @@
             <xs:enumeration value="BT_SCO"/>
             <xs:enumeration value="BT_BLE"/>
             <xs:enumeration value="WIRED_ACCESSORY"/>
+            <xs:enumeration value="BT_ASHA"/>
         </xs:restriction>
     </xs:simpleType>
 
