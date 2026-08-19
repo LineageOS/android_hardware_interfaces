@@ -171,7 +171,8 @@ ndk::ScopedAStatus ModuleBluetoothBase::setAudioPortConfig(const AudioPortConfig
     }
 
     auto fillConfig = [this](const AudioPort& port, AudioPortConfig* config) {
-        if (port.ext.getTag() == AudioPortExt::device) {
+        if (!getModuleDebug().simulateDeviceConnections &&
+            port.ext.getTag() == AudioPortExt::device) {
             CachedProxy proxy;
             auto status = findOrCreateProxy(port, proxy);
             if (status.isOk()) {
@@ -195,7 +196,7 @@ ndk::ScopedAStatus ModuleBluetoothBase::setAudioPortConfig(const AudioPortConfig
     };
     RETURN_STATUS_IF_ERROR(
             Module::setAudioPortConfigImpl(in_requested, fillConfig, out_suggested, _aidl_return));
-    if (portId != 0) {
+    if (!getModuleDebug().simulateDeviceConnections && portId != 0) {
         auto& ports = getConfig().ports;
         auto portIt = findById<AudioPort>(ports, portId);
         if (portIt != ports.end() && portIt->ext.getTag() == AudioPortExt::Tag::device) {
@@ -244,7 +245,9 @@ ndk::ScopedAStatus ModuleBluetoothBase::createInputStream(
         StreamContext&& context, const SinkMetadata& sinkMetadata,
         const std::vector<MicrophoneInfo>& microphones, std::shared_ptr<StreamIn>* result) {
     CachedProxy proxy;
-    RETURN_STATUS_IF_ERROR(fetchAndCheckProxy(context, proxy));
+    if (!getModuleDebug().simulateDeviceConnections) {
+        RETURN_STATUS_IF_ERROR(fetchAndCheckProxy(context, proxy));
+    }
     return createStreamInstance<StreamInBluetooth>(
             result, std::move(context), sinkMetadata, microphones, getBtProfileManagerHandles(),
             proxy.ptr, proxy.pcmConfig, mIsScoManagedByAudio);
@@ -254,7 +257,9 @@ ndk::ScopedAStatus ModuleBluetoothBase::createOutputStream(
         StreamContext&& context, const SourceMetadata& sourceMetadata,
         const std::optional<AudioOffloadInfo>& offloadInfo, std::shared_ptr<StreamOut>* result) {
     CachedProxy proxy;
-    RETURN_STATUS_IF_ERROR(fetchAndCheckProxy(context, proxy));
+    if (!getModuleDebug().simulateDeviceConnections) {
+        RETURN_STATUS_IF_ERROR(fetchAndCheckProxy(context, proxy));
+    }
     return createStreamInstance<StreamOutBluetooth>(
             result, std::move(context), sourceMetadata, offloadInfo, getBtProfileManagerHandles(),
             proxy.ptr, proxy.pcmConfig, mIsScoManagedByAudio);
