@@ -71,6 +71,15 @@ static constexpr int32_t kFullChargeDesignCapMaxUah = 100'000'000;
 static constexpr int32_t kHandheldBatteryVoltageMinMv = 1'000;
 static constexpr int32_t kHandheldBatteryVoltageMaxMv = 15'000;
 
+// This temperature range is narrower than what a device might experience in
+// the real world, but should be safe for what is experienced in a lab.  We
+// don't expect an already running lab device to be particularly cold, and we
+// want to catch a bug like 55 Celsius being reported as 55 instead of as 550.
+// 6.0 Celsius, 42.8 Fahrenheit
+static constexpr int32_t kBatteryTemperatureMinTenthsCelsius = 60;
+// 60.0 Celsius, 140.0 Fahrenheit
+static constexpr int32_t kBatteryTemperatureMaxTenthsCelsius = 600;
+
 // For some tests, especially around battery values, it makes pragmatic sense
 // to avoid form factors with substantially different battery situations.
 static bool isHandheld() {
@@ -562,6 +571,30 @@ TEST_P(HealthAidl, getBatteryVoltageInCorrectUnitsForHandheld) {
     int32_t value = info.batteryVoltageMillivolts;
     ASSERT_THAT(value, InClosedRange(kHandheldBatteryVoltageMinMv, kHandheldBatteryVoltageMaxMv))
             << "batteryVoltageMillivolts does not appear to be reporting in millivolts.";
+}
+
+TEST_P(HealthAidl, getBatteryTemperatureInCorrectUnits) {
+    HealthInfo info;
+    auto status = health->getHealthInfo(&info);
+    ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
+    if (!status.isOk()) return;
+
+    if (!info.batteryPresent) {
+        GTEST_SKIP() << "Skipping test because battery is not present";
+    }
+
+    // We don't want any devices to have this wrong, but we also want partners
+    // to focus their energy on newer devices.
+    auto apiLevel = ::android::base::GetIntProperty<int32_t>("ro.vendor.api_level", 0);
+    if (apiLevel < 202604) {
+        GTEST_SKIP() << "Skipping enforcement for older device";
+    }
+
+    int32_t value = info.batteryTemperatureTenthsCelsius;
+    ASSERT_THAT(value, InClosedRange(kBatteryTemperatureMinTenthsCelsius,
+                                     kBatteryTemperatureMaxTenthsCelsius))
+            << "batteryTemperatureTenthsCelsius does not appear to be reporting in tenths of "
+               "degrees Celsius.";
 }
 
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(HealthAidl);
