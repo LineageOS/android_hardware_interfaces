@@ -9,6 +9,8 @@ if [ -n "$ANDROID_BUILD_TOP" ]; then
 else
     # Fallback: traverse up from the script location to find the root
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    # The script is in hardware/interfaces/drm/aidl/vts/performance
+    # Go up 6 directories to reach android root
     ANDROID_TOP="$(cd "$SCRIPT_DIR/../../../../../../" && pwd)"
 fi
 
@@ -29,17 +31,13 @@ ARCH=$(adb shell getprop ro.product.cpu.abi | tr -d '\r\n')
 echo "Detected device ABI: $ARCH"
 
 case "$ARCH" in
-    arm64*|aarch64*)
+    arm64-v8a)
         LIB_DIR_64="arm64"
         LIB_DIR_32="arm"
         ;;
-    x86_64*)
+    x86_64)
         LIB_DIR_64="x86_64"
         LIB_DIR_32="x86"
-        ;;
-    arm*|armeabi*)
-        LIB_DIR_64="arm64"
-        LIB_DIR_32="arm"
         ;;
     *)
         echo "Warning: Unsupported or unknown architecture: $ARCH. Defaulting to arm64/arm."
@@ -48,41 +46,21 @@ case "$ARCH" in
         ;;
 esac
 
-# Parse arguments: CPU affinity, benchmark names, and benchmark flags
-CPU_AFFINITY=""
+# Parse arguments: separate benchmark names from benchmark flags (e.g. --benchmark_repetitions=10)
 BENCHMARK_NAMES=()
 BENCHMARK_ARGS=()
-
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -c|--cpu_affinity|--cpu-affinity)
-            CPU_AFFINITY="$2"
-            shift 2
-            ;;
-        -c=*|--cpu_affinity=*|--cpu-affinity=*)
-            CPU_AFFINITY="${1#*=}"
-            shift 1
-            ;;
-        -*)
-            BENCHMARK_ARGS+=("$1")
-            shift 1
-            ;;
-        *)
-            BENCHMARK_NAMES+=("$1")
-            shift 1
-            ;;
-    esac
+for arg in "$@"; do
+    if [[ "$arg" == -* ]]; then
+        BENCHMARK_ARGS+=("$arg")
+    else
+        BENCHMARK_NAMES+=("$arg")
+    fi
 done
-
-# If cpu affinity was not provided via arguments, prompt user if interactive
-if [ -z "$CPU_AFFINITY" ] && [ -t 0 ]; then
-    read -r -p "Enter CPU mask for cpu affinity (e.g. 4-6, or press enter to skip): " CPU_AFFINITY
-fi
 
 if [ ${#BENCHMARK_NAMES[@]} -eq 0 ]; then
     BENCHMARK_NAMES=(
-        "drm_wv_hal_microbenchmark"
-        "drm_wv_hal_local_benchmark"
+        "drm_wv_hal_benchmark"
+        "drm_wv_hal_cold_benchmark"
     )
 fi
 
@@ -117,38 +95,13 @@ echo "Rooting device..."
 adb root
 adb wait-for-device
 
-# Save original cpuset for cleanup
-ORIG_CPUSET=""
-if [ -n "$CPU_AFFINITY" ]; then
-    ORIG_CPUSET=$(adb shell cat /dev/cpuset/foreground/cpus 2>/dev/null | tr -d '\r\n')
-    echo "Current /dev/cpuset/foreground/cpus: $ORIG_CPUSET"
-    echo "Setting /dev/cpuset/foreground/cpus to $CPU_AFFINITY..."
-    adb shell "echo '$CPU_AFFINITY' > /dev/cpuset/foreground/cpus"
-fi
-
-# Cleanup handler on exit or interruption
-cleanup() {
-    echo ""
-    echo "Restoring device state..."
-    if [ -n "$ORIG_CPUSET" ]; then
-        echo "Restoring /dev/cpuset/foreground/cpus to $ORIG_CPUSET..."
-        adb shell "echo '$ORIG_CPUSET' > /dev/cpuset/foreground/cpus" 2>/dev/null || true
-    fi
-    adb shell "for cpu in /sys/devices/system/cpu/cpu[0-9]*; do echo schedutil > \$cpu/cpufreq/scaling_governor 2>/dev/null || true; done; if [ -f /vendor/bin/perf_mode.sh ]; then /vendor/bin/perf_mode.sh stop; fi" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
 # Push widevine mock libraries
 echo "Pushing Widevine VTS libraries..."
 adb shell mkdir -p /data/local/tmp/64/lib
 adb shell mkdir -p /data/local/tmp/32/lib
 
-if [ -f "$ANDROID_TOP/test/vts/libvtswidevine/$LIB_DIR_64/libvtswidevine64.so" ]; then
-    adb push "$ANDROID_TOP/test/vts/libvtswidevine/$LIB_DIR_64/libvtswidevine64.so" /data/local/tmp/64/lib/libvtswidevine.so
-fi
-if [ -f "$ANDROID_TOP/test/vts/libvtswidevine/$LIB_DIR_32/libvtswidevine32.so" ]; then
-    adb push "$ANDROID_TOP/test/vts/libvtswidevine/$LIB_DIR_32/libvtswidevine32.so" /data/local/tmp/32/lib/libvtswidevine.so
-fi
+adb push "$ANDROID_TOP/test/vts/libvtswidevine/$LIB_DIR_64/libvtswidevine64.so" /data/local/tmp/64/lib/libvtswidevine.so
+adb push "$ANDROID_TOP/test/vts/libvtswidevine/$LIB_DIR_32/libvtswidevine32.so" /data/local/tmp/32/lib/libvtswidevine.so
 
 # Push built benchmark executables
 for name in "${BUILT_BINARIES[@]}"; do
@@ -163,23 +116,12 @@ for name in "${BUILT_BINARIES[@]}"; do
     done
 done
 
-TASKSET_CMD=""
-if [ -n "$CPU_AFFINITY" ]; then
-    TASKSET_CMD="taskset -c $CPU_AFFINITY "
-fi
-
 echo ""
 echo "Setup complete! Running benchmarks..."
 for name in "${BUILT_BINARIES[@]}"; do
     echo "=================================================="
     echo "Running $name ${BENCHMARK_ARGS[*]}..."
     echo "=================================================="
-    if [ "$name" = "drm_wv_hal_microbenchmark" ]; then
-        adb shell "if [ -f /vendor/bin/perf_mode.sh ]; then /vendor/bin/perf_mode.sh start; fi; for cpu in /sys/devices/system/cpu/cpu[0-9]*; do echo performance > \$cpu/cpufreq/scaling_governor 2>/dev/null || true; done"
-        adb shell "LD_LIBRARY_PATH=/data/local/tmp/64/lib:/data/local/tmp/32/lib ${TASKSET_CMD}/data/local/tmp/$name ${BENCHMARK_ARGS[*]}"
-        adb shell "for cpu in /sys/devices/system/cpu/cpu[0-9]*; do echo schedutil > \$cpu/cpufreq/scaling_governor 2>/dev/null || true; done; if [ -f /vendor/bin/perf_mode.sh ]; then /vendor/bin/perf_mode.sh stop; fi"
-    else
-        adb shell "LD_LIBRARY_PATH=/data/local/tmp/64/lib:/data/local/tmp/32/lib ${TASKSET_CMD}/data/local/tmp/$name ${BENCHMARK_ARGS[*]}"
-    fi
+    adb shell "LD_LIBRARY_PATH=/data/local/tmp/64/lib:/data/local/tmp/32/lib /data/local/tmp/$name ${BENCHMARK_ARGS[*]}"
 done
 

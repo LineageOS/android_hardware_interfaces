@@ -13,26 +13,26 @@
      See the License for the specific language governing permissions and
      limitations under the License.
 -->
-<configuration description="Runs drm_wv_hal_microbenchmark.">
+<configuration description="Runs drm_wv_hal_benchmark.">
     <!-- These tags help categorize the test in standard Android suites -->
     <option name="test-suite-tag" value="apct" />
     <option name="test-suite-tag" value="apct-native" />
-    <option name="config-descriptor:metadata" key="test-type" value="performance" />
     <option name="not-shardable" value="true" />
 
     <target_preparer class="com.android.tradefed.targetprep.RootTargetPreparer"/>
 
     <target_preparer class="com.android.tradefed.targetprep.RunCommandTargetPreparer">
-        <option name="run-command" value="if [ -f /vendor/bin/perf_mode.sh ]; then /vendor/bin/perf_mode.sh start; fi; for cpu in /sys/devices/system/cpu/cpu[0-9]*; do echo performance > $cpu/cpufreq/scaling_governor 2>/dev/null || true; done" />
-        <option name="teardown-command" value="for cpu in /sys/devices/system/cpu/cpu[0-9]*; do echo schedutil > $cpu/cpufreq/scaling_governor 2>/dev/null || true; done; if [ -f /vendor/bin/perf_mode.sh ]; then /vendor/bin/perf_mode.sh stop; fi" />
+        <option name="run-command" value="svc wifi enable" />
     </target_preparer>
 
-    <target_preparer class="com.android.tradefed.targetprep.WifiPreparer" />
+    <target_preparer class="com.android.tradefed.targetprep.WifiPreparer" >
+        <option name="verify-only" value="true" />
+    </target_preparer>
 
     <target_preparer class="com.android.tradefed.targetprep.PushFilePreparer">
         <option name="cleanup" value="true" />
         <!-- Push the benchmark executable itself -->
-        <option name="push-file" key="drm_wv_hal_microbenchmark" value="/data/local/tmp/drm_wv_hal_microbenchmark" />
+        <option name="push-file" key="drm_wv_hal_benchmark" value="/data/local/tmp/drm_wv_hal_benchmark" />
 
         <!-- Push the fake vendor modules. Your C++ code specifically looks in these folders! -->
         <option name="push-file" key="libvtswidevine64.so" value="/data/local/tmp/64/lib/libvtswidevine.so" />
@@ -42,13 +42,8 @@
     <!-- Use GoogleBenchmarkTest instead of GTest to correctly parse benchmark output -->
     <test class="com.android.tradefed.testtype.GoogleBenchmarkTest" >
         <option name="native-benchmark-device-path" value="/data/local/tmp" />
-        <option name="benchmark-module-name" value="drm_wv_hal_microbenchmark" />
+        <option name="benchmark-module-name" value="drm_wv_hal_benchmark" />
         <option name="file-exclusion-filter-regex" value=".*\.so$" />
         <option name="max-run-time" value="30m" />
     </test>
-
-    <!-- MetricFilePostProcessor writes metrics into files that Crystalball ingests -->
-    <metric_post_processor class="com.android.tradefed.postprocessor.MetricFilePostProcessor">
-        <option name="enable-per-test-log" value="true" />
-    </metric_post_processor>
 </configuration>
