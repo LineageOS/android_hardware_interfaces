@@ -40,6 +40,8 @@ cc_library_static {
             enabled: false,
         },
     },
+    // Bulk-suppressed; see b/477268523 for details
+    cflags: ["-Wno-nontrivial-memcall"],
 }
 
 prebuilt_etc {
