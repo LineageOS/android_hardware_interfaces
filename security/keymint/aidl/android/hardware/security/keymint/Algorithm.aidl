@@ -28,6 +28,7 @@ enum Algorithm {
     /** 2 removed, do not reuse. */
     EC = 3,
     ML_DSA = 4,
+    ML_KEM = 5,
 
     /** Block cipher algorithms */
     AES = 32,

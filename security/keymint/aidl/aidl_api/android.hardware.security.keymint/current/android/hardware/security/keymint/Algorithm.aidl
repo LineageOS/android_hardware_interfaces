@@ -38,6 +38,7 @@ enum Algorithm {
   RSA = 1,
   EC = 3,
   ML_DSA = 4,
+  ML_KEM = 5,
   AES = 32,
   TRIPLE_DES = 33,
   HMAC = 128,

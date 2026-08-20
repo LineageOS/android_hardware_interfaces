@@ -20,14 +20,16 @@
 
     <target_preparer class="com.android.tradefed.targetprep.RootTargetPreparer"/>
 
-    <target_preparer class="com.android.tradefed.targetprep.RunCommandTargetPreparer">
-      <option name="run-command" value="cmd npu disable || true" />
-      <option name="teardown-command" value="cmd npu enable || true" />
-    </target_preparer>
-
     <target_preparer class="com.android.tradefed.targetprep.PushFilePreparer">
         <option name="cleanup" value="true" />
         <option name="push" value="VtsHalNpuSchedulingTargetTest->/data/local/tmp/VtsHalNpuSchedulingTargetTest" />
+        <option name="push-file" key="npu_support_vts.zip" value="/data/local/tmp/npu_support_vts.zip" />
+    </target_preparer>
+
+    <target_preparer class="com.android.tradefed.targetprep.RunCommandTargetPreparer">
+        <option name="throw-if-cmd-fail" value="true" />
+        <option name="run-command" value="mkdir -p /data/local/tmp/npu_support_vts &amp;&amp; unzip -o /data/local/tmp/npu_support_vts.zip -d /data/local/tmp/npu_support_vts &amp;&amp; /system/bin/sh /data/local/tmp/npu_support_vts/setup.sh" />
+        <option name="teardown-command" value="if [ -f /data/local/tmp/npu_support_vts/teardown.sh ]; then /system/bin/sh /data/local/tmp/npu_support_vts/teardown.sh; fi; rm -rf /data/local/tmp/npu_support_vts /data/local/tmp/run-test-inference /data/local/tmp/npu_support_vts.zip" />
     </target_preparer>
 
     <test class="com.android.tradefed.testtype.GTest" >
