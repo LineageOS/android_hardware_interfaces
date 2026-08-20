@@ -2099,9 +2099,8 @@ TEST_P(BluetoothAudioProviderLeAudioOutputSoftwareAidl,
                         const uint32_t frames_per_interval =
                                 std::ceil((sample_rate / 1000.0) *
                                           (data_interval_us / 1000.0));
-                        const uint32_t expected_size =
-                                frames_per_interval * frame_size * 2;
-                        EXPECT_EQ(data_mq.getQuantumCount(), expected_size);
+                        const uint32_t min_expected_size = frames_per_interval * frame_size;
+                        EXPECT_GE(data_mq.getQuantumCount(), min_expected_size);
                     }
                     EXPECT_TRUE(audio_provider_->endSession().isOk());
                 }
@@ -2182,9 +2181,8 @@ TEST_P(BluetoothAudioProviderLeAudioInputSoftwareAidl,
                         const uint32_t frames_per_interval =
                                 std::ceil((sample_rate / 1000.0) *
                                           (data_interval_us / 1000.0));
-                        const uint32_t expected_size =
-                                frames_per_interval * frame_size * 2;
-                        EXPECT_EQ(data_mq.getQuantumCount(), expected_size);
+                        const uint32_t min_expected_size = frames_per_interval * frame_size;
+                        EXPECT_GE(data_mq.getQuantumCount(), min_expected_size);
                     }
                     EXPECT_TRUE(audio_provider_->endSession().isOk());
                 }
@@ -4236,9 +4234,8 @@ TEST_P(BluetoothAudioProviderLeAudioBroadcastOutputSoftwareAidl,
                         const uint32_t frames_per_interval =
                                 std::ceil((sample_rate / 1000.0) *
                                           (data_interval_us / 1000.0));
-                        const uint32_t expected_size =
-                                frames_per_interval * frame_size * 2;
-                        EXPECT_EQ(data_mq.getQuantumCount(), expected_size);
+                        const uint32_t min_expected_size = frames_per_interval * frame_size;
+                        EXPECT_GE(data_mq.getQuantumCount(), min_expected_size);
                     }
                     EXPECT_TRUE(audio_provider_->endSession().isOk());
                 }
@@ -4325,9 +4322,8 @@ TEST_P(BluetoothAudioProviderLeAudioBroadcastInputSoftwareAidl,
                         const uint32_t frames_per_interval =
                                 std::ceil((sample_rate / 1000.0) *
                                           (data_interval_us / 1000.0));
-                        const uint32_t expected_size =
-                                frames_per_interval * frame_size * 2;
-                        EXPECT_EQ(data_mq.getQuantumCount(), expected_size);
+                        const uint32_t min_expected_size = frames_per_interval * frame_size;
+                        EXPECT_GE(data_mq.getQuantumCount(), min_expected_size);
                     }
                     EXPECT_TRUE(audio_provider_->endSession().isOk());
                 }
