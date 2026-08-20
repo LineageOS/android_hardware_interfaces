@@ -19,9 +19,10 @@ MODULE := $(LOCAL_DIR)
 
 MODULE_AIDL_STABLE := true
 
-MODULE_AIDL_VERSION := 5
+MODULE_AIDL_VERSION := 6
 
-AIDL_DIR = $(LOCAL_DIR)/aidl_api/android.hardware.security.keymint/$(MODULE_AIDL_VERSION)
+# TODO: Revert to $(MODULE_AIDL_VERSION) once KeyMint V6 is frozen.
+AIDL_DIR = $(LOCAL_DIR)/aidl_api/android.hardware.security.keymint/current
 SECURECLOCK_AIDL_DIR := hardware/interfaces/security/secureclock/aidl
 
 MODULE_CRATE_NAME := android_hardware_security_keymint

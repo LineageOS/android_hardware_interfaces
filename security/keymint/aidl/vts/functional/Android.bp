@@ -58,6 +58,10 @@ cc_defaults {
         "libvendorsupport",
         "lib_android_keymaster_keymint_utils_fake_latest",
     ],
+    cflags: select(release_flag("RELEASE_AIDL_USE_UNFROZEN"), {
+        true: ["-DRELEASE_AIDL_USE_UNFROZEN"],
+        default: [],
+    }),
 }
 
 cc_test {
