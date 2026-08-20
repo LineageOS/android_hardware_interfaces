@@ -1,22 +1,52 @@
 {
   "presubmit": [
     {
-      "name": "neuralnetworks_utils_hal_common_test"
+      "name": "neuralnetworks_utils_hal_common_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "neuralnetworks_utils_hal_1_0_test"
+      "name": "neuralnetworks_utils_hal_1_0_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "neuralnetworks_utils_hal_1_1_test"
+      "name": "neuralnetworks_utils_hal_1_1_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "neuralnetworks_utils_hal_1_2_test"
+      "name": "neuralnetworks_utils_hal_1_2_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "neuralnetworks_utils_hal_1_3_test"
+      "name": "neuralnetworks_utils_hal_1_3_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     },
     {
-      "name": "neuralnetworks_utils_hal_aidl_test"
+      "name": "neuralnetworks_utils_hal_aidl_test",
+      "options": [
+        {
+          "coverage-flush": "false"
+        }
+      ]
     }
   ],
   "presubmit-large": [
