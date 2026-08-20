@@ -80,6 +80,7 @@ class BluetoothAudioPortMock : public BluetoothAudioPort {
     static constexpr int32_t kLatencyMs = 11;
 
     static std::atomic<bool> sSuspendCalled;
+    static std::atomic<int> sRegisterPortCallCount;
     static ::aidl::android::hardware::bluetooth::audio::PcmConfiguration sMockAudioConfig;
 
     BluetoothAudioPortMock() = default;
@@ -87,6 +88,7 @@ class BluetoothAudioPortMock : public BluetoothAudioPort {
 
     bool registerPort(const ::aidl::android::media::audio::common::AudioDeviceDescription&
                               description) override {
+        sRegisterPortCallCount++;
         if (mInstances.count(description)) {
             LOG(DEBUG) << __func__ << ": Proxy for " << description << " already exists";
             return false;
@@ -182,6 +184,7 @@ class BluetoothAudioPortMock : public BluetoothAudioPort {
 
 std::set<AudioDeviceDescription> BluetoothAudioPortMock::mInstances;
 std::atomic<bool> BluetoothAudioPortMock::sSuspendCalled = false;
+std::atomic<int> BluetoothAudioPortMock::sRegisterPortCallCount = 0;
 ::aidl::android::hardware::bluetooth::audio::PcmConfiguration
         BluetoothAudioPortMock::sMockAudioConfig = kDefaultMockAudioConfig;
 
@@ -206,6 +209,7 @@ class ModuleBluetoothMock : public ModuleBluetoothBase {
     using ModuleBluetoothBase::resetAudioPatch;
     using ModuleBluetoothBase::setAudioPatch;
     using ModuleBluetoothBase::setAudioPortConfig;
+    using ModuleBluetoothBase::setModuleDebug;
 
   protected:
     std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort> createProxyInstance(
@@ -221,6 +225,7 @@ using aidl::android::hardware::audio::core::ModuleBluetoothMock;
 class ModuleBluetoothTest : public ::testing::Test {
   protected:
     void SetUp() override {
+        BluetoothAudioPortMock::sRegisterPortCallCount = 0;
         auto config = ::aidl::android::hardware::audio::core::internal::getConfiguration(
                 Module::Type::BLUETOOTH);
         module = ndk::SharedRefBase::make<ModuleBluetoothMock>(std::move(config));
@@ -230,6 +235,7 @@ class ModuleBluetoothTest : public ::testing::Test {
     }
 
     void TearDown() override {
+        BluetoothAudioPortMock::sRegisterPortCallCount = 0;
         BluetoothAudioPortMock::sMockAudioConfig =
                 android::bluetooth::audio::aidl::kDefaultMockAudioConfig;
     }
@@ -794,6 +800,54 @@ TEST_F(ModuleBluetoothTest, LeAudioNotManagedByAudio) {
 TEST_F(ModuleBluetoothTest, LeAudioManagedByAudio) {
     ASSERT_NO_FATAL_FAILURE(runLeAudioManagedByAudioScenario(true /*isScoManagedByAudio*/,
                                                              false /*expectSuspend*/));
+}
+
+TEST_F(ModuleBluetoothTest, SimulateDeviceConnectionsNoBtProxy) {
+    ASSERT_IS_OK(module->setModuleDebug(::aidl::android::hardware::audio::core::ModuleDebug{
+            .simulateDeviceConnections = true}));
+    BluetoothAudioPortMock::sRegisterPortCallCount = 0;
+
+    // 1. Connect a Bluetooth device with simulation enabled
+    auto ports = moduleConfig->getExternalDevicePorts();
+    auto portIt = std::find_if(ports.begin(), ports.end(), [](const auto& p) {
+        return p.ext.template get<AudioPortExt::Tag::device>().device.type.type ==
+               AudioDeviceType::OUT_HEADPHONE;
+    });
+    ASSERT_NE(portIt, ports.end()) << "No OUT_HEADPHONE port found";
+    AudioPort connectedPort;
+    ASSERT_NO_FATAL_FAILURE(connectExternalDevice(*portIt, &connectedPort));
+
+    // 2. Configure Device and Mix Ports
+    auto devicePortConfig = moduleConfig->getSingleConfigForDevicePort(connectedPort);
+    AudioPortConfig appliedDeviceConfig;
+    bool applied = false;
+    ASSERT_IS_OK(module->setAudioPortConfig(devicePortConfig, &appliedDeviceConfig, &applied));
+
+    auto mixPorts = moduleConfig->getRoutableMixPortsForDevicePort(connectedPort, true);
+    ASSERT_FALSE(mixPorts.empty()) << "No routable mix ports found";
+    auto mixPortConfig = moduleConfig->getSingleConfigForMixPort(false, mixPorts[0]);
+    const int mixPortHandle = 1671;
+    mixPortConfig->ext.get<AudioPortExt::mix>().handle = mixPortHandle;
+    AudioPortConfig appliedMixConfig;
+    ASSERT_IS_OK(module->setAudioPortConfig(*mixPortConfig, &appliedMixConfig, &applied));
+
+    // 3. Set Audio Patch
+    AudioPatch patch;
+    patch.sourcePortConfigIds = {appliedMixConfig.id};
+    patch.sinkPortConfigIds = {appliedDeviceConfig.id};
+    AudioPatch appliedPatch;
+    ASSERT_IS_OK(module->setAudioPatch(patch, &appliedPatch));
+
+    // 4. Open an output stream
+    OpenOutputStreamArguments args;
+    args.portConfigId = appliedMixConfig.id;
+    args.bufferSizeFrames = appliedPatch.minimumStreamBufferSizeFrames;
+    OpenOutputStreamReturn ret;
+    ASSERT_IS_OK(module->openOutputStream(args, &ret));
+    ASSERT_NE(nullptr, ret.stream);
+
+    // 5. Verify that Bluetooth proxy was never registered/contacted
+    EXPECT_EQ(0, BluetoothAudioPortMock::sRegisterPortCallCount.load());
 }
 
 int main(int argc, char** argv) {
