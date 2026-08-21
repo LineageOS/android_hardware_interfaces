@@ -26,6 +26,8 @@
 #include <utils/SystemClock.h>
 #include <utils/Trace.h>
 
+#include <aidl/android/media/audio/common/Boolean.h>
+
 #include "core-impl/Stream.h"
 
 using aidl::android::hardware::audio::common::AudioOffloadMetadata;
@@ -44,6 +46,7 @@ using aidl::android::media::audio::common::AudioLatencyMode;
 using aidl::android::media::audio::common::AudioOffloadInfo;
 using aidl::android::media::audio::common::AudioOutputFlags;
 using aidl::android::media::audio::common::AudioPlaybackRate;
+using aidl::android::media::audio::common::Boolean;
 using aidl::android::media::audio::common::FlushFromFrameAccuracy;
 using aidl::android::media::audio::common::MicrophoneDynamicInfo;
 using aidl::android::media::audio::common::MicrophoneInfo;
@@ -951,18 +954,54 @@ ndk::ScopedAStatus StreamCommonImpl::updateHwAvSyncId(int32_t in_hwAvSyncId) {
     return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
 }
 
+const std::string StreamCommonImpl::kSimulateHwFailuresName = "aosp.simulateHwFailures";
+
 ndk::ScopedAStatus StreamCommonImpl::getVendorParameters(
         const std::vector<std::string>& in_ids, std::vector<VendorParameter>* _aidl_return) {
     LOG(DEBUG) << __func__ << ": id count: " << in_ids.size();
-    (void)_aidl_return;
-    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+    bool allParametersKnown = true;
+    for (const auto& id : in_ids) {
+        if (id == kSimulateHwFailuresName) {
+            VendorParameter simulateHwFailures{.id = id};
+            simulateHwFailures.ext.setParcelable(Boolean{mSimulateHwFailures.load()});
+            _aidl_return->push_back(std::move(simulateHwFailures));
+        } else {
+            allParametersKnown = false;
+            LOG(VERBOSE) << __func__ << ": unrecognized parameter \"" << id << "\"";
+        }
+    }
+    if (!allParametersKnown) {
+        _aidl_return->clear();
+        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+    }
+    return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus StreamCommonImpl::setVendorParameters(
         const std::vector<VendorParameter>& in_parameters, bool in_async) {
     LOG(DEBUG) << __func__ << ": parameters count " << in_parameters.size()
                << ", async: " << in_async;
-    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+    bool allParametersKnown = true;
+    std::optional<bool> simulateHwFailures;
+    for (const auto& p : in_parameters) {
+        if (p.id == kSimulateHwFailuresName) {
+            bool value = false;
+            if (!extractParameter<Boolean>(p, &value)) {
+                return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+            }
+            simulateHwFailures = value;
+        } else {
+            allParametersKnown = false;
+            LOG(VERBOSE) << __func__ << ": unrecognized parameter \"" << p.id << "\"";
+        }
+    }
+    if (!allParametersKnown) {
+        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+    }
+    if (simulateHwFailures.has_value()) {
+        mSimulateHwFailures.store(simulateHwFailures.value());
+    }
+    return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus StreamCommonImpl::addEffect(

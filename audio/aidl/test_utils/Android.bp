@@ -21,6 +21,7 @@ cc_library_static {
     ],
     shared_libs: [
         "libaudioaidlcommon",
+        "libbase",
         "libbinder",
         "libbinder_ndk",
         "liblog",

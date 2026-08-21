@@ -56,6 +56,8 @@ class HalDeathRecipient {
     void binderDied();
 };
 
+bool isEmulator();
+
 namespace detail {
 
 class TestExecutionTracer : public ::testing::EmptyTestEventListener {

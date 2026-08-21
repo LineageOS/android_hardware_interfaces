@@ -530,6 +530,8 @@ class StreamCommonImpl : virtual public StreamCommonInterface, virtual public Dr
                   isInput(metadata) ? getDefaultInWorkerCreator() : getDefaultOutWorkerCreator()) {}
     ~StreamCommonImpl();
 
+    static const std::string kSimulateHwFailuresName;
+
     ndk::ScopedAStatus close() override;
     ndk::ScopedAStatus prepareToClose() override;
     ndk::ScopedAStatus updateHwAvSyncId(int32_t in_hwAvSyncId) override;
@@ -551,6 +553,7 @@ class StreamCommonImpl : virtual public StreamCommonInterface, virtual public Dr
     ndk::ScopedAStatus initInstance(
             const std::shared_ptr<StreamCommonInterface>& delegate) override;
     const StreamContext& getContext() const override { return mContext; }
+    bool getSimulateHwFailures() const { return mSimulateHwFailures.load(); }
     bool isClosed() const override { return mWorker->isClosed(); }
     bool isWorkerStopIssued() const override { return mWorkerStopIssued.load(); }
     const ConnectedDevices& getConnectedDevices() const override { return mConnectedDevices; }
@@ -589,6 +592,7 @@ class StreamCommonImpl : virtual public StreamCommonInterface, virtual public Dr
 
   private:
     std::atomic<bool> mWorkerStopIssued = false;
+    std::atomic<bool> mSimulateHwFailures = false;
 };
 
 // Note: 'StreamIn/Out' can not be used on their own. Instead, they must be used for defining
