@@ -19,6 +19,7 @@ package android.hardware.wifi.supplicant;
 import android.hardware.wifi.supplicant.DebugLevel;
 import android.hardware.wifi.supplicant.INonStandardCertCallback;
 import android.hardware.wifi.supplicant.ISupplicantCallback;
+import android.hardware.wifi.supplicant.ISupplicantNanIface;
 import android.hardware.wifi.supplicant.ISupplicantP2pIface;
 import android.hardware.wifi.supplicant.ISupplicantStaIface;
 import android.hardware.wifi.supplicant.ISupplicantWifiRttController;
@@ -195,4 +196,27 @@ interface ISupplicant {
      *         |SupplicantStatusCode.FAILURE_IFACE_UNKNOWN|
      */
     @PropagateAllowBlocking ISupplicantWifiRttController createRttController(in String ifName);
+
+    /**
+     * Add a NAN interface to the supplicant.
+     *
+     * @param ifName Name of the interface.
+     * @return AIDL interface object representing the interface if successful, null otherwise.
+     * @throws ServiceSpecificException with one of the following values:
+     *         |SupplicantStatusCode.FAILURE_ARGS_INVALID|,
+     *         |SupplicantStatusCode.FAILURE_UNKNOWN|,
+     *         |SupplicantStatusCode.FAILURE_IFACE_EXISTS|
+     */
+    @PropagateAllowBlocking ISupplicantNanIface addNanInterface(in String ifName);
+
+    /**
+     * Remove a NAN interface from the supplicant.
+     *
+     * @param iface AIDL interface object representing the interface.
+     * @throws ServiceSpecificException with one of the following values:
+     *         |SupplicantStatusCode.FAILURE_ARGS_INVALID|,
+     *         |SupplicantStatusCode.FAILURE_UNKNOWN|,
+     *         |SupplicantStatusCode.FAILURE_IFACE_UNKNOWN|
+     */
+    void removeNanInterface(in ISupplicantNanIface iface);
 }
