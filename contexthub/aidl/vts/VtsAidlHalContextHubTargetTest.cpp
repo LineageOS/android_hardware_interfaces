@@ -1421,7 +1421,8 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
             16,  // max blocks
             1,   // min blocks
             dataNotifier,
-            RemoteNotifyArgs{.fn = [](const RemoteEndpointId&) {}, .id = remoteEndpointId});
+            RemoteNotifyArgs{.fn = [](const RemoteEndpointId&, bool /*waking*/) {},
+                             .id = remoteEndpointId});
     ASSERT_TRUE(producerRes.ok()) << "Producer createRemote failed with status: "
                                   << producerRes.status().str();
     std::optional<Producer<uint8_t>> producerOpt;
@@ -1501,7 +1502,8 @@ TEST_P(ContextHubDataFlowEchoTest, TestDataFlowEchoVerifyContent) {
     auto consumerRes = Consumer<uint8_t>::createRemote(
             echoRegion, std::nullopt, echoHandle.info->metadataOffsetBytes,
             echoHandle.metadataOffsetBytes,
-            RemoteNotifyArgs{.fn = [](const RemoteEndpointId&) {}, .id = remoteEndpointId});
+            RemoteNotifyArgs{.fn = [](const RemoteEndpointId&, bool /*waking*/) {},
+                             .id = remoteEndpointId});
     ASSERT_TRUE(consumerRes.ok()) << "failed to create remote consumer: "
                                   << consumerRes.status().str();
     std::optional<Consumer<uint8_t>> consumerOpt;

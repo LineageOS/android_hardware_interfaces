@@ -902,7 +902,7 @@ void ContextHub::HubInterface::createEchoDataFlow(
     pw::Result<std::variant<UntypedConsumer, VariableDataConsumer>> consumerRes =
             createRemoteConsumer(echoRegion, echoMetadataRegion, dataFlow.info.metadataOffsetBytes,
                                  sinkMetadataOffset,
-                                 RemoteNotifyArgs{.fn = [](const RemoteEndpointId&) {},
+                                 RemoteNotifyArgs{.fn = [](const RemoteEndpointId&, bool /*waking*/) {},
                                                   .id = offloadEndpointId});
     if (!consumerRes.ok()) {
         ALOGE("Echo: createRemoteConsumer failed, status: %s", consumerRes.status().str());
@@ -966,7 +966,7 @@ void ContextHub::HubInterface::createEchoDataFlow(
                             hostRegion, kQueueBlockCapacity, consumer.getElementSize(),
                             consumer.getElementAlignment(), kMaxBlockCount, kMinBlockCount,
                             mDataNotifier,
-                            RemoteNotifyArgs{.fn = [](const RemoteEndpointId&) {},
+                            RemoteNotifyArgs{.fn = [](const RemoteEndpointId&, bool /*waking*/) {},
                                              .id = offloadEndpointId},
                             /*memAccess=*/nullptr);
                     if (!producerRes.ok()) {
@@ -980,7 +980,7 @@ void ContextHub::HubInterface::createEchoDataFlow(
                             VariableDataProducer::createRemote(
                                     hostRegion, kQueueBlockCapacity, kMaxBlockCount, kMinBlockCount,
                                     mDataNotifier,
-                                    RemoteNotifyArgs{.fn = [](const RemoteEndpointId&) {},
+                                    RemoteNotifyArgs{.fn = [](const RemoteEndpointId&, bool /*waking*/) {},
                                                      .id = offloadEndpointId},
                                     /* memAccess= */ nullptr);
                     if (!producerRes.ok()) {
