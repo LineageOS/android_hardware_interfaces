@@ -53,7 +53,7 @@ impl Deref for PayloadContainer {
 struct PacketData {
     packet_type_byte: u8,
     payload: PayloadContainer,
-    direction: AtomicU8,
+    destination: AtomicU8,
     source: AtomicU8,
     transport: AtomicI32,
 }
@@ -113,7 +113,7 @@ impl TryFrom<Vec<u8>> for Packet {
             inner: Arc::new(PacketData {
                 packet_type_byte,
                 payload: PayloadContainer::Standard(data),
-                direction: AtomicU8::new(PacketDestination::None.into()),
+                destination: AtomicU8::new(PacketDestination::None.into()),
                 source: AtomicU8::new(PacketSource::None.into()),
                 transport: AtomicI32::new(TransportType::Default.into()),
             }),
@@ -140,7 +140,7 @@ impl Packet {
             inner: Arc::new(PacketData {
                 packet_type_byte: packet_type.into(),
                 payload: PayloadContainer::Standard(payload),
-                direction: AtomicU8::new(PacketDestination::None.into()),
+                destination: AtomicU8::new(PacketDestination::None.into()),
                 source: AtomicU8::new(PacketSource::None.into()),
                 transport: AtomicI32::new(TransportType::Default.into()),
             }),
@@ -153,7 +153,7 @@ impl Packet {
             inner: Arc::new(PacketData {
                 packet_type_byte,
                 payload: PayloadContainer::Pooled(data),
-                direction: AtomicU8::new(PacketDestination::None.into()),
+                destination: AtomicU8::new(PacketDestination::None.into()),
                 source: AtomicU8::new(PacketSource::None.into()),
                 transport: AtomicI32::new(TransportType::Default.into()),
             }),
@@ -204,8 +204,8 @@ impl Packet {
 
     /// Gets the final destination of the packet.
     /// Returns the `PacketDestination` enum value.
-    pub fn get_direction(&self) -> PacketDestination {
-        PacketDestination::try_from(self.inner.direction.load(Ordering::SeqCst))
+    pub fn get_destination(&self) -> PacketDestination {
+        PacketDestination::try_from(self.inner.destination.load(Ordering::SeqCst))
             .unwrap_or(PacketDestination::None)
     }
 
@@ -214,8 +214,8 @@ impl Packet {
     /// # Note
     /// It is **not recommended** to use this API directly. The destination
     /// of the packet will be set once it is processed by the HAL.
-    pub fn set_direction(&self, direction: PacketDestination) {
-        self.inner.direction.store(direction.into(), Ordering::SeqCst);
+    pub fn set_destination(&self, destination: PacketDestination) {
+        self.inner.destination.store(destination.into(), Ordering::SeqCst);
     }
 
     /// Gets the source of the packet.
@@ -555,8 +555,8 @@ mod tests {
         // Test all destinations
         for i in 0..=3 {
             if let Ok(dest) = PacketDestination::try_from(i) {
-                p.set_direction(dest);
-                assert_eq!(p.get_direction(), dest);
+                p.set_destination(dest);
+                assert_eq!(p.get_destination(), dest);
             }
         }
 
