@@ -45,6 +45,7 @@ parcelable GnssAssistance {
   parcelable GnssSatelliteCorrections {
     int svid;
     android.hardware.gnss.gnss_assistance.IonosphericCorrection[] ionosphericCorrections;
+    android.hardware.gnss.gnss_assistance.DgnssCorrection[] dgnssCorrections = {};
   }
   @VintfStability
   parcelable GpsAssistance {

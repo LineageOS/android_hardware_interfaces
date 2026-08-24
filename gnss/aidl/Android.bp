@@ -70,7 +70,7 @@ aidl_interface {
         },
 
     ],
-    frozen: true,
+    frozen: false,
 
 }
 
@@ -80,20 +80,20 @@ aidl_interface {
 cc_defaults {
     name: "gnss_use_latest_hal_aidl_cpp_static",
     static_libs: [
-        "android.hardware.gnss-V7-cpp",
+        "android.hardware.gnss-V8-cpp",
     ],
 }
 
 cc_defaults {
     name: "gnss_use_latest_hal_aidl_cpp_shared",
     shared_libs: [
-        "android.hardware.gnss-V7-cpp",
+        "android.hardware.gnss-V8-cpp",
     ],
 }
 
 cc_defaults {
     name: "gnss_use_latest_hal_aidl_ndk_shared",
     shared_libs: [
-        "android.hardware.gnss-V7-ndk",
+        "android.hardware.gnss-V8-ndk",
     ],
 }
