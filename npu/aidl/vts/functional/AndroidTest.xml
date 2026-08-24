@@ -28,8 +28,8 @@
 
     <target_preparer class="com.android.tradefed.targetprep.RunCommandTargetPreparer">
         <option name="throw-if-cmd-fail" value="true" />
-        <option name="run-command" value="mkdir -p /data/local/tmp/npu_support_vts &amp;&amp; unzip -o /data/local/tmp/npu_support_vts.zip -d /data/local/tmp/npu_support_vts &amp;&amp; /system/bin/sh /data/local/tmp/npu_support_vts/setup.sh" />
-        <option name="teardown-command" value="if [ -f /data/local/tmp/npu_support_vts/teardown.sh ]; then /system/bin/sh /data/local/tmp/npu_support_vts/teardown.sh; fi; rm -rf /data/local/tmp/npu_support_vts /data/local/tmp/run-test-inference /data/local/tmp/npu_support_vts.zip" />
+        <option name="run-command" value="cmd npu disable || true; mkdir -p /data/local/tmp/npu_support_vts &amp;&amp; unzip -o /data/local/tmp/npu_support_vts.zip -d /data/local/tmp/npu_support_vts &amp;&amp; /system/bin/sh /data/local/tmp/npu_support_vts/setup.sh" />
+        <option name="teardown-command" value="if [ -f /data/local/tmp/npu_support_vts/teardown.sh ]; then /system/bin/sh /data/local/tmp/npu_support_vts/teardown.sh; fi; rm -rf /data/local/tmp/npu_support_vts /data/local/tmp/run-test-inference /data/local/tmp/npu_support_vts.zip; cmd npu enable || true" />
     </target_preparer>
 
     <test class="com.android.tradefed.testtype.GTest" >
