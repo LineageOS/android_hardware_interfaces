@@ -39,11 +39,15 @@ cc_test {
         "-Wextra",
     ],
     shared_libs: [
+        "libbinder",
         "libbinder_ndk",
         "libcrypto",
+        "libbase",
+        "packagemanager_aidl-cpp",
     ],
     static_libs: [
         "android.hardware.security.sharedsecret-V1-ndk",
+        "libvendorsupport",
     ],
     test_suites: [
         "general-tests",

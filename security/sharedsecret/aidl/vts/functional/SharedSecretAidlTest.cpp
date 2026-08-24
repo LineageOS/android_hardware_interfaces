@@ -21,7 +21,10 @@
 #include <aidl/android/hardware/security/keymint/ErrorCode.h>
 #include <aidl/android/hardware/security/sharedsecret/ISharedSecret.h>
 #include <android/binder_manager.h>
+#include <android/content/pm/IPackageManagerNative.h>
+#include <binder/IServiceManager.h>
 #include <gtest/gtest.h>
+#include <vendorsupport/api_level.h>
 #include <algorithm>
 #include <memory>
 #include <vector>
@@ -32,6 +35,37 @@ using ::std::shared_ptr;
 using ::std::unique_ptr;
 using ::std::vector;
 using Status = ::ndk::ScopedAStatus;
+using ::android::defaultServiceManager;
+using ::android::IBinder;
+using ::android::interface_cast;
+using ::android::IServiceManager;
+using ::android::sp;
+using ::android::String16;
+using ::android::content::pm::IPackageManagerNative;
+
+sp<IPackageManagerNative> getPackageManagerNative() {
+    sp<IServiceManager> sm(defaultServiceManager());
+    sp<IBinder> binder(sm->waitForService(String16("package_native")));
+    if (binder == nullptr) {
+        GTEST_LOG_(ERROR) << "waitForService package_native failed";
+        return nullptr;
+    }
+    return interface_cast<IPackageManagerNative>(binder);
+}
+
+bool check_strongbox_keystore(int version = 0) {
+    auto packageMgr = getPackageManagerNative();
+    if (packageMgr == nullptr) return false;
+    bool hasFeature = false;
+    auto status = packageMgr->hasSystemFeature(String16("android.hardware.strongbox_keystore"),
+                                               version, &hasFeature);
+    if (!status.isOk()) {
+        GTEST_LOG_(ERROR) << "hasSystemFeature('android.hardware.strongbox_keystore', " << version
+                          << ") failed: " << status;
+        return false;
+    }
+    return hasFeature;
+}
 
 class SharedSecretWrapper {
   public:
@@ -163,7 +197,7 @@ class SharedSecretAidlTestBase : public ::testing::Test {
     const vector<shared_ptr<ISharedSecret>>& allSharedSecrets() { return allSharedSecrets_; }
 
     static void SetUpTestCase() {
-        ASSERT_TRUE(allSharedSecrets_.empty()) << "The Shared Secret vector is not empty.";
+        allSharedSecrets_.clear();
         auto names = ::android::getAidlHalInstanceNames(ISharedSecret::descriptor);
         for (const auto& name : names) {
             auto servicePtr = getSharedSecretService(name.c_str());
@@ -435,6 +469,28 @@ TEST_P(SharedSecretAidlTest, ComputeSharedSecretShortSeed) {
 
 INSTANTIATE_TEST_SUITE_P(V1, SharedSecretAidlTest,
                          ::testing::Values(SharedSecretAidlTestBase::getV1Wrappers));
+
+TEST_F(SharedSecretAidlTestBase, ServicePresenceRequirements) {
+    if (AVendorSupport_getVendorApiLevel() < AVendorSupport_getVendorApiLevelOf(38)) {
+        GTEST_SKIP() << "ServicePresenceRequirements test applies only to 27Q2 VSR and newer.";
+    }
+
+    std::string default_name = std::string(ISharedSecret::descriptor) + "/default";
+    std::string strongbox_name = std::string(ISharedSecret::descriptor) + "/strongbox";
+
+    // 1. For all devices, a /default instance exists.
+    bool has_default = AServiceManager_isDeclared(default_name.c_str());
+    ASSERT_TRUE(has_default) << "A '/default' instance of ISharedSecret must exist.";
+
+    // 2. For a device declaring FEATURE_STRONGBOX_KEYSTORE, a /strongbox instance exists.
+    bool has_strongbox_feature = check_strongbox_keystore();
+    if (has_strongbox_feature) {
+        bool has_strongbox = AServiceManager_isDeclared(strongbox_name.c_str());
+        ASSERT_TRUE(has_strongbox)
+                << "Device declares FEATURE_STRONGBOX_KEYSTORE but is missing '/strongbox' "
+                   "instance of ISharedSecret.";
+    }
+}
 
 }  // namespace aidl::android::hardware::security::sharedsecret::test
 
