@@ -13,11 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#![allow(unused_imports, dead_code)]
 
 //! RouterActor asynchronous event loop, self-cleaning monitor registry, and state broadcasting.
 
 use crate::chip::{ChipProvisioner, ChipProvisionerFactory, DefaultChipProvisioner};
+use crate::hal::HalSystem;
 use crate::packet::Packet;
 use crate::router::command_queue::HciCommandQueue;
 use crate::router::handle::{RouterHandle, RouterTask};
@@ -41,6 +41,7 @@ struct ActiveMonitor {
 }
 
 pub struct RouterActor {
+    system: Arc<HalSystem>,
     router_task_receiver: mpsc::Receiver<RouterTask>,
     router_sys_receiver: mpsc::Receiver<RouterSystemTask>,
     transports: HashMap<TransportType, ActiveTransport>,
@@ -61,7 +62,7 @@ pub struct RouterActor {
 impl RouterActor {
     /// Spawns a background `RouterActor` event loop onto the async runtime and returns a
     /// cloneable pair of `RouterHandle` and `RouterSystemHandle` for communicating with it.
-    pub(crate) fn spawn() -> (RouterHandle, RouterSystemHandle) {
+    pub(crate) fn spawn(system: Arc<HalSystem>) -> (RouterHandle, RouterSystemHandle) {
         let (task_sender, task_receiver) = mpsc::channel(DEFAULT_CHANNEL_CAPACITY);
         let (sys_sender, sys_receiver) = mpsc::channel(DEFAULT_CHANNEL_CAPACITY);
         let (hal_state_sender, hal_state_receiver) = watch::channel(HalState::Shutdown);
@@ -69,6 +70,7 @@ impl RouterActor {
         let handle = RouterHandle::new(task_sender.clone(), hal_state_receiver);
 
         let mut actor = Self {
+            system,
             router_task_receiver: task_receiver,
             router_sys_receiver: sys_receiver,
             transports: HashMap::new(),
@@ -176,7 +178,7 @@ impl RouterActor {
         if self.hal_state == HalState::Shutdown {
             return false;
         }
-        packet.set_direction(PacketDestination::Controller);
+        packet.set_destination(PacketDestination::Controller);
         if self.dispatch_packet_to_clients(&packet) == MonitorMode::Intercept {
             return true;
         }
@@ -191,7 +193,7 @@ impl RouterActor {
         if self.hal_state == HalState::Shutdown {
             return false;
         }
-        packet.set_direction(PacketDestination::Controller);
+        packet.set_destination(PacketDestination::Controller);
         if self.dispatch_packet_to_clients(&packet) == MonitorMode::Intercept {
             return true;
         }
@@ -228,7 +230,7 @@ impl RouterActor {
         if self.hal_state == HalState::Shutdown {
             return false;
         }
-        packet.set_direction(PacketDestination::Controller);
+        packet.set_destination(PacketDestination::Controller);
         if self.dispatch_packet_to_clients(&packet) == MonitorMode::Intercept {
             return true;
         }
@@ -248,7 +250,10 @@ impl RouterActor {
 
     fn init_transport_stream(&mut self, transport_type: TransportType) -> bool {
         if self.transport_manager.is_none() {
-            self.transport_manager = Some(Box::new(TransportManagerImpl::default()));
+            self.transport_manager = Some(Box::new(TransportManagerImpl::new(
+                Arc::clone(&self.system),
+                vec![TransportType::UartH4, TransportType::Default],
+            )));
         }
         if let Some(manager) = self.transport_manager.as_mut() {
             match manager.acquire_transport(transport_type) {
@@ -346,6 +351,10 @@ impl RouterActor {
 
         // 3. Launch staged firmware provisioning sequence in background task
         if let Some(sys_sender) = self.weak_router_sys_sender.upgrade() {
+            let system = Arc::clone(&self.system);
+            let weak_task_sender = self.weak_router_task_sender.clone();
+            let hal_state_sender = self.hal_state_sender.clone();
+
             tokio::spawn(async move {
                 let transition = |state: HalState| {
                     let sender = sys_sender.clone();
@@ -366,13 +375,15 @@ impl RouterActor {
                 };
 
                 transition(HalState::Init).await;
-                provisioner.initialize();
+                if let Some(task_sender) = weak_task_sender.upgrade() {
+                    let handle = RouterHandle::new(task_sender, hal_state_sender.subscribe());
+                    provisioner.initialize(&system, &handle);
+                }
 
                 transition(HalState::PreFirmwareDownload).await;
                 if !provisioner.pre_firmware_download().await {
                     log::error!("pre_firmware_download failed; shutting down HAL.");
                     transition(HalState::Shutdown).await;
-                    let _ = init_response_sender.send(false);
                     return;
                 }
 
@@ -380,7 +391,6 @@ impl RouterActor {
                 if !provisioner.firmware_downloading().await {
                     log::error!("firmware_downloading failed; shutting down HAL.");
                     transition(HalState::Shutdown).await;
-                    let _ = init_response_sender.send(false);
                     return;
                 }
 
@@ -388,7 +398,6 @@ impl RouterActor {
                 if !provisioner.firmware_download_completed().await {
                     log::error!("firmware_download_completed failed; shutting down HAL.");
                     transition(HalState::Shutdown).await;
-                    let _ = init_response_sender.send(false);
                     return;
                 }
 
@@ -396,7 +405,6 @@ impl RouterActor {
                 if !provisioner.firmware_ready().await {
                     log::error!("firmware_ready failed; shutting down HAL.");
                     transition(HalState::Shutdown).await;
-                    let _ = init_response_sender.send(false);
                     return;
                 }
 
@@ -404,12 +412,11 @@ impl RouterActor {
                 if !provisioner.bt_chip_ready().await {
                     log::error!("bt_chip_ready failed; shutting down HAL.");
                     transition(HalState::Shutdown).await;
-                    let _ = init_response_sender.send(false);
                     return;
                 }
-
-                let _ = init_response_sender.send(true);
             });
+
+            let _ = init_response_sender.send(true);
         } else {
             let _ = init_response_sender.send(false);
         }
@@ -619,7 +626,7 @@ impl RouterActor {
         if self.hal_state == HalState::Shutdown {
             return false;
         }
-        if packet.get_direction() != PacketDestination::Host {
+        if packet.get_destination() != PacketDestination::Host {
             return false;
         }
 
@@ -654,7 +661,7 @@ impl RouterActor {
             log::warn!("Router is not ready to receive packets in Shutdown state.");
             return;
         }
-        packet.set_direction(PacketDestination::Host);
+        packet.set_destination(PacketDestination::Host);
 
         let is_intercepted = self.dispatch_packet_to_clients(&packet) == MonitorMode::Intercept;
 
@@ -689,11 +696,16 @@ impl RouterActor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chip::MockChipProvisioner;
     use crate::router::MonitorType;
     use crate::transport::MockTransportManager;
     use crate::transport::backend::MockTransportBackend;
     use std::sync::Mutex;
     use tokio::task;
+
+    fn create_test_system() -> Arc<HalSystem> {
+        Arc::new(HalSystem::new().expect("Failed to create HalSystem"))
+    }
 
     async fn setup_router_with_mock_transport() -> (
         RouterHandle,
@@ -701,7 +713,7 @@ mod tests {
         mpsc::Sender<Result<Packet, TransportError>>,
         mpsc::Receiver<Packet>,
     ) {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let (mock_transport_read_sender, mock_transport_read_receiver) =
             mpsc::channel::<Result<Packet, TransportError>>(128);
         let (mock_transport_write_sender, mock_transport_write_receiver) =
@@ -729,7 +741,7 @@ mod tests {
                 Ok(())
             })
         });
-        let active_transport = ActiveTransport::new(Arc::new(mock_backend));
+        let active_transport = ActiveTransport::new(create_test_system(), Arc::new(mock_backend));
 
         let mut mock_manager = MockTransportManager::new();
         mock_manager.expect_acquire_transport().returning(move |_| Ok(active_transport.clone()));
@@ -741,8 +753,7 @@ mod tests {
     }
 
     async fn setup_test_router() -> (RouterHandle, RouterSystemHandle) {
-        let router = crate::router();
-        let sys = crate::system_router();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let mut mock_manager = MockTransportManager::new();
         mock_manager.expect_acquire_transport().returning(|_| {
             let mut mock_backend = MockTransportBackend::new();
@@ -751,7 +762,7 @@ mod tests {
             mock_backend.expect_notify_hal_state_change().returning(|_| ());
             mock_backend.expect_read().returning(|| Box::pin(futures::stream::empty()));
             mock_backend.expect_write().returning(|_| Box::pin(async { Ok(()) }));
-            Ok(ActiveTransport::new(Arc::new(mock_backend)))
+            Ok(ActiveTransport::new(create_test_system(), Arc::new(mock_backend)))
         });
         mock_manager.expect_notify_hal_state_change().returning(|_| ());
         sys.set_transport_manager(Box::new(mock_manager)).await;
@@ -771,7 +782,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_hal_state_machine_transitions() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let mut hal_state_receiver = router.subscribe_hal_state();
         assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
 
@@ -796,7 +807,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_router_monitor_registration_and_raii_cleanup() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
 
         let opcode = 0x0C03; // HciReset
         let monitor =
@@ -847,7 +858,7 @@ mod tests {
         // Expected: regular monitor gets it and stack gets it, interceptor does NOT get it.
         let event_packet =
             Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
-        event_packet.set_direction(PacketDestination::Host);
+        event_packet.set_destination(PacketDestination::Host);
         mock_transport_read_sender.send(Ok(event_packet.clone())).await.unwrap();
         assert_eq!(client_monitor_receiver.recv().await.unwrap(), event_packet);
         assert_eq!(stack_monitor_receiver.recv().await.unwrap(), event_packet);
@@ -856,7 +867,7 @@ mod tests {
         // 5. Send BQR packet through mock read sender
         // Expected: interceptor gets it, stack does NOT get it (`intercepted == true`).
         let bqr_packet = Packet::try_from(vec![0x04, 0xff, 0x04, 0x58, 0x05, 0x00, 0x01]).unwrap();
-        bqr_packet.set_direction(PacketDestination::Host);
+        bqr_packet.set_destination(PacketDestination::Host);
         mock_transport_read_sender.send(Ok(bqr_packet.clone())).await.unwrap();
         assert_eq!(intercept_monitor_receiver.recv().await.unwrap(), bqr_packet);
         assert!(stack_monitor_receiver.try_recv().is_err());
@@ -867,7 +878,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_router_send_packet_when_shutdown_returns_false() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let mut hal_state_receiver = router.subscribe_hal_state();
         assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
 
@@ -1106,7 +1117,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_router_double_shutdown() {
-        let (_router, sys) = RouterActor::spawn();
+        let (_router, sys) = RouterActor::spawn(create_test_system());
         sys.shutdown().await;
         sys.shutdown().await;
     }
@@ -1169,7 +1180,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_dynamic_transport_acquisition_and_caching() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let (mock_transport_read_sender, mock_transport_read_receiver) =
             mpsc::channel::<Result<Packet, TransportError>>(128);
         let (mock_transport_write_sender, mut mock_transport_write_receiver) =
@@ -1196,7 +1207,7 @@ mod tests {
                 Ok(())
             })
         });
-        let active_uarth4 = ActiveTransport::new(Arc::new(mock_uarth4));
+        let active_uarth4 = ActiveTransport::new(create_test_system(), Arc::new(mock_uarth4));
 
         let mut mock_manager = MockTransportManager::new();
         mock_manager
@@ -1209,7 +1220,7 @@ mod tests {
                 default_backend.expect_notify_hal_state_change().returning(|_| ());
                 default_backend.expect_read().returning(|| Box::pin(futures::stream::empty()));
                 default_backend.expect_write().returning(|_| Box::pin(async { Ok(()) }));
-                Ok(ActiveTransport::new(Arc::new(default_backend)))
+                Ok(ActiveTransport::new(create_test_system(), Arc::new(default_backend)))
             });
 
         // UartH4 should be acquired EXACTLY ONCE even when sending multiple UartH4 packets
@@ -1257,7 +1268,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_acquire_transport_failure() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let mut mock_manager = MockTransportManager::new();
 
         // Default transport succeeds on initialization
@@ -1271,7 +1282,7 @@ mod tests {
                 default_backend.expect_notify_hal_state_change().returning(|_| ());
                 default_backend.expect_read().returning(|| Box::pin(futures::stream::empty()));
                 default_backend.expect_write().returning(|_| Box::pin(async { Ok(()) }));
-                Ok(ActiveTransport::new(Arc::new(default_backend)))
+                Ok(ActiveTransport::new(create_test_system(), Arc::new(default_backend)))
             });
 
         // UartH4 fails to acquire (simulating hardware acquisition failure)
@@ -1296,7 +1307,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_initialize_fails_when_default_transport_acquisition_fails() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         let mut mock_manager = MockTransportManager::new();
 
         // Default transport acquisition fails immediately
@@ -1320,7 +1331,7 @@ mod tests {
         // 0. Before running / when shut down, send_packet_to_stack returns false
         let event_packet =
             Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
-        event_packet.set_direction(PacketDestination::Host);
+        event_packet.set_destination(PacketDestination::Host);
         assert_eq!(router.send_packet_to_stack(event_packet.clone()).await, false);
 
         transition_to_running(&router, &sys).await;
@@ -1339,7 +1350,7 @@ mod tests {
 
         // 3. send_packet_to_stack with destination Controller fails and is ignored by stack
         let command_packet = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
-        command_packet.set_direction(PacketDestination::Controller);
+        command_packet.set_destination(PacketDestination::Controller);
         assert_eq!(router.send_packet_to_stack(command_packet.clone()).await, false);
         assert!(stack_monitor_receiver.try_recv().is_err());
 
@@ -1379,7 +1390,7 @@ mod tests {
 
         // Inject CommandComplete event from mock transport matching opcode 0x0C03
         let response = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
-        response.set_direction(PacketDestination::Host);
+        response.set_destination(PacketDestination::Host);
         mock_transport_read_sender.send(Ok(response.clone())).await.unwrap();
 
         // cmd_queue handles the response and resolves the caller's oneshot receiver
@@ -1420,7 +1431,7 @@ mod tests {
         let response = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
         mock_transport_read_sender.send(Ok(response.clone())).await.unwrap();
         let expected_response = response.clone();
-        expected_response.set_direction(PacketDestination::Host);
+        expected_response.set_destination(PacketDestination::Host);
 
         // 5. Assert cmd_queue resolved the oneshot receiver
         assert_eq!(command_response_receiver.await.unwrap(), expected_response);
@@ -1456,21 +1467,21 @@ mod tests {
         let acl_in = Packet::try_from(vec![0x02, 0x02, 0x00, 0x01, 0xBB]).unwrap();
         mock_transport_read_sender.send(Ok(acl_in.clone())).await.unwrap();
         let expected_acl_in = acl_in.clone();
-        expected_acl_in.set_direction(PacketDestination::Host);
+        expected_acl_in.set_destination(PacketDestination::Host);
         assert_eq!(stack_monitor.recv().await.unwrap(), expected_acl_in);
 
         // 3. Receive inbound SCO packet (0x03) from Controller to Host
         let sco_in = Packet::try_from(vec![0x03, 0x01, 0x00, 0x01, 0xCC]).unwrap();
         mock_transport_read_sender.send(Ok(sco_in.clone())).await.unwrap();
         let expected_sco_in = sco_in.clone();
-        expected_sco_in.set_direction(PacketDestination::Host);
+        expected_sco_in.set_destination(PacketDestination::Host);
         assert_eq!(stack_monitor.recv().await.unwrap(), expected_sco_in);
 
         // 4. Receive inbound ISO packet (0x05) from Controller to Host
         let iso_in = Packet::try_from(vec![0x05, 0x01, 0x00, 0x01, 0x00, 0xDD]).unwrap();
         mock_transport_read_sender.send(Ok(iso_in.clone())).await.unwrap();
         let expected_iso_in = iso_in.clone();
-        expected_iso_in.set_direction(PacketDestination::Host);
+        expected_iso_in.set_destination(PacketDestination::Host);
         assert_eq!(stack_monitor.recv().await.unwrap(), expected_iso_in);
 
         sys.shutdown().await;
@@ -1498,7 +1509,7 @@ mod tests {
         let thread_packet = Packet::try_from(vec![0x70, 0x02, 0x01, 0x04, 0x00]).unwrap();
         mock_transport_read_sender.send(Ok(thread_packet.clone())).await.unwrap();
         let expected = thread_packet.clone();
-        expected.set_direction(PacketDestination::Host);
+        expected.set_destination(PacketDestination::Host);
 
         assert_eq!(interceptor.recv().await.unwrap(), expected);
         assert!(stack_monitor.try_recv().is_err());
@@ -1547,7 +1558,7 @@ mod tests {
 
         // 4. Interceptor synthesizes Event A and delivers directly to Stack
         let event_a_host = event_a.clone();
-        event_a_host.set_direction(PacketDestination::Host);
+        event_a_host.set_destination(PacketDestination::Host);
         assert_eq!(router.send_packet_to_stack(event_a_host.clone()).await, true);
         assert_eq!(stack_receiver.recv().await.unwrap(), event_a_host);
 
@@ -1574,7 +1585,7 @@ mod tests {
         command_b.set_source(PacketSource::Client);
 
         let event_a = Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
-        event_a.set_direction(PacketDestination::Host);
+        event_a.set_destination(PacketDestination::Host);
         let event_b =
             Packet::try_from(vec![0x04, 0x0e, 0x05, 0x01, 0x03, 0x0c, 0x01, 0x00]).unwrap();
 
@@ -1605,7 +1616,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_router_ignore_state_update_after_shutdown_no_crash() {
-        let (router, sys) = RouterActor::spawn();
+        let (router, sys) = RouterActor::spawn(create_test_system());
         sys.shutdown().await;
         assert_eq!(router.get_hal_state(), HalState::Shutdown);
 
@@ -1659,7 +1670,7 @@ mod tests {
 
         read_sender.send(Ok(evt_reset.clone())).await.unwrap();
         let expected_evt_reset = evt_reset.clone();
-        expected_evt_reset.set_direction(PacketDestination::Host);
+        expected_evt_reset.set_destination(PacketDestination::Host);
         assert_eq!(res1_receiver.await.unwrap(), expected_evt_reset);
 
         // 2. Queue now empty; send second command -> sent to transport immediately
@@ -1669,7 +1680,7 @@ mod tests {
 
         read_sender.send(Ok(evt_set_le.clone())).await.unwrap();
         let expected_evt_set_le = evt_set_le.clone();
-        expected_evt_set_le.set_direction(PacketDestination::Host);
+        expected_evt_set_le.set_destination(PacketDestination::Host);
         assert_eq!(res2_receiver.await.unwrap(), expected_evt_set_le);
 
         sys.shutdown().await;
@@ -1699,7 +1710,7 @@ mod tests {
         // 3. Late Event 1 arrives -> resolves command 1 & triggers dispatch of command 2
         read_sender.send(Ok(evt_reset.clone())).await.unwrap();
         let expected_evt_reset = evt_reset.clone();
-        expected_evt_reset.set_direction(PacketDestination::Host);
+        expected_evt_reset.set_destination(PacketDestination::Host);
         assert_eq!(res1_receiver.await.unwrap(), expected_evt_reset);
 
         // 4. Second command should now be popped and sent to transport!
@@ -1708,7 +1719,7 @@ mod tests {
         // 5. Event 2 arrives -> resolves second command
         read_sender.send(Ok(evt_set_le.clone())).await.unwrap();
         let expected_evt_set_le = evt_set_le.clone();
-        expected_evt_set_le.set_direction(PacketDestination::Host);
+        expected_evt_set_le.set_destination(PacketDestination::Host);
         assert_eq!(res2_receiver.await.unwrap(), expected_evt_set_le);
 
         sys.shutdown().await;
@@ -1740,21 +1751,21 @@ mod tests {
         // 2. Event A arrives -> resolves A, triggers SendPacket for B without stalling behind C
         read_sender.send(Ok(evt_a.clone())).await.unwrap();
         let expected_evt_a = evt_a.clone();
-        expected_evt_a.set_direction(PacketDestination::Host);
+        expected_evt_a.set_destination(PacketDestination::Host);
         assert_eq!(res_a.await.unwrap(), expected_evt_a);
         assert_eq!(write_receiver.recv().await.unwrap(), cmd_b);
 
         // 3. Event B arrives -> resolves B, triggers SendPacket for C
         read_sender.send(Ok(evt_b.clone())).await.unwrap();
         let expected_evt_b = evt_b.clone();
-        expected_evt_b.set_direction(PacketDestination::Host);
+        expected_evt_b.set_destination(PacketDestination::Host);
         assert_eq!(res_b.await.unwrap(), expected_evt_b);
         assert_eq!(write_receiver.recv().await.unwrap(), cmd_c);
 
         // 4. Event C arrives -> resolves C
         read_sender.send(Ok(evt_c.clone())).await.unwrap();
         let expected_evt_c = evt_c.clone();
-        expected_evt_c.set_direction(PacketDestination::Host);
+        expected_evt_c.set_destination(PacketDestination::Host);
         assert_eq!(res_c.await.unwrap(), expected_evt_c);
 
         sys.shutdown().await;
@@ -1766,9 +1777,9 @@ mod tests {
         let hal_state_receiver = router.subscribe_hal_state();
         assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
 
-        let mut mock_prov = crate::chip::MockChipProvisioner::new();
+        let mut mock_prov = MockChipProvisioner::new();
         let init_state_receiver = hal_state_receiver.clone();
-        mock_prov.expect_initialize().times(1).returning(move || {
+        mock_prov.expect_initialize().times(1).returning(move |_, _| {
             assert_eq!(*init_state_receiver.borrow(), HalState::Init);
         });
 
@@ -1828,8 +1839,8 @@ mod tests {
         let (router, sys) = setup_test_router().await;
         let mut hal_state_receiver = router.subscribe_hal_state();
 
-        let mut mock_prov = crate::chip::MockChipProvisioner::new();
-        mock_prov.expect_initialize().times(1).returning(|| ());
+        let mut mock_prov = MockChipProvisioner::new();
+        mock_prov.expect_initialize().times(1).returning(|_, _| ());
         mock_prov.expect_pre_firmware_download().times(1).returning(|| Box::pin(async { false }));
         mock_prov.expect_stop().returning(|| ());
         let mock_prov_holder = Arc::new(Mutex::new(Some(mock_prov)));
@@ -1841,7 +1852,7 @@ mod tests {
 
         assert_eq!(*hal_state_receiver.borrow(), HalState::Shutdown);
         let init_res = sys.initialize().await;
-        assert_eq!(init_res, false);
+        assert_eq!(init_res, true);
 
         while *hal_state_receiver.borrow() != HalState::Shutdown {
             hal_state_receiver.changed().await.unwrap();

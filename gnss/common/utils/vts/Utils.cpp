@@ -32,6 +32,7 @@ using android::hardware::gnss::ElapsedRealtime;
 using android::hardware::gnss::GnssConstellationType;
 using android::hardware::gnss::GnssLocation;
 using android::hardware::gnss::GnssSignalType;
+using android::hardware::gnss::gnss_assistance::DgnssCorrection;
 
 using namespace measurement_corrections::V1_0;
 using V1_0::GnssLocationFlags;
@@ -282,6 +283,17 @@ const MeasurementCorrectionsAidl Utils::getMockMeasurementCorrections_aidl() {
     mockCorrections.satCorrections = singleSatCorrections;
 
     return mockCorrections;
+}
+
+const DgnssCorrection Utils::getMockDgnssCorrection(int64_t startMillisSinceGpsEpoch,
+                                                    int64_t endMillisSinceGpsEpoch) {
+    DgnssCorrection dgnssCorrection;
+    dgnssCorrection.carrierFrequencyHz = 1575420000;
+    dgnssCorrection.dgnssCorrectionComponent.validityInterval.startMillisSinceGpsEpoch =
+            startMillisSinceGpsEpoch;
+    dgnssCorrection.dgnssCorrectionComponent.validityInterval.endMillisSinceGpsEpoch =
+            endMillisSinceGpsEpoch;
+    return dgnssCorrection;
 }
 
 /*

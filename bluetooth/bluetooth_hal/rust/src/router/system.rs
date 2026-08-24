@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#![allow(unused_imports, dead_code)]
 
 //! System-level management handle and tasks for the HCI router.
 
@@ -30,6 +29,7 @@ pub(crate) enum RouterSystemTask {
     Initialize(oneshot::Sender<bool>),
     TransitionState(HalState, oneshot::Sender<()>),
     Close(oneshot::Sender<()>),
+    #[allow(dead_code)]
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -92,6 +92,7 @@ impl RouterSystemHandle {
     }
 
     /// Performs a total shutdown of the router actor event loop.
+    #[allow(dead_code)]
     pub async fn shutdown(&self) {
         let (shutdown_ack_sender, shutdown_ack_receiver) = oneshot::channel();
         if self.sender.send(RouterSystemTask::Shutdown(shutdown_ack_sender)).await.is_ok() {

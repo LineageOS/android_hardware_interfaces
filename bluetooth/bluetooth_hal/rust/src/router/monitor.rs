@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#![allow(unused_imports, dead_code)]
 
 //! HCI Monitor definition and packet matching logic.
 
@@ -34,18 +33,22 @@ pub enum MonitorType {
 pub struct HciMonitor {
     monitor_type: MonitorType,
     primary_code: u16,
-    direction: PacketDestination,
+    destination: PacketDestination,
     mode: MonitorMode,
     monitor_offset_map: Vec<(usize, u8)>,
     exclude_offset_map: Vec<(usize, u8)>,
 }
 
 impl HciMonitor {
-    pub fn new(monitor_type: MonitorType, primary_code: u16, direction: PacketDestination) -> Self {
+    pub fn new(
+        monitor_type: MonitorType,
+        primary_code: u16,
+        destination: PacketDestination,
+    ) -> Self {
         Self {
             monitor_type,
             primary_code,
-            direction,
+            destination,
             mode: MonitorMode::Monitor,
             monitor_offset_map: Vec::new(),
             exclude_offset_map: Vec::new(),
@@ -89,7 +92,8 @@ impl HciMonitor {
         self
     }
 
-    /// Builder method: Add an excluded byte condition at the specified payload offset, returning Self.
+    /// Builder method: Add an excluded byte condition at the specified payload
+    /// offset, returning Self.
     pub fn with_exclusion(mut self, offset: usize, data: u8) -> Self {
         Self::insert_sorted(&mut self.exclude_offset_map, offset, data);
         self
@@ -104,7 +108,7 @@ impl HciMonitor {
     }
 
     pub fn destination(&self) -> PacketDestination {
-        self.direction
+        self.destination
     }
 
     pub fn mode(&self) -> MonitorMode {
@@ -121,9 +125,8 @@ impl HciMonitor {
 
     /// Checks if the given packet matches this monitor rule.
     pub fn matches(&self, packet: &Packet) -> bool {
-        if packet.get_direction() != PacketDestination::None
-            && packet.get_direction() != self.direction
-        {
+        let packet_destination = packet.get_destination();
+        if packet_destination != PacketDestination::None && packet_destination != self.destination {
             return false;
         }
 
@@ -291,7 +294,7 @@ mod tests {
         let primary_code = 0x0c03;
         let monitor = HciMonitor::new(MonitorType::Event, primary_code, PacketDestination::Host);
         let packet = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
-        packet.set_direction(PacketDestination::Host);
+        packet.set_destination(PacketDestination::Host);
         expect_that!(monitor.matches(&packet), eq(false));
     }
 
@@ -310,7 +313,7 @@ mod tests {
             0x8f, 0x96, 0x66, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x01, 0xf1,
         ])
         .unwrap();
-        packet.set_direction(PacketDestination::Controller);
+        packet.set_destination(PacketDestination::Controller);
         expect_that!(monitor.matches(&packet), eq(false));
     }
 
@@ -320,7 +323,7 @@ mod tests {
         let monitor = HciMonitor::new(MonitorType::Event, primary_code, PacketDestination::Host);
         let packet =
             Packet::try_from(vec![0x04, 0x14, 0x06, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x00]).unwrap();
-        packet.set_direction(PacketDestination::Host);
+        packet.set_destination(PacketDestination::Host);
         expect_that!(monitor.matches(&packet), eq(false));
     }
 
@@ -338,7 +341,7 @@ mod tests {
             0x04, 0x3e, 0x0a, 0x03, 0x00, 0x40, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x0a,
         ])
         .unwrap();
-        packet.set_direction(PacketDestination::Host);
+        packet.set_destination(PacketDestination::Host);
         expect_that!(monitor.matches(&packet), eq(false));
     }
 
@@ -355,12 +358,12 @@ mod tests {
             0x04, 0x3e, 0x0a, 0x03, 0x00, 0x40, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x0a,
         ])
         .unwrap();
-        packet.set_direction(PacketDestination::Host);
+        packet.set_destination(PacketDestination::Host);
         expect_that!(monitor.matches(&packet), eq(false));
     }
 
     #[googletest::test]
-    fn hci_monitor_direction_not_equal() {
+    fn hci_monitor_destination_not_equal() {
         let code = 0x02;
         let monitor1 = HciMonitor::new(MonitorType::Event, code, PacketDestination::Host);
         let monitor2 = HciMonitor::new(MonitorType::Event, code, PacketDestination::Controller);
@@ -402,7 +405,7 @@ mod tests {
         let monitor = HciMonitor::new_event(event_code);
         let packet =
             Packet::try_from(vec![0x04, 0x14, 0x06, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x00]).unwrap();
-        packet.set_direction(PacketDestination::Host);
+        packet.set_destination(PacketDestination::Host);
         expect_that!(monitor.matches(&packet), eq(true));
     }
 
@@ -416,7 +419,7 @@ mod tests {
             0x04, 0x3e, 0x0a, 0x03, 0x00, 0x40, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x0a,
         ])
         .unwrap();
-        packet.set_direction(PacketDestination::Host);
+        packet.set_destination(PacketDestination::Host);
         expect_that!(monitor.matches(&packet), eq(true));
     }
 
@@ -456,7 +459,7 @@ mod tests {
         let opcode = 0x0c03;
         let monitor = HciMonitor::new_command(opcode);
         let packet = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
-        packet.set_direction(PacketDestination::Controller);
+        packet.set_destination(PacketDestination::Controller);
         expect_that!(monitor.matches(&packet), eq(true));
     }
 
@@ -471,7 +474,7 @@ mod tests {
             0x8f, 0x96, 0x66, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x01, 0xf1,
         ])
         .unwrap();
-        packet.set_direction(PacketDestination::Controller);
+        packet.set_destination(PacketDestination::Controller);
         expect_that!(monitor.matches(&packet), eq(true));
     }
 
@@ -483,7 +486,7 @@ mod tests {
             0x04, 0x3e, 0x0a, 0x03, 0x00, 0x40, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x0a,
         ])
         .unwrap();
-        packet.set_direction(PacketDestination::Host);
+        packet.set_destination(PacketDestination::Host);
 
         let monitor1 = HciMonitor::new_ble_meta_event(correct_ble_event);
         let monitor2 = HciMonitor::new_ble_meta_event(incorrect_ble_event);
@@ -500,8 +503,8 @@ mod tests {
         let correct_packet =
             Packet::try_from(vec![0x04, 0xff, 0x04, 0x58, 0x05, 0x00, 0x01]).unwrap();
         let incorrect_packet = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
-        correct_packet.set_direction(PacketDestination::Host);
-        incorrect_packet.set_direction(PacketDestination::Host);
+        correct_packet.set_destination(PacketDestination::Host);
+        incorrect_packet.set_destination(PacketDestination::Host);
 
         let monitor1 = HciMonitor::new_bqr_event();
         let monitor2 = HciMonitor::new_bqr_report_event(root_inflammation_report_id);
@@ -518,8 +521,8 @@ mod tests {
         let correct_packet =
             Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
         let incorrect_packet = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
-        correct_packet.set_direction(PacketDestination::Host);
-        incorrect_packet.set_direction(PacketDestination::Host);
+        correct_packet.set_destination(PacketDestination::Host);
+        incorrect_packet.set_destination(PacketDestination::Host);
 
         let monitor = HciMonitor::new_command_complete_event(opcode);
 
@@ -533,8 +536,8 @@ mod tests {
         let correct_packet =
             Packet::try_from(vec![0x04, 0x0f, 0x04, 0x00, 0x01, 0x01, 0x04]).unwrap();
         let incorrect_packet = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
-        correct_packet.set_direction(PacketDestination::Host);
-        incorrect_packet.set_direction(PacketDestination::Host);
+        correct_packet.set_destination(PacketDestination::Host);
+        incorrect_packet.set_destination(PacketDestination::Host);
 
         let monitor = HciMonitor::new_command_status_event(opcode);
 
@@ -582,15 +585,15 @@ mod tests {
     fn bluetooth_packet_thread_equal() {
         let monitor = HciMonitor::new_thread();
         let packet = Packet::try_from(vec![0x70, 0x01, 0x02, 0x03]).unwrap();
-        packet.set_direction(PacketDestination::Host);
+        packet.set_destination(PacketDestination::Host);
         expect_that!(monitor.matches(&packet), eq(true));
     }
 
     #[googletest::test]
-    fn bluetooth_packet_thread_wrong_direction() {
+    fn bluetooth_packet_thread_wrong_destination() {
         let monitor = HciMonitor::new_thread();
         let packet = Packet::try_from(vec![0x70, 0x01, 0x02, 0x03]).unwrap();
-        packet.set_direction(PacketDestination::Controller);
+        packet.set_destination(PacketDestination::Controller);
         expect_that!(monitor.matches(&packet), eq(false));
     }
 
@@ -601,8 +604,8 @@ mod tests {
         let monitor = HciMonitor::new_thread_with_offset(offset, data);
         let packet = Packet::try_from(vec![0x70, 0x01, 0xab, 0x03]).unwrap();
         let wrong_data_packet = Packet::try_from(vec![0x70, 0x01, 0xcd, 0x03]).unwrap();
-        packet.set_direction(PacketDestination::Host);
-        wrong_data_packet.set_direction(PacketDestination::Host);
+        packet.set_destination(PacketDestination::Host);
+        wrong_data_packet.set_destination(PacketDestination::Host);
         expect_that!(monitor.matches(&packet), eq(true));
         expect_that!(monitor.matches(&wrong_data_packet), eq(false));
     }
@@ -721,12 +724,12 @@ mod tests {
         // Matches event packet from controller to host
         let event_packet =
             Packet::try_from(vec![0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]).unwrap();
-        event_packet.set_direction(PacketDestination::Host);
+        event_packet.set_destination(PacketDestination::Host);
         expect_that!(monitor.matches(&event_packet), eq(true));
 
         // Does not match packet going to controller
         let command_packet = Packet::try_from(vec![0x01, 0x03, 0x0c, 0x00]).unwrap();
-        command_packet.set_direction(PacketDestination::Controller);
+        command_packet.set_destination(PacketDestination::Controller);
         expect_that!(monitor.matches(&command_packet), eq(false));
     }
 }
