@@ -81,4 +81,19 @@ parcelable HwModeParams {
      * For automatic selection with no limit use BANDWIDTH_AUTO
      */
     ChannelBandwidth maximumChannelBandwidth;
+    /**
+     * Whether Extreme High Throughput (EHT) single user beamformer is enabled or not on softAp.
+     * Note: this is only applicable if 802.11be is supported for softAp.
+     */
+    boolean enableEhtSingleUserBeamformer;
+    /**
+     * Whether Extreme High Throughput (EHT) single user beamformee is enabled or not on softAp.
+     * Note: this is only applicable if 802.11be is supported for softAp.
+     */
+    boolean enableEhtSingleUserBeamformee;
+    /**
+     * Whether Extreme High Throughput (EHT) multiple user beamformer is enabled or not on softAp.
+     * Note: this is only applicable if 802.11be is supported for softAp.
+     */
+    boolean enableEhtMultiUserBeamformer;
 }
