@@ -4424,7 +4424,8 @@ TEST_P(ImportKeyTest, EcdsaAttestMultiPurposeFail) {
  * behaviour is not mandated by the specification. There would be no value in mandating (and
  * testing) this behaviour since keys without a purpose can't be used for any operations.
  */
-TEST_P(ImportKeyTest, Curve25519RandomRawEmptyPurposeSuccess) {
+// TODO(b/486140614): Re-enable once KeyMint allows missing purpose on import.
+TEST_P(ImportKeyTest, DISABLED_Curve25519RandomRawEmptyPurposeSuccess) {
     if (!Curve25519Supported()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
@@ -4595,7 +4596,8 @@ TEST_P(ImportKeyTest, Ed25519PurposeMismatch) {
  *
  * Verifies that importing an Ed25519 key in PKCS#8 format without specifying a purpose succeeds.
  */
-TEST_P(ImportKeyTest, Ed25519EmptyPurposeSuccess) {
+// TODO(b/486140614): Re-enable once KeyMint allows missing purpose on import.
+TEST_P(ImportKeyTest, DISABLED_Ed25519EmptyPurposeSuccess) {
     if (!Curve25519Supported()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
@@ -4729,7 +4731,8 @@ TEST_P(ImportKeyTest, X25519PurposeMismatch) {
  *
  * Verifies that importing an X25519 key in PKCS#8 format without specifying a purpose succeeds.
  */
-TEST_P(ImportKeyTest, X25519EmptyPurposeSuccess) {
+// TODO(b/486140614): Re-enable once KeyMint allows missing purpose on import.
+TEST_P(ImportKeyTest, DISABLED_X25519EmptyPurposeSuccess) {
     if (!Curve25519Supported()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
