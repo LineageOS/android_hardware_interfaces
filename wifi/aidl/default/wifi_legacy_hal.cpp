@@ -1131,6 +1131,26 @@ wifi_error WifiLegacyHal::selectTxPowerScenario(const std::string& iface_name,
     return global_func_table_.wifi_select_tx_power_scenario(getIfaceHandle(iface_name), scenario);
 }
 
+wifi_error WifiLegacyHal::setSarBoostMode(const std::string& iface_name,
+                                                wifi_sar_boostmode boostmode) {
+    return global_func_table_.wifi_set_sar_boost_mode(getIfaceHandle(iface_name), boostmode);
+}
+
+std::pair<wifi_error, wifi_sar_metrics> WifiLegacyHal::getSarMetrics(const std::string& iface_name) {
+    wifi_sar_metrics metrics{};
+    wifi_error status = global_func_table_.wifi_get_sar_metrics(getIfaceHandle(iface_name),
+                                                                               &metrics);
+    return {status, metrics};
+}
+
+std::pair<wifi_error, wifi_sar_power_limit> WifiLegacyHal::getSarPowerLimit(
+        const std::string& iface_name, wifi_power_scenario scenario) {
+    wifi_sar_power_limit current_power_limit{};
+    wifi_error status = global_func_table_.wifi_get_current_power_limit(
+            getIfaceHandle(iface_name), scenario, &current_power_limit);
+    return {status, current_power_limit};
+}
+
 wifi_error WifiLegacyHal::resetTxPowerScenario(const std::string& iface_name) {
     return global_func_table_.wifi_reset_tx_power_scenario(getIfaceHandle(iface_name));
 }
