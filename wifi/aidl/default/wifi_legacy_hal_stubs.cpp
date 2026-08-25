@@ -192,6 +192,9 @@ bool initHalFuncTableWithStubs(wifi_hal_fn* hal_fn) {
     populateStubFor(&hal_fn->wifi_twt_session_teardown);
     populateStubFor(&hal_fn->wifi_twt_session_get_stats);
     populateStubFor(&hal_fn->wifi_virtual_interface_create_with_vendor_data);
+    populateStubFor(&hal_fn->wifi_set_sar_boost_mode);
+    populateStubFor(&hal_fn->wifi_get_sar_metrics);
+    populateStubFor(&hal_fn->wifi_get_current_power_limit);
     return true;
 }
 

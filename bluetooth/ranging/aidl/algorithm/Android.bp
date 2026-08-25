@@ -1,0 +1,41 @@
+package {
+    default_applicable_licenses: ["hardware_interfaces_license"],
+}
+
+cc_library_static {
+    name: "libbluetooth_ranging_algorithm",
+    vendor_available: true,
+    host_supported: true,
+    srcs: [
+        "bluetooth_channel_sounding_algorithm.cc",
+    ],
+    header_libs: [
+        "libeigen",
+    ],
+    export_header_lib_headers: [
+        "libeigen",
+    ],
+    shared_libs: [
+        "android.hardware.bluetooth.ranging-V2-ndk",
+        "libbase",
+    ],
+    export_include_dirs: ["."],
+}
+
+cc_test {
+    name: "bluetooth_ranging_algorithm_test",
+    team: "trendy_team_bluetooth",
+    test_suites: ["general-tests"],
+    host_supported: true,
+    srcs: [
+        "bluetooth_channel_sounding_algorithm_test.cc",
+    ],
+    static_libs: [
+        "libbluetooth_ranging_algorithm",
+        "libgmock",
+    ],
+    shared_libs: [
+        "android.hardware.bluetooth.ranging-V2-ndk",
+        "libbase",
+    ],
+}

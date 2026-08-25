@@ -45,4 +45,7 @@ parcelable HwModeParams {
   boolean enableEdmg;
   boolean enable80211BE;
   android.hardware.wifi.hostapd.ChannelBandwidth maximumChannelBandwidth;
+  boolean enableEhtSingleUserBeamformer;
+  boolean enableEhtSingleUserBeamformee;
+  boolean enableEhtMultiUserBeamformer;
 }

@@ -342,6 +342,9 @@ using ::WIFI_POWER_SCENARIO_ON_BODY_CELL_ON;
 using ::WIFI_POWER_SCENARIO_ON_HEAD_CELL_OFF;
 using ::WIFI_POWER_SCENARIO_ON_HEAD_CELL_ON;
 using ::WIFI_POWER_SCENARIO_VOICE_CALL;
+using ::wifi_sar_boostmode;
+using ::wifi_sar_metrics;
+using ::wifi_sar_power_limit;
 using ::wifi_radio_combination;
 using ::wifi_radio_combination_matrix;
 using ::wifi_radio_configuration;
@@ -688,6 +691,11 @@ class WifiLegacyHal {
     wifi_error stopSendingOffloadedPacket(const std::string& iface_name, uint32_t cmd_id);
     virtual wifi_error selectTxPowerScenario(const std::string& iface_name,
                                              wifi_power_scenario scenario);
+    virtual wifi_error setSarBoostMode(const std::string& iface_name,
+                                             wifi_sar_boostmode boostmode);
+    std::pair<wifi_error, wifi_sar_metrics> getSarMetrics(const std::string& iface_name);
+    std::pair<wifi_error, wifi_sar_power_limit> getSarPowerLimit(const std::string& iface_name,
+                                                                 wifi_power_scenario scenario);
     virtual wifi_error resetTxPowerScenario(const std::string& iface_name);
     wifi_error setLatencyMode(const std::string& iface_name, wifi_latency_mode mode);
     wifi_error setThermalMitigationMode(wifi_thermal_mode mode, uint32_t completion_window);
