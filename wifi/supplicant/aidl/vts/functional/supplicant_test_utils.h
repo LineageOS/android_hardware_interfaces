@@ -37,6 +37,12 @@ std::string getP2pIfaceName() {
     return std::string(buffer.data());
 }
 
+std::string getNanIfaceName() {
+    std::array<char, PROPERTY_VALUE_MAX> buffer;
+    property_get("wifi.aware.interface", buffer.data(), "aware0");
+    return std::string(buffer.data());
+}
+
 bool keyMgmtSupported(std::shared_ptr<ISupplicantStaIface> iface, KeyMgmtMask expected) {
     KeyMgmtMask caps;
     if (!iface->getKeyMgmtCapabilities(&caps).isOk()) {

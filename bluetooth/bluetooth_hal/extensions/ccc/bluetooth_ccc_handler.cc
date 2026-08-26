@@ -19,6 +19,7 @@
 #include "bluetooth_hal/extensions/ccc/bluetooth_ccc_handler.h"
 
 #include <fcntl.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
@@ -41,6 +42,7 @@
 #include "bluetooth_hal/hal_packet.h"
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/hci_monitor.h"
+#include "bluetooth_hal/util/android_base_wrapper.h"
 #include "bluetooth_hal/util/system_call_wrapper.h"
 #include "com_android_bluetooth_bluetooth_hal_flags.h"
 
@@ -50,17 +52,20 @@ namespace hal_flags = ::com::android::bluetooth::bluetooth_hal::flags;
 
 namespace {
 
-using ::bluetooth_hal::hci::BluetoothAddress;
 using ::bluetooth_hal::config::HalConfigLoader;
+using ::bluetooth_hal::hci::BluetoothAddress;
 using ::bluetooth_hal::hci::EventCode;
 using ::bluetooth_hal::hci::EventResultCode;
 using ::bluetooth_hal::hci::HalPacket;
 using ::bluetooth_hal::hci::HciEventMonitor;
 using ::bluetooth_hal::hci::HciMonitor;
 using ::bluetooth_hal::hci::MonitorMode;
+using ::bluetooth_hal::util::AndroidBaseWrapper;
 using ::bluetooth_hal::util::SystemCallWrapper;
 
 constexpr std::string_view kTimesyncProcNode = "/proc/bluetooth/timesync";
+constexpr std::string_view kCccLockProcNode = "/proc/bluetooth/sleep/ccc_lock";
+constexpr std::string_view kCccLockEnabledProperty = "persist.vendor.bluetooth.ccc_lock_enabled";
 constexpr std::chrono::seconds kPendingCallbackTimeout = std::chrono::seconds(3);
 
 }  // namespace
@@ -100,11 +105,11 @@ bool BluetoothCccHandler::RegisterForLmpEvents(
 
     {
         std::unique_lock<std::mutex> lock(mutex_);
+        SetCccLock(true);
         // Push the callback to the pending queue to wait for the command complete
         // event.
         pending_callbacks_deque_.emplace_back(callback);
     }
-
     auto command = BluetoothCccTimesyncCommand::CreateAddCommand(address, address_type,
                                                                  CccDirection::kTx, lmp_event_ids);
     bool success = SendCommand(command);
@@ -116,6 +121,9 @@ bool BluetoothCccHandler::RegisterForLmpEvents(
         if (!pending_callbacks_deque_.empty() && pending_callbacks_deque_.back() == callback) {
             pending_callbacks_deque_.pop_back();
             pending_callbacks_cv_.notify_all();
+        }
+        if (monitor_callbacks_.empty() && pending_callbacks_deque_.empty()) {
+            SetCccLock(false);
         }
     }
     return success;
@@ -162,6 +170,10 @@ bool BluetoothCccHandler::UnregisterLmpEventsWithType(const BluetoothAddress& ad
             return false;
         }
         monitor_callbacks_.erase(it, monitor_callbacks_.end());
+
+        if (monitor_callbacks_.empty()) {
+            SetCccLock(false);
+        }
     }
 
     bool all_success = true;
@@ -204,6 +216,13 @@ void BluetoothCccHandler::OnCommandCallback(const HalPacket& packet) {
         // if the command complete event is success, keep the callback in
         // monitor_callbacks to look for DCK time sync events.
         monitor_callbacks_.push_back(std::move(callback));
+    } else {
+        // Command failed
+        const auto& address = callback->GetAddress();
+        LOG(WARNING) << __func__ << ": Add command failed for " << address.ToString();
+        if (monitor_callbacks_.empty() && pending_callbacks_deque_.empty()) {
+            SetCccLock(false);
+        }
     }
     pending_callbacks_cv_.notify_one();
 }
@@ -211,6 +230,12 @@ void BluetoothCccHandler::OnCommandCallback(const HalPacket& packet) {
 void BluetoothCccHandler::OnMonitorPacketCallback([[maybe_unused]] MonitorMode mode,
                                                   const HalPacket& packet) {
     std::unique_lock<std::mutex> lock(mutex_);
+
+    uint8_t event_code = packet.GetEventCode();
+    if (event_code != static_cast<uint8_t>(EventCode::kVendorSpecific)) {
+        return;
+    }
+
     if (monitor_callbacks_.empty()) {
         return;
     }
@@ -249,8 +274,8 @@ void BluetoothCccHandler::OnMonitorPacketCallback([[maybe_unused]] MonitorMode m
     auto lmp_event_id = time_sync_event.GetEventId();
     uint16_t event_counter = time_sync_event.GetEventCount();
 
-    LOG(INFO) << "Recv address: " << address.ToString()
-              << "Recv address_type:" << static_cast<int>(address_type)
+    LOG(INFO) << " Recv address: " << address.ToString()
+              << ", address_type:" << static_cast<int>(address_type)
               << ", direction: " << static_cast<int>(direction)
               << ", lmp_event_id: " << static_cast<int>(lmp_event_id)
               << ", event_counter: " << static_cast<int>(event_counter)
@@ -270,6 +295,12 @@ void BluetoothCccHandler::OnMonitorPacketCallback([[maybe_unused]] MonitorMode m
 void BluetoothCccHandler::OnBluetoothChipReady() {
     std::unique_lock<std::mutex> lock(mutex_);
     previous_toggle_count_ = 0;
+    bool ccc_lock_prop_enabled =
+            AndroidBaseWrapper::GetWrapper().GetBoolProperty(kCccLockEnabledProperty.data(), false);
+    ccc_lock_node_exists_ = ccc_lock_prop_enabled && (access(kCccLockProcNode.data(), F_OK) == 0);
+    LOG(INFO) << __func__
+              << ": ccc_lock prop enabled: " << (ccc_lock_prop_enabled ? "true" : "false")
+              << ", proc node exists: " << (ccc_lock_node_exists_ ? "true" : "false");
 
 #ifndef UNIT_TEST
     if (hal_flags::ccc_async_drain_timesync()) {
@@ -289,6 +320,7 @@ void BluetoothCccHandler::OnBluetoothDisabled() {
         pending_callbacks_deque_.front()->OnRegistered(false);
         pending_callbacks_deque_.pop_front();
     }
+    ClearConnectionsAndReleaseCccLock();
 }
 
 uint64_t BluetoothCccHandler::GetSystemTime(uint8_t current_toggle_count, uint16_t offset) {
@@ -340,6 +372,32 @@ void BluetoothCccHandler::DrainTimesyncQueue() {
 
     // CRITICAL: Reset to 0 so the first real event of the session starts with a clean slate!
     previous_toggle_count_ = 0;
+}
+
+void BluetoothCccHandler::OnBluetoothChipClosed() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    ClearConnectionsAndReleaseCccLock();
+}
+
+void BluetoothCccHandler::ClearConnectionsAndReleaseCccLock() {
+    monitor_callbacks_.clear();
+    SetCccLock(false);
+}
+
+void BluetoothCccHandler::SetCccLock(bool lock) {
+    if (lock == ccc_locked_) {
+        return;
+    }
+    if (!ccc_lock_node_exists_) {
+        return;
+    }
+    const std::string val = lock ? "1" : "0";
+    LOG(INFO) << __func__ << ": Writing " << val << " to ccc_lock";
+    if (!SystemCallWrapper::GetWrapper().WriteStringToFile(val, std::string(kCccLockProcNode))) {
+        PLOG(WARNING) << __func__ << ": Failed to write to " << kCccLockProcNode;
+        return;
+    }
+    ccc_locked_ = lock;
 }
 
 }  // namespace bluetooth_hal::extensions::ccc

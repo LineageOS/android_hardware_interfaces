@@ -30,6 +30,7 @@
 #include "bluetooth_hal/extensions/ccc/bluetooth_ccc_util.h"
 #include "bluetooth_hal/hal_packet.h"
 #include "bluetooth_hal/hal_types.h"
+#include "bluetooth_hal/test/mock/mock_android_base_wrapper.h"
 #include "bluetooth_hal/test/mock/mock_hci_router.h"
 #include "bluetooth_hal/test/mock/mock_hci_router_client_agent.h"
 #include "bluetooth_hal/test/mock/mock_system_call_wrapper.h"
@@ -45,6 +46,7 @@ using ::bluetooth_hal::hci::HalPacket;
 using ::bluetooth_hal::hci::MockHciRouter;
 using ::bluetooth_hal::hci::MockHciRouterClientAgent;
 using ::bluetooth_hal::hci::MonitorMode;
+using ::bluetooth_hal::util::MockAndroidBaseWrapper;
 using ::bluetooth_hal::util::MockSystemCallWrapper;
 using ::testing::_;
 using ::testing::DoAll;
@@ -71,6 +73,15 @@ class BluetoothCccHandlerTestInstance : public BluetoothCccHandler {
         OnBluetoothDisabled();
         OnBluetoothChipClosed();
     }
+
+    void SetCccLockNodeExists(bool exists) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        ccc_lock_node_exists_ = exists;
+    }
+
+    bool IsCccLocked() const { return ccc_locked_; }
+
+    bool IsCccLockNodeExists() const { return ccc_lock_node_exists_; }
 };
 
 class MockCallbackVerifier : public BluetoothCccHandlerCallback {
@@ -110,6 +121,10 @@ class BluetoothCccHandlerTest : public Test {
     void SetUp() override {
         MockSystemCallWrapper::SetMockWrapper(&mock_system_call_wrapper_);
         ON_CALL(mock_system_call_wrapper_, Open(_, _)).WillByDefault(Return(1));
+        ON_CALL(mock_system_call_wrapper_, WriteStringToFile(_, _)).WillByDefault(Return(true));
+
+        MockAndroidBaseWrapper::SetMockWrapper(&mock_android_base_wrapper_);
+        ON_CALL(mock_android_base_wrapper_, GetBoolProperty(_, _)).WillByDefault(Return(false));
 
         MockHciRouterClientAgent::SetMockAgent(&mock_hci_router_client_agent_);
         EXPECT_CALL(mock_hci_router_client_agent_, RegisterClient(NotNull()))
@@ -126,6 +141,10 @@ class BluetoothCccHandlerTest : public Test {
         EXPECT_CALL(mock_hci_router_client_agent_, UnregisterClient(ccc_handler_))
                 .WillOnce(Return(true));
         delete (ccc_handler_);
+        MockAndroidBaseWrapper::SetMockWrapper(nullptr);
+        MockSystemCallWrapper::SetMockWrapper(nullptr);
+        MockHciRouterClientAgent::SetMockAgent(nullptr);
+        MockHciRouter::SetMockRouter(nullptr);
     }
 
     void EnableBluetooth() {
@@ -192,6 +211,7 @@ class BluetoothCccHandlerTest : public Test {
     MockHciRouter mock_hci_router_;
     MockHciRouterClientAgent mock_hci_router_client_agent_;
     MockSystemCallWrapper mock_system_call_wrapper_;
+    MockAndroidBaseWrapper mock_android_base_wrapper_;
     char timestamp_data_[20] = {'1', '0', '0', '0', '0', '0', '0', '0', '0', '0'};
     BluetoothCccHandlerTestInstance* ccc_handler_;
     BluetoothAddress address_ = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
@@ -305,7 +325,7 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringTimeSyncEvent) {
     auto timesync_event = CreateTimesyncEvent(address_);
 
     // One additional system wrapper invoke for Enabling BT
-    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(1);
+    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(1).WillRepeatedly(Return(1));
     EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(1);
     EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(1);
     EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(2);
@@ -343,7 +363,7 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringTimeSyncEventWithDifferentAddres
     auto timesync_event = CreateTimesyncEvent(different_address_);
 
     // One additional system wrapper invoke for Enabling BT
-    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(1);
+    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(1).WillRepeatedly(Return(1));
     EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(1);
     EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(1);
     EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(1);
@@ -369,7 +389,7 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringTimeSyncEventWithDifferentAddres
     auto address_type_public = CreateTimesyncEvent(address_, 2, 0x2, AddressType::kPublic);
 
     // One additional system wrapper invoke for Enabling BT
-    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(2);
+    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(2).WillRepeatedly(Return(1));
     EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(2);
     EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(2);
     EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(1);
@@ -397,7 +417,7 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringMultipleTimeSyncEvent) {
     auto timesync_event2 = CreateTimesyncEvent(different_address_, 2);
 
     // One additional system wrapper invoke for Enabling BT
-    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(2);
+    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(2).WillRepeatedly(Return(1));
     EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(2);
     EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(2);
     EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(2);
@@ -430,7 +450,7 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringHighToggleCount) {
     auto timesync_event = CreateTimesyncEvent(address_, 10);  // toggle count = 10
 
     // One additional system wrapper invoke for Enabling BT
-    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(10);
+    EXPECT_CALL(mock_system_call_wrapper_, Open(_, _)).Times(10).WillRepeatedly(Return(1));
     EXPECT_CALL(mock_system_call_wrapper_, Read(_, _, _)).Times(10);
     EXPECT_CALL(mock_system_call_wrapper_, Close(_)).Times(10);
     EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(1);
@@ -543,6 +563,205 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringTimeSyncEventMultipleToggleCount
     ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
 
     ccc_handler_->OnPacketCallback(timesync_event);
+}
+
+TEST_F(BluetoothCccHandlerTest, HandleCccLockPropertyDisabled) {
+    std::vector<CccLmpEventId> lmp_ids = {CccLmpEventId::kConnectInd};
+    auto mock_callback = std::make_shared<MockCallbackVerifier>();
+
+    EXPECT_CALL(mock_android_base_wrapper_,
+                GetBoolProperty("persist.vendor.bluetooth.ccc_lock_enabled", false))
+            .WillRepeatedly(Return(false));
+    EXPECT_CALL(mock_system_call_wrapper_, WriteStringToFile(_, _)).Times(0);
+    EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(2);
+
+    EnableBluetooth();
+    EXPECT_FALSE(ccc_handler_->IsCccLockNodeExists());
+
+    EXPECT_TRUE(ccc_handler_->RegisterForLmpEvents(
+            std::make_unique<MockBluetoothCccHandlerCallback>(address_, lmp_ids, mock_callback)));
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+
+    EXPECT_TRUE(ccc_handler_->UnregisterLmpEvents(address_));
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+}
+
+TEST_F(BluetoothCccHandlerTest, HandleCccLockAcquireAndRelease) {
+    std::vector<CccLmpEventId> lmp_ids = {CccLmpEventId::kConnectInd};
+    auto mock_callback = std::make_shared<MockCallbackVerifier>();
+
+    EXPECT_CALL(mock_android_base_wrapper_,
+                GetBoolProperty("persist.vendor.bluetooth.ccc_lock_enabled", false))
+            .WillRepeatedly(Return(true));
+    EXPECT_CALL(mock_system_call_wrapper_, WriteStringToFile("1", "/proc/bluetooth/sleep/ccc_lock"))
+            .Times(1)
+            .WillOnce(Return(true));
+    EXPECT_CALL(mock_system_call_wrapper_, WriteStringToFile("0", "/proc/bluetooth/sleep/ccc_lock"))
+            .Times(1)
+            .WillOnce(Return(true));
+    EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(2);
+
+    EnableBluetooth();
+    ccc_handler_->SetCccLockNodeExists(true);
+
+    EXPECT_TRUE(ccc_handler_->RegisterForLmpEvents(
+            std::make_unique<MockBluetoothCccHandlerCallback>(address_, lmp_ids, mock_callback)));
+    EXPECT_TRUE(ccc_handler_->IsCccLocked());
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+
+    EXPECT_TRUE(ccc_handler_->UnregisterLmpEvents(address_));
+    EXPECT_FALSE(ccc_handler_->IsCccLocked());
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+}
+
+TEST_F(BluetoothCccHandlerTest, HandleCccLockMultipleRegistrations) {
+    std::vector<CccLmpEventId> lmp_ids = {CccLmpEventId::kConnectInd};
+    auto mock_callback1 = std::make_shared<MockCallbackVerifier>();
+    auto mock_callback2 = std::make_shared<MockCallbackVerifier>();
+
+    EXPECT_CALL(mock_system_call_wrapper_, WriteStringToFile("1", "/proc/bluetooth/sleep/ccc_lock"))
+            .Times(1)
+            .WillOnce(Return(true));
+    EXPECT_CALL(mock_system_call_wrapper_, WriteStringToFile("0", "/proc/bluetooth/sleep/ccc_lock"))
+            .Times(1)
+            .WillOnce(Return(true));
+    EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(4);
+
+    EnableBluetooth();
+    ccc_handler_->SetCccLockNodeExists(true);
+
+    // First registration acquires CCC lock
+    EXPECT_TRUE(ccc_handler_->RegisterForLmpEvents(
+            std::make_unique<MockBluetoothCccHandlerCallback>(address_, lmp_ids, mock_callback1)));
+    EXPECT_TRUE(ccc_handler_->IsCccLocked());
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+
+    // Second registration does not write again (already locked)
+    EXPECT_TRUE(
+            ccc_handler_->RegisterForLmpEvents(std::make_unique<MockBluetoothCccHandlerCallback>(
+                    different_address_, lmp_ids, mock_callback2)));
+    EXPECT_TRUE(ccc_handler_->IsCccLocked());
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+
+    // Unregistering first callback keeps CCC lock held because second callback is active
+    EXPECT_TRUE(ccc_handler_->UnregisterLmpEvents(address_));
+    EXPECT_TRUE(ccc_handler_->IsCccLocked());
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+
+    // Unregistering last callback releases CCC lock
+    EXPECT_TRUE(ccc_handler_->UnregisterLmpEvents(different_address_));
+    EXPECT_FALSE(ccc_handler_->IsCccLocked());
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+}
+
+TEST_F(BluetoothCccHandlerTest, HandleCccLockWriteFailureDoesNotUpdateState) {
+    std::vector<CccLmpEventId> lmp_ids = {CccLmpEventId::kConnectInd};
+    auto mock_callback1 = std::make_shared<MockCallbackVerifier>();
+    auto mock_callback2 = std::make_shared<MockCallbackVerifier>();
+
+    EXPECT_CALL(mock_system_call_wrapper_, WriteStringToFile("1", "/proc/bluetooth/sleep/ccc_lock"))
+            .Times(2)
+            .WillOnce(Return(false))
+            .WillOnce(Return(true));
+    EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(2);
+
+    EnableBluetooth();
+    ccc_handler_->SetCccLockNodeExists(true);
+
+    // First registration attempt fails to write -> ccc_locked_ remains false
+    EXPECT_TRUE(ccc_handler_->RegisterForLmpEvents(
+            std::make_unique<MockBluetoothCccHandlerCallback>(address_, lmp_ids, mock_callback1)));
+    EXPECT_FALSE(ccc_handler_->IsCccLocked());
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+
+    // Second registration retries the write -> succeeds -> ccc_locked_ becomes true
+    EXPECT_TRUE(
+            ccc_handler_->RegisterForLmpEvents(std::make_unique<MockBluetoothCccHandlerCallback>(
+                    different_address_, lmp_ids, mock_callback2)));
+    EXPECT_TRUE(ccc_handler_->IsCccLocked());
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+}
+
+TEST_F(BluetoothCccHandlerTest, HandleCccLockReleaseOnBluetoothDisabled) {
+    std::vector<CccLmpEventId> lmp_ids = {CccLmpEventId::kConnectInd};
+    auto mock_callback = std::make_shared<MockCallbackVerifier>();
+
+    EXPECT_CALL(mock_system_call_wrapper_, WriteStringToFile("1", "/proc/bluetooth/sleep/ccc_lock"))
+            .Times(1)
+            .WillOnce(Return(true));
+    EXPECT_CALL(mock_system_call_wrapper_, WriteStringToFile("0", "/proc/bluetooth/sleep/ccc_lock"))
+            .Times(1)
+            .WillOnce(Return(true));
+    EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(1);
+
+    EnableBluetooth();
+    ccc_handler_->SetCccLockNodeExists(true);
+
+    EXPECT_TRUE(ccc_handler_->RegisterForLmpEvents(
+            std::make_unique<MockBluetoothCccHandlerCallback>(address_, lmp_ids, mock_callback)));
+    EXPECT_TRUE(ccc_handler_->IsCccLocked());
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+
+    DisableBluetooth();
+    EXPECT_FALSE(ccc_handler_->IsCccLocked());
+}
+
+TEST_F(BluetoothCccHandlerTest, HandleCccLockReleaseOnSendCommandFailure) {
+    std::vector<CccLmpEventId> lmp_ids = {CccLmpEventId::kConnectInd};
+    auto mock_callback = std::make_shared<MockCallbackVerifier>();
+
+    EXPECT_CALL(mock_system_call_wrapper_, WriteStringToFile("1", "/proc/bluetooth/sleep/ccc_lock"))
+            .Times(1)
+            .WillOnce(Return(true));
+    EXPECT_CALL(mock_system_call_wrapper_, WriteStringToFile("0", "/proc/bluetooth/sleep/ccc_lock"))
+            .Times(1)
+            .WillOnce(Return(true));
+    EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(1).WillOnce(Return(false));
+
+    EnableBluetooth();
+    ccc_handler_->SetCccLockNodeExists(true);
+
+    EXPECT_FALSE(ccc_handler_->RegisterForLmpEvents(
+            std::make_unique<MockBluetoothCccHandlerCallback>(address_, lmp_ids, mock_callback)));
+    EXPECT_FALSE(ccc_handler_->IsCccLocked());
+}
+
+TEST_F(BluetoothCccHandlerTest, HandleCccLockSendCommandFailureWithExistingActiveSession) {
+    std::vector<CccLmpEventId> lmp_ids = {CccLmpEventId::kConnectInd};
+    auto mock_callback1 = std::make_shared<MockCallbackVerifier>();
+    auto mock_callback2 = std::make_shared<MockCallbackVerifier>();
+
+    EXPECT_CALL(mock_system_call_wrapper_, WriteStringToFile("1", "/proc/bluetooth/sleep/ccc_lock"))
+            .Times(1)
+            .WillOnce(Return(true));
+    EXPECT_CALL(mock_system_call_wrapper_, WriteStringToFile("0", "/proc/bluetooth/sleep/ccc_lock"))
+            .Times(1)
+            .WillOnce(Return(true));
+    EXPECT_CALL(mock_hci_router_, SendCommand(_, _))
+            .Times(3)
+            .WillOnce(Return(true))   // Register callback 1
+            .WillOnce(Return(false))  // Register callback 2 fails
+            .WillOnce(Return(true));  // Unregister callback 1
+
+    EnableBluetooth();
+    ccc_handler_->SetCccLockNodeExists(true);
+
+    // Register callback 1 succeeds
+    EXPECT_TRUE(ccc_handler_->RegisterForLmpEvents(
+            std::make_unique<MockBluetoothCccHandlerCallback>(address_, lmp_ids, mock_callback1)));
+    EXPECT_TRUE(ccc_handler_->IsCccLocked());
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+
+    // Register callback 2 fails SendCommand -> lock remains held for callback 1
+    EXPECT_FALSE(
+            ccc_handler_->RegisterForLmpEvents(std::make_unique<MockBluetoothCccHandlerCallback>(
+                    different_address_, lmp_ids, mock_callback2)));
+    EXPECT_TRUE(ccc_handler_->IsCccLocked());
+
+    // Unregistering callback 1 releases CCC lock
+    EXPECT_TRUE(ccc_handler_->UnregisterLmpEvents(address_));
+    EXPECT_FALSE(ccc_handler_->IsCccLocked());
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
 }
 
 }  // namespace

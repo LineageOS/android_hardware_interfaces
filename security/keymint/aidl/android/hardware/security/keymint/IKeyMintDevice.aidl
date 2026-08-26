@@ -415,6 +415,13 @@ interface IKeyMintDevice {
      *   the IKeyMintDevice must validate it against the key material.  In the event of a
      *   mismatch, importKey must return ErrorCode::IMPORT_PARAMETER_MISMATCH.
      *
+     * o Tag::ML_DSA_VARIANT is not necessary in the input parameters when the key format is PKCS#8
+     *   for ML-DSA keys.  If not provided, the IKeyMintDevice must deduce the value from the
+     *   provided key material and add the tag and value to the key characteristics.  If
+     *   Tag::ML_DSA_VARIANT is provided, the IKeyMintDevice must validate it against the key
+     *   material.  In the event of a mismatch, importKey must return
+     *   ErrorCode::IMPORT_PARAMETER_MISMATCH.
+     *
      * o Tag::ORIGIN (returned in keyCharacteristics) must have the value KeyOrigin::IMPORTED.
      *
      * @param keyParams Key generation parameters are defined as KeyMintDevice tag/value pairs,

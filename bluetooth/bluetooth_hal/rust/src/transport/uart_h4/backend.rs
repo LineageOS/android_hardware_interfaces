@@ -35,7 +35,7 @@ use crate::hardware::{PowerControl, UartControl};
 use crate::packet::Packet;
 use crate::transport::backend::TransportBackend;
 use crate::transport::hci_packet_rescuer::HciPacketRescuer;
-use crate::transport::uart_h4::packetizer::H4Packetizer;
+use crate::transport::packetizer::H4Packetizer;
 use crate::transport::{Result, TransportError, TransportType};
 use crate::types::{BaudRate, HalState};
 

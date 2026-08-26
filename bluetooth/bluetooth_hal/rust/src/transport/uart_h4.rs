@@ -17,4 +17,3 @@
 //! UART H4 Transport Protocol Module.
 
 mod backend;
-mod packetizer;
