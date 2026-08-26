@@ -18,6 +18,7 @@
 #include <aidl/Gtest.h>
 #include <aidl/Vintf.h>
 #include <aidl/android/hardware/wifi/supplicant/BnSupplicant.h>
+#include <aidl/android/hardware/wifi/supplicant/ISupplicantNanIface.h>
 #include <android/binder_manager.h>
 #include <android/binder_status.h>
 #include <binder/IServiceManager.h>
@@ -30,6 +31,7 @@
 using aidl::android::hardware::wifi::supplicant::DebugLevel;
 using aidl::android::hardware::wifi::supplicant::IfaceInfo;
 using aidl::android::hardware::wifi::supplicant::IfaceType;
+using aidl::android::hardware::wifi::supplicant::ISupplicantNanIface;
 using aidl::android::hardware::wifi::supplicant::ISupplicantWifiRttController;
 using android::ProcessState;
 
@@ -113,6 +115,38 @@ TEST_P(SupplicantAidlTest, CreateRttController) {
     status = rtt_controller->getName(&iface_name);
     ASSERT_TRUE(status.isOk());
     EXPECT_EQ(iface_name, getStaIfaceName());
+}
+
+/*
+ * AddAndRemoveNanInterface
+ */
+TEST_P(SupplicantAidlTest, AddAndRemoveNanInterface) {
+    if (::testing::checkSubstringInCommandOutput(
+                "/system/bin/cmd overlay lookup --user current "
+                "com.google.android.wifi.resources "
+                "com.google.android.wifi.resources:bool/config_wifiMainlineSupplicantEnabled",
+                "true")) {
+        GTEST_SKIP() << "Skipping ISupplicantNanIface test: Mainline Supplicant is enabled.";
+    }
+
+    if (::testing::checkSubstringInCommandOutput(
+                "/system/bin/cmd overlay lookup --user current "
+                "com.google.android.wifi.resources "
+                "com.google.android.wifi.resources:bool/config_wifiAwareUseSupplicant",
+                "false")) {
+        GTEST_SKIP() << "Skipping ISupplicantNanIface test: Host-Centric Aware is not enabled.";
+    }
+
+    if (interface_version_ < 6) {
+        GTEST_SKIP() << "ISupplicantNanIface is available as of Supplicant V6 (current version: "
+                     << interface_version_ << ").";
+    }
+
+    // Register NAN interface
+    std::shared_ptr<ISupplicantNanIface> nan_iface;
+    EXPECT_TRUE(supplicant_->addNanInterface(getNanIfaceName(), &nan_iface).isOk());
+    ASSERT_NE(nan_iface, nullptr);
+    EXPECT_TRUE(supplicant_->removeNanInterface(nan_iface).isOk());
 }
 
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(SupplicantAidlTest);
