@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace bluetooth_hal::util {
 
@@ -403,6 +404,16 @@ class SystemCallWrapper {
      */
     virtual int PthreadSetschedparam(pthread_t thread, int policy,
                                      const struct sched_param* param) = 0;
+
+    /**
+     * @brief Writes a string to a file.
+     *
+     * @param content The string content to write.
+     * @param path The path of the file to write to.
+     *
+     * @return true if the write was successful, false otherwise.
+     */
+    virtual bool WriteStringToFile(const std::string& content, const std::string& path) = 0;
 };
 
 }  // namespace bluetooth_hal::util

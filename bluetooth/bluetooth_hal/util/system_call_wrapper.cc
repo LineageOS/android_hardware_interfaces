@@ -28,7 +28,10 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <string>
 #include <thread>
+
+#include "android-base/file.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -127,6 +130,10 @@ class SystemCallWrapperImpl : public SystemCallWrapper {
     int PthreadSetschedparam(pthread_t thread, int policy,
                              const struct sched_param* _Nonnull param) override {
         return pthread_setschedparam(thread, policy, param);
+    }
+
+    bool WriteStringToFile(const std::string& content, const std::string& path) override {
+        return android::base::WriteStringToFile(content, path);
     }
 };
 

@@ -49,20 +49,27 @@ class BluetoothCccHandler : public ::bluetooth_hal::hci::HciRouterClient {
     void OnMonitorPacketCallback(::bluetooth_hal::hci::MonitorMode mode,
                                  const ::bluetooth_hal::hci::HalPacket& packet) override;
     void OnBluetoothChipReady() override;
-    void OnBluetoothChipClosed() override {};
+    void OnBluetoothChipClosed() override;
     void OnBluetoothEnabled() override {};
     void OnBluetoothDisabled() override;
 
+    std::mutex mutex_;
+    bool ccc_locked_ = false;
+    bool ccc_lock_node_exists_ = false;
+
   private:
-    uint64_t GetSystemTime(uint8_t current_toggle_count, uint16_t offse);
+    uint64_t GetSystemTime(uint8_t current_toggle_count, uint16_t offset);
     void DrainTimesyncQueue();
 
     std::deque<std::shared_ptr<BluetoothCccHandlerCallback>> pending_callbacks_deque_;
     std::list<std::shared_ptr<BluetoothCccHandlerCallback>> monitor_callbacks_;
-    std::mutex mutex_;
     std::mutex registration_mutex_;
     std::condition_variable pending_callbacks_cv_;
     uint8_t previous_toggle_count_;
+
+    void ClearConnectionsAndReleaseCccLock();
+
+    void SetCccLock(bool lock);
 };
 
 }  // namespace bluetooth_hal::extensions::ccc
