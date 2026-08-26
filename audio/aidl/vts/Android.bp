@@ -256,7 +256,7 @@ cc_test {
 cc_test {
     name: "VtsHalAudioProductTargetTest",
     defaults: [
-        "VtsHalTargetTestDefaults",
+        "VtsHalAudioTargetTestDefaults",
     ],
     test_config: "VtsHalAudioProductTargetTest.xml",
     srcs: [
@@ -266,16 +266,4 @@ cc_test {
         "libbase",
         "libcutils",
     ],
-    cflags: [
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-Wthread-safety",
-        "-Wno-error=unused-parameter",
-    ],
-    test_suites: [
-        "general-tests",
-        "vts",
-    ],
-
 }

@@ -20,31 +20,9 @@
 #include <android-base/properties.h>
 #include <gtest/gtest.h>
 
-namespace {
+#include "TestUtils.h"
 
-bool isEmulator() {
-    if (::android::base::GetBoolProperty("ro.boot.qemu", false)) {
-        return true;
-    }
-    std::string deviceStr;
-    std::string modelStr;
-    std::string nameStr;
-    std::string hardwareStr;
-
-    deviceStr = ::android::base::GetProperty("ro.product.device", "");
-    modelStr = ::android::base::GetProperty("ro.product.model", "");
-    nameStr = ::android::base::GetProperty("ro.product.name", "");
-    hardwareStr = ::android::base::GetProperty("ro.hardware", "");
-
-    return deviceStr.rfind("vsoc_", 0) == 0 || modelStr.rfind("Cuttlefish ", 0) == 0 ||
-           nameStr.rfind("cf_", 0) == 0 || nameStr.rfind("aosp_cf_", 0) == 0 ||
-           hardwareStr.find("goldfish") != std::string::npos ||
-           hardwareStr.find("ranchu") != std::string::npos ||
-           hardwareStr.find("cutf_cvm") != std::string::npos ||
-           hardwareStr.find("starfish") != std::string::npos;
-}
-
-}  // namespace
+using ::android::hardware::audio::common::testing::isEmulator;
 
 // @VsrTest = GMS-VSR-5.3.14-014
 TEST(AudioProductTest, BluetoothScoManagerByAudioEnabled) {

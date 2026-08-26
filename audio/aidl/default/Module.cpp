@@ -1638,26 +1638,12 @@ ndk::ScopedAStatus Module::getVendorParameters(const std::vector<std::string>& i
             LOG(VERBOSE) << __func__ << ": " << mType << ": unrecognized parameter \"" << id << "\"";
         }
     }
-    if (allParametersKnown) return ndk::ScopedAStatus::ok();
-    return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
-}
-
-namespace {
-
-template <typename W>
-bool extractParameter(const VendorParameter& p, decltype(W::value)* v) {
-    std::optional<W> value;
-    binder_status_t result = p.ext.getParcelable(&value);
-    if (result == STATUS_OK && value.has_value()) {
-        *v = value.value().value;
-        return true;
+    if (!allParametersKnown) {
+        _aidl_return->clear();
+        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
     }
-    LOG(ERROR) << __func__ << ": failed to read the value of the parameter \"" << p.id
-               << "\": " << result;
-    return false;
+    return ndk::ScopedAStatus::ok();
 }
-
-}  // namespace
 
 ndk::ScopedAStatus Module::setVendorParameters(const std::vector<VendorParameter>& in_parameters,
                                                bool in_async) {
