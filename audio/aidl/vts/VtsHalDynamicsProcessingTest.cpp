@@ -57,13 +57,13 @@ class DynamicsProcessingTestHelper : public EffectHelper {
     }
 
     // setup
-    void SetUpDynamicsProcessingEffect() {
+    void SetUpDynamicsProcessingEffect(int sampleRate = kSamplingFrequency) {
         ASSERT_NE(nullptr, mFactory);
         ASSERT_NO_FATAL_FAILURE(create(mFactory, mEffect, mDescriptor));
         Parameter::Specific specific = getDefaultParamSpecific();
         Parameter::Common common = createParamCommon(
-                0 /* session */, 1 /* ioHandle */, kSamplingFrequency /* iSampleRate */,
-                kSamplingFrequency /* oSampleRate */, kFrameCount /* iFrameCount */,
+                0 /* session */, 1 /* ioHandle */, sampleRate /* iSampleRate */,
+                sampleRate /* oSampleRate */, kFrameCount /* iFrameCount */,
                 kFrameCount /* oFrameCount */,
                 AudioChannelLayout::make<AudioChannelLayout::layoutMask>(mChannelLayout),
                 AudioChannelLayout::make<AudioChannelLayout::layoutMask>(mChannelLayout));
@@ -2021,6 +2021,73 @@ INSTANTIATE_TEST_SUITE_P(DynamicsProcessingTest, DynamicsProcessingMbcBandConfig
                          });
 
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(DynamicsProcessingMbcBandConfigDataTest);
+
+class DynamicsProcessingLowSampleRateCutoffTest
+    : public ::testing::TestWithParam<std::pair<std::shared_ptr<IFactory>, Descriptor>>,
+      public DynamicsProcessingTestHelper {
+  public:
+    DynamicsProcessingLowSampleRateCutoffTest() : DynamicsProcessingTestHelper(GetParam()) {}
+
+    void SetUp() override {
+        // Initialize HAL at 16 kHz sample rate (Nyquist = 8 kHz, e.g. ASHA hearing aids)
+        ASSERT_NO_FATAL_FAILURE(SetUpDynamicsProcessingEffect(16000));
+    }
+
+    void TearDown() override { TearDownDynamicsProcessingEffect(); }
+};
+
+TEST_P(DynamicsProcessingLowSampleRateCutoffTest, CutoffFrequencyExceedsNyquistUpTo24kHz) {
+    // Standard equalizer bands (e.g. up to 20 kHz / 24 kHz) on a 16 kHz stream (Nyquist 8 kHz)
+    // must be accepted without EX_ILLEGAL_ARGUMENT and clamped silently in DSP.
+    std::vector<DynamicsProcessing::EqBandConfig> eqCfgs = {
+            creatEqBandConfig(0, 0, 1000.0f, 0.0f, true),
+            creatEqBandConfig(0, 1, 4000.0f, 0.0f, true),
+            creatEqBandConfig(0, 2, 8000.0f, 0.0f, true),
+            creatEqBandConfig(0, 3, 12000.0f, 0.0f, true),  // > 8 kHz Nyquist
+            creatEqBandConfig(0, 4, 16000.0f, 0.0f, true),  // > 8 kHz Nyquist
+            creatEqBandConfig(0, 5, 20000.0f, 0.0f, true),  // Default max frequency in Java API
+            creatEqBandConfig(0, 6, 24000.0f, 0.0f, true),  // 24 kHz max allowed cutoff
+    };
+
+    PreEqConfigs preEqConfigs{eqCfgs};
+    applyConfig(preEqConfigs);
+    ASSERT_NO_FATAL_FAILURE(SetAndGetDynamicsProcessingParameters());
+
+    // Also test MBC bands exceeding Nyquist up to 24 kHz
+    cleanUpConfigs(eqCfgs);
+    std::vector<DynamicsProcessing::MbcBandConfig> mbcCfgs = {
+            createMbcBandConfig(0, 0, 1000.0f, 10, 100, 2, -20, 0, -60, 1, 0, 0),
+            createMbcBandConfig(0, 1, 8000.0f, 10, 100, 2, -20, 0, -60, 1, 0, 0),
+            createMbcBandConfig(0, 2, 20000.0f, 10, 100, 2, -20, 0, -60, 1, 0, 0),
+            createMbcBandConfig(0, 3, 24000.0f, 10, 100, 2, -20, 0, -60, 1, 0, 0),
+    };
+    applyConfig(mbcCfgs);
+    ASSERT_NO_FATAL_FAILURE(SetAndGetDynamicsProcessingParameters());
+
+    // Verify that cutoff frequency > 24 kHz is rejected
+    Parameter invalidParam;
+    Parameter::Specific specific;
+    DynamicsProcessing invalidDp = DynamicsProcessing::make<DynamicsProcessing::preEqBand>(
+            std::vector<DynamicsProcessing::EqBandConfig>{
+                    creatEqBandConfig(0, 0, 25000.0f, 0.0f, true)});
+    specific.set<Parameter::Specific::dynamicsProcessing>(invalidDp);
+    invalidParam.set<Parameter::specific>(specific);
+    EXPECT_STATUS(EX_ILLEGAL_ARGUMENT, mEffect->setParameter(invalidParam));
+}
+
+INSTANTIATE_TEST_SUITE_P(DynamicsProcessingTest, DynamicsProcessingLowSampleRateCutoffTest,
+                         testing::ValuesIn(EffectFactoryHelper::getAllEffectDescriptors(
+                                 IFactory::descriptor, getEffectTypeUuidDynamicsProcessing())),
+                         [](const auto& info) {
+                             auto descriptor = info.param;
+                             std::string name = getPrefix(descriptor.second);
+                             std::replace_if(
+                                     name.begin(), name.end(),
+                                     [](const char c) { return !std::isalnum(c); }, '_');
+                             return name;
+                         });
+
+GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(DynamicsProcessingLowSampleRateCutoffTest);
 
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);
