@@ -16,10 +16,28 @@
 
 #define LOG_TAG "TestUtils"
 #include <android-base/logging.h>
+#include <android-base/properties.h>
 
 #include "TestUtils.h"
 
 namespace android::hardware::audio::common::testing {
+
+bool isEmulator() {
+    if (::android::base::GetBoolProperty("ro.boot.qemu", false)) {
+        return true;
+    }
+    const std::string deviceStr = ::android::base::GetProperty("ro.product.device", "");
+    const std::string modelStr = ::android::base::GetProperty("ro.product.model", "");
+    const std::string nameStr = ::android::base::GetProperty("ro.product.name", "");
+    const std::string hardwareStr = ::android::base::GetProperty("ro.hardware", "");
+
+    return deviceStr.rfind("vsoc_", 0) == 0 || modelStr.rfind("Cuttlefish ", 0) == 0 ||
+           nameStr.rfind("cf_", 0) == 0 || nameStr.rfind("aosp_cf_", 0) == 0 ||
+           hardwareStr.find("goldfish") != std::string::npos ||
+           hardwareStr.find("ranchu") != std::string::npos ||
+           hardwareStr.find("cutf_cvm") != std::string::npos ||
+           hardwareStr.find("starfish") != std::string::npos;
+}
 
 HalDeathRecipient::HalDeathRecipient(const ::ndk::SpAIBinder& binder)
     : mBinder(binder), mRecipient(AIBinder_DeathRecipient_new(&binderDiedCallback)) {}

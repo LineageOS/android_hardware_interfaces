@@ -95,10 +95,11 @@ StreamPrimary::StreamPrimary(StreamContext* context, const Metadata& metadata)
     return StreamAlsaNonBlock::transfer(buffer, frameCount, actualFrameCount, latencyMs);
 }
 
-::android::status_t StreamPrimary::refinePosition(StreamDescriptor::Position*) {
-    // Since not all data is actually sent to the HAL, use the position maintained by Stream class
-    // which accounts for all frames passed from / to the client.
-    return ::android::OK;
+::android::status_t StreamPrimary::refinePosition(StreamDescriptor::Position* position) {
+    if (isStubStreamOnWorker()) {
+        return mStubDriver.refinePosition(position);
+    }
+    return StreamAlsaNonBlock::refinePosition(position);
 }
 
 void StreamPrimary::shutdown() {

@@ -137,6 +137,7 @@ using android::hardware::audio::common::StreamLogic;
 using android::hardware::audio::common::StreamWorker;
 using android::hardware::audio::common::testing::FmqTimeCheck;
 using android::hardware::audio::common::testing::HalDeathRecipient;
+using android::hardware::audio::common::testing::isEmulator;
 using android::hardware::audio::common::testing::setAudioHalPidsForTimeCheck;
 using android::hardware::audio::common::testing::TimeCheckProxy;
 using android::hardware::audio::common::testing::detail::TestExecutionTracer;
@@ -351,23 +352,26 @@ class WithDebugFlags {
     IModule* mModule = nullptr;
 };
 
-template <typename T>
-class WithModuleParameter {
+template <typename Instance, typename T>
+class WithVendorParameter {
   public:
-    WithModuleParameter(const std::string parameterId, const T& value)
+    WithVendorParameter(const std::string& parameterId, const T& value)
         : mParameterId(parameterId), mValue(value) {}
-    WithModuleParameter(const WithModuleParameter&) = delete;
-    WithModuleParameter& operator=(const WithModuleParameter&) = delete;
-    ~WithModuleParameter() {
-        if (mModule != nullptr) {
+    WithVendorParameter(const WithVendorParameter&) = delete;
+    WithVendorParameter& operator=(const WithVendorParameter&) = delete;
+    ~WithVendorParameter() {
+        if (mInstance != nullptr) {
             VendorParameter parameter{.id = mParameterId};
             parameter.ext.setParcelable(mInitial);
-            EXPECT_IS_OK(mModule->setVendorParameters({parameter}, false));
+            EXPECT_IS_OK(mInstance->setVendorParameters({parameter}, false));
         }
     }
-    ScopedAStatus SetUpNoChecks(IModule* module, bool failureExpected) {
+    ScopedAStatus SetUpNoChecks(Instance* instance, bool failureExpected) {
+        if (instance == nullptr) {
+            return ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
         std::vector<VendorParameter> parameters;
-        ScopedAStatus result = module->getVendorParameters({mParameterId}, &parameters);
+        ScopedAStatus result = instance->getVendorParameters({mParameterId}, &parameters);
         if (result.isOk() && parameters.size() == 1) {
             std::optional<T> maybeInitial;
             binder_status_t status = parameters[0].ext.getParcelable(&maybeInitial);
@@ -375,12 +379,12 @@ class WithModuleParameter {
                 mInitial = maybeInitial.value();
                 VendorParameter parameter{.id = mParameterId};
                 parameter.ext.setParcelable(mValue);
-                result = module->setVendorParameters({parameter}, false);
+                result = instance->setVendorParameters({parameter}, false);
                 if (result.isOk()) {
                     LOG(INFO) << __func__ << ": overriding parameter \"" << mParameterId
                               << "\" with " << mValue.toString()
                               << ", old value: " << mInitial.toString();
-                    mModule = module;
+                    mInstance = instance;
                 }
             } else {
                 LOG(ERROR) << __func__ << ": error while retrieving the value of \"" << mParameterId
@@ -399,9 +403,15 @@ class WithModuleParameter {
   private:
     const std::string mParameterId;
     const T mValue;
-    IModule* mModule = nullptr;
+    Instance* mInstance = nullptr;
     T mInitial;
 };
+
+template <typename T>
+using WithModuleParameter = WithVendorParameter<IModule, T>;
+
+template <typename T>
+using WithStreamParameter = WithVendorParameter<IStreamCommon, T>;
 
 // For consistency, WithAudioPortConfig can start both with a non-existent
 // port config, and with an existing one. Existence is determined by the
@@ -3999,8 +4009,15 @@ class StreamLogicDefaultDriver : public StreamLogicDriver {
         // For non-MMap, always return false to pass the validation.
         return mIsMmap ? mHardware.hasRetrogradePosition : false;
     }
+    const std::optional<StreamDescriptor::Position>& getFirstObservablePosition() const {
+        return mFirstObservable;
+    }
+    const std::optional<StreamDescriptor::Position>& getLastObservablePosition() const {
+        return mLastObservable;
+    }
     int32_t getMaxLatencyMs() const { return mMaxLatencyMs; }
     std::string getUnexpectedStateTransition() const { return mUnexpectedTransition; }
+    virtual int64_t getPauseDurationNs() const { return 0; }
 
     bool done() override { return mCommands->done(); }
     TransitionTrigger getNextTrigger(int maxDataSize, int* actualSize) override {
@@ -4027,6 +4044,14 @@ class StreamLogicDefaultDriver : public StreamLogicDriver {
     bool interceptRawReply(const StreamDescriptor::Reply&) override { return false; }
     bool processValidReply(const StreamDescriptor::Reply& reply) override {
         mObservable.update(reply.observable.frames);
+        if (reply.observable.frames != StreamDescriptor::Position::UNKNOWN &&
+            reply.observable.timeNs != StreamDescriptor::Position::UNKNOWN) {
+            if (!mFirstObservable.has_value() ||
+                (mFirstObservable->frames == 0 && reply.observable.frames > 0)) {
+                mFirstObservable = reply.observable;
+            }
+            mLastObservable = reply.observable;
+        }
         if (mIsMmap) {
             mHardware.update(reply.hardware.frames);
         }
@@ -4078,6 +4103,8 @@ class StreamLogicDefaultDriver : public StreamLogicDriver {
     std::optional<StreamDescriptor::State> mPreviousState;
     FramesCounter mObservable;
     FramesCounter mHardware;
+    std::optional<StreamDescriptor::Position> mFirstObservable;
+    std::optional<StreamDescriptor::Position> mLastObservable;
     int32_t mMaxLatencyMs = StreamDescriptor::LATENCY_UNKNOWN;
     std::string mUnexpectedTransition;
 };
@@ -4090,6 +4117,10 @@ std::shared_ptr<StateSequence> makeBurstCommands(bool isSync,
                                                  bool standbyInputWhenDone = false);
 std::shared_ptr<StateSequence> makeSyncOutBurstStandbyCommands(size_t burstCount, size_t cycleCount,
                                                                int interCycleSleepNs);
+std::shared_ptr<StateSequence> makePauseResumeCommands(bool isSync, size_t burstCount1,
+                                                       size_t burstCount2);
+std::shared_ptr<StateSequence> makeFlushRestartCommands(bool isSync, size_t burstCount1,
+                                                        size_t burstCount2);
 
 // Certain types of ports can not be used without special preconditions.
 static bool skipStreamIoTestForMixPortConfig(const AudioPortConfig& portConfig,
@@ -4117,7 +4148,8 @@ static bool skipStreamIoTestForDevice(const AudioDevice& device) {
 // MMap implementation on the HAL version <= 3 was not test compliant,
 // unless the stream provides 'createMmapBuffer'
 static bool skipStreamIoTestForStream(const StreamContext* context, StreamWorkerMethods* stream) {
-    return context->isMmapped() && !stream->supportsCreateMmapBuffer();
+    return context != nullptr && stream != nullptr && context->isMmapped() &&
+           !stream->supportsCreateMmapBuffer();
 }
 
 template <typename Stream>
@@ -5842,6 +5874,33 @@ static std::vector<AudioPortConfig> filterPcmConfigsPerPortIdAndFormat(
     return portConfigs;
 }
 
+static std::vector<AudioPortConfig> filterSinglePcmConfigPerMixPort(
+        const std::vector<AudioPortConfig>& allPortConfigs) {
+    using PortId = int32_t;
+    std::map<PortId, std::vector<AudioPortConfig>> pcmConfigs;
+    for (const auto& cfg : allPortConfigs) {
+        if (cfg.flags.has_value()) {
+            if (hasMmapFlag(cfg.flags.value())) {
+                continue;
+            }
+            if (cfg.flags->getTag() == AudioIoFlags::Tag::output &&
+                isBitPositionFlagSet(cfg.flags->get<AudioIoFlags::Tag::output>(),
+                                     AudioOutputFlags::COMPRESS_OFFLOAD)) {
+                continue;
+            }
+        }
+        if (cfg.format.has_value() && cfg.format->type == AudioFormatType::PCM) {
+            pcmConfigs[cfg.portId].push_back(cfg);
+        }
+    }
+
+    std::vector<AudioPortConfig> portConfigs;
+    for (const auto& [portId, configs] : pcmConfigs) {
+        portConfigs.push_back(selectPreferredPcmPortConfig(configs));
+    }
+    return portConfigs;
+}
+
 template <typename Stream>
 class AudioStreamIo : public AudioCoreModuleBase,
                       public testing::TestWithParam<StreamIoTestParameters> {
@@ -5880,10 +5939,13 @@ class AudioStreamIo : public AudioCoreModuleBase,
         ASSERT_NO_FATAL_FAILURE(SetUpModuleConfig());
     }
 
-    void Run() {
+    void Run() { ASSERT_NO_FATAL_FAILURE(RunImpl()); }
+
+    template <typename RunCommandsFunc>
+    void ForEachPort(RunCommandsFunc runCommands) {
         using ProfileId = std::tuple<int32_t, std::string, AudioIoFlags, AudioConfigBase>;
-        auto profileIdToString = [](const ProfileId& p) -> std::string {
-            return std::string("profile of mix port ")
+        auto profileIdToString = [](const ProfileId& p) {
+            return std::string("port ID ")
                     .append(std::to_string(std::get<0>(p)))
                     .append(" \"")
                     .append(std::get<1>(p))
@@ -5899,26 +5961,11 @@ class AudioStreamIo : public AudioCoreModuleBase,
             GTEST_SKIP() << "No mix ports have attached devices";
         }
 
-        const auto portConfigs = filterPcmConfigsPerPortIdAndFormat(allPortConfigs);
+        const auto portConfigs = getPortConfigs(allPortConfigs);
 
         std::set<ProfileId> skipped;
-        const auto& commandsAndStates =
-                std::get<NAMED_CMD_CMDS>(std::get<PARAM_CMD_SEQ>(GetParam()));
-        const bool validatePositionIncrease =
-                std::get<NAMED_CMD_VALIDATE_POS_INCREASE>(std::get<PARAM_CMD_SEQ>(GetParam()));
-        auto runStreamIoCommands = [&](const AudioPortConfig& portConfig,
-                                       const MediaFileInfo* fileInfo = nullptr) {
-            if (!std::get<PARAM_SETUP_SEQ>(GetParam())) {
-                ASSERT_NO_FATAL_FAILURE(RunStreamIoCommandsImplSeq1(
-                        portConfig, commandsAndStates, validatePositionIncrease, fileInfo));
-            } else {
-                ASSERT_NO_FATAL_FAILURE(RunStreamIoCommandsImplSeq2(
-                        portConfig, commandsAndStates, validatePositionIncrease, fileInfo));
-            }
-        };
-
         for (const auto& portConfig : portConfigs) {
-            auto port = moduleConfig->getPort(portConfig.portId);
+            auto port = this->moduleConfig->getPort(portConfig.portId);
             ASSERT_TRUE(port.has_value());
             SCOPED_TRACE(port->toString());
             SCOPED_TRACE(portConfig.toString());
@@ -5943,7 +5990,7 @@ class AudioStreamIo : public AudioCoreModuleBase,
             const bool isEncoded = portConfig.format.value().type == AudioFormatType::NON_PCM;
             const bool isMmap = hasMmapFlag(portConfig.flags.value());
             if (auto streamType =
-                        std::get<NAMED_CMD_STREAM_TYPE>(std::get<PARAM_CMD_SEQ>(GetParam()));
+                        std::get<NAMED_CMD_STREAM_TYPE>(std::get<PARAM_CMD_SEQ>(this->GetParam()));
                 (isNonBlocking && streamType == StreamTypeFilter::SYNC) ||
                 (!isNonBlocking && streamType == StreamTypeFilter::ASYNC) ||
                 (!(isOffload && isNonBlocking) && (streamType == StreamTypeFilter::OFFLOAD ||
@@ -5954,59 +6001,90 @@ class AudioStreamIo : public AudioCoreModuleBase,
             const auto configBase = AudioConfigBase{portConfig.sampleRate->value,
                                                     *portConfig.channelMask, *portConfig.format};
             auto mediaFiles = getMediaFileInfoForConfig(configBase);
-            if (skipStreamIoTestForMixPortConfig(portConfig, aidlVersion) ||
+            if (skipStreamIoTestForMixPortConfig(portConfig, this->aidlVersion) ||
                 (isEncoded && mediaFiles.empty())) {
                 skipped.emplace(port->id, port->name, port->flags, configBase);
                 continue;
             }
-
-            WithDebugFlags delayTransientStates = WithDebugFlags::createNested(*debug);
-            delayTransientStates.flags().streamTransientStateDelayMs =
-                    std::get<NAMED_CMD_DELAY_MS>(std::get<PARAM_CMD_SEQ>(GetParam()));
-            ASSERT_NO_FATAL_FAILURE(delayTransientStates.SetUp(module.get()));
-
-            if (isEncoded) {
-                for (const auto& fileInfo : mediaFiles) {
-                    SCOPED_TRACE(fileInfo.path);
-                    ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig, &fileInfo));
-                }
-            } else {
-                ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig));
-            }
-            std::string extraParameter;
-            if (isNonBlocking) {
-                // Also try running the same sequence with "aosp.forceTransientBurst" set.
-                // This will only work with the default implementation. When it works, the stream
-                // tries always to move to the 'TRANSFERRING' state after a burst.
-                // This helps to check more paths for our test scenarios.
-                extraParameter = "aosp.forceTransientBurst";
-            } else if (!IOTraits<Stream>::is_input) {
-                // Also try running the same sequence with "aosp.forceSynchronousDrain" set.
-                // This will only work with the default implementation. When it works, the stream
-                // tries always to move to the 'IDLE' state after a drain.
-                // This helps to check more paths for our test scenarios.
-                extraParameter = "aosp.forceSynchronousDrain";
-            }
-            if (!extraParameter.empty()) {
-                SCOPED_TRACE(extraParameter);
-                WithModuleParameter param(extraParameter, Boolean{true});
-                if (param.SetUpNoChecks(module.get(), true /*failureExpected*/).isOk()) {
-                    if (isEncoded) {
-                        for (const auto& fileInfo : mediaFiles) {
-                            SCOPED_TRACE(fileInfo.path);
-                            ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig, &fileInfo));
-                        }
-                    } else {
-                        ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig));
-                    }
-                }
-            }
+            ASSERT_NO_FATAL_FAILURE(runCommands(portConfig, isNonBlocking, mediaFiles));
         }
-        if (const auto seqName = std::get<NAMED_CMD_NAME>(std::get<PARAM_CMD_SEQ>(GetParam()));
+        if (const auto seqName =
+                    std::get<NAMED_CMD_NAME>(std::get<PARAM_CMD_SEQ>(this->GetParam()));
             seqName == kReadSeqName || seqName == kWriteSeqName) {
             for (const auto& p : skipped) {
                 LOG(WARNING) << profileIdToString(p) << " was not tested for " << seqName;
             }
+        }
+    }
+
+    void RunImpl() {
+        const bool validatePositionIncrease = std::get<NAMED_CMD_VALIDATE_POS_INCREASE>(
+                std::get<PARAM_CMD_SEQ>(this->GetParam()));
+        auto runStreamIoCommands = [&](const AudioPortConfig& portConfig, bool isNonBlocking,
+                                       const MediaFileInfo* fileInfo = nullptr) {
+            ASSERT_NO_FATAL_FAILURE(RunStreamIoCommandsImpl(portConfig, isNonBlocking,
+                                                            validatePositionIncrease, fileInfo));
+        };
+
+        ForEachPort([&](const AudioPortConfig& portConfig, bool isNonBlocking,
+                        const std::vector<MediaFileInfo>& mediaFiles) {
+            WithDebugFlags delayTransientStates = WithDebugFlags::createNested(*this->debug);
+            delayTransientStates.flags().streamTransientStateDelayMs =
+                    std::get<NAMED_CMD_DELAY_MS>(std::get<PARAM_CMD_SEQ>(this->GetParam()));
+            ASSERT_NO_FATAL_FAILURE(delayTransientStates.SetUp(this->module.get()));
+
+            const bool isEncoded = portConfig.format.value().type == AudioFormatType::NON_PCM;
+            if (isEncoded) {
+                for (const auto& fileInfo : mediaFiles) {
+                    SCOPED_TRACE(fileInfo.path);
+                    ASSERT_NO_FATAL_FAILURE(
+                            runStreamIoCommands(portConfig, isNonBlocking, &fileInfo));
+                }
+            } else {
+                ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig, isNonBlocking));
+            }
+            for (const auto& extraModuleParam : getExtraModuleParameters(isNonBlocking)) {
+                SCOPED_TRACE(extraModuleParam);
+                WithModuleParameter param(extraModuleParam, Boolean{true});
+                if (param.SetUpNoChecks(this->module.get(), true /*failureExpected*/).isOk()) {
+                    if (isEncoded) {
+                        for (const auto& fileInfo : mediaFiles) {
+                            SCOPED_TRACE(fileInfo.path);
+                            ASSERT_NO_FATAL_FAILURE(
+                                    runStreamIoCommands(portConfig, isNonBlocking, &fileInfo));
+                        }
+                    } else {
+                        ASSERT_NO_FATAL_FAILURE(runStreamIoCommands(portConfig, isNonBlocking));
+                    }
+                }
+            }
+        });
+    }
+
+    bool SetUpStreamFixture(StreamFixture<Stream>& stream, const AudioPortConfig& portConfig,
+                            const MediaFileInfo* fileInfo = nullptr) {
+        if (!std::get<PARAM_SETUP_SEQ>(this->GetParam())) {
+            stream.SetUpStreamForMixPortConfig(this->module.get(), this->moduleConfig.get(),
+                                               portConfig, fileInfo);
+        } else {
+            stream.SetUpPatchForMixPortConfig(this->module.get(), this->moduleConfig.get(),
+                                              portConfig);
+            if (skipStreamIoTestForDevice(stream.getDevice())) return false;
+            if (!stream.skipTestReason().empty()) return false;
+            stream.TeardownPatchSetUpStream(this->module.get(), fileInfo);
+        }
+        if (this->HasFatalFailure() || stream.getStreamContext() == nullptr) return false;
+        if (skipStreamIoTestForDevice(stream.getDevice())) return false;
+        if (skipStreamIoTestForStream(stream.getStreamContext(), stream.getStreamWorkerMethods())) {
+            return false;
+        }
+        if (!stream.skipTestReason().empty()) return false;
+        return true;
+    }
+
+    void ReconnectPatchIfNeeded(StreamFixture<Stream>& stream) {
+        if (std::get<PARAM_SETUP_SEQ>(this->GetParam())) {
+            ASSERT_NO_FATAL_FAILURE(stream.ReconnectPatch(this->module.get()));
         }
     }
 
@@ -6024,8 +6102,41 @@ class AudioStreamIo : public AudioCoreModuleBase,
         return static_cast<size_t>(std::ceil((latencyMs * 1e6) / burstDurationNanos)) + 2;
     }
 
-    void RunWorker(StreamFixture<Stream>& stream, StreamLogicDefaultDriver& driver,
-                   typename IOTraits<Stream>::Worker& worker, bool validatePositionIncrease) {
+  protected:
+    virtual std::vector<std::string> getExtraModuleParameters(bool isNonBlocking) const {
+        if (isNonBlocking) {
+            // Also try running the same sequence with "aosp.forceTransientBurst" set.
+            // This will only work with the default implementation. When it works, the stream
+            // tries always to move to the 'TRANSFERRING' state after a burst.
+            // This helps to check more paths for our test scenarios.
+            return {"aosp.forceTransientBurst"};
+        } else if (!IOTraits<Stream>::is_input) {
+            // Also try running the same sequence with "aosp.forceSynchronousDrain" set.
+            // This will only work with the default implementation. When it works, the stream
+            // tries always to move to the 'IDLE' state after a drain.
+            // This helps to check more paths for our test scenarios.
+            return {"aosp.forceSynchronousDrain"};
+        }
+        return {};
+    }
+
+    virtual std::vector<std::string> getExtraStreamParameters(bool /*isNonBlocking*/) const {
+        return {};
+    }
+
+    virtual std::vector<AudioPortConfig> getPortConfigs(
+            const std::vector<AudioPortConfig>& allPortConfigs) {
+        return filterPcmConfigsPerPortIdAndFormat(allPortConfigs);
+    }
+
+    virtual std::shared_ptr<StateSequence> getCommandsAndStates(StreamFixture<Stream>&,
+                                                                bool /*isNonBlocking*/) {
+        return std::get<NAMED_CMD_CMDS>(std::get<PARAM_CMD_SEQ>(this->GetParam()));
+    }
+
+    virtual void RunWorker(StreamFixture<Stream>& stream, StreamLogicDefaultDriver& driver,
+                           typename IOTraits<Stream>::Worker& worker,
+                           bool validatePositionIncrease) {
         LOG(DEBUG) << __func__ << ": starting worker...";
         ASSERT_TRUE(worker.start());
         LOG(DEBUG) << __func__ << ": joining worker...";
@@ -6051,18 +6162,13 @@ class AudioStreamIo : public AudioCoreModuleBase,
         }
     }
 
-    // Set up a patch first, then open a stream.
-    void RunStreamIoCommandsImplSeq1(const AudioPortConfig& portConfig,
-                                     std::shared_ptr<StateSequence> commandsAndStates,
-                                     bool validatePositionIncrease, const MediaFileInfo* fileInfo) {
+    void RunStreamIoCommandsImpl(const AudioPortConfig& portConfig, bool isNonBlocking,
+                                 bool validatePositionIncrease, const MediaFileInfo* fileInfo) {
         StreamFixture<Stream> stream;
-        ASSERT_NO_FATAL_FAILURE(stream.SetUpStreamForMixPortConfig(module.get(), moduleConfig.get(),
-                                                                   portConfig, fileInfo));
-        if (skipStreamIoTestForDevice(stream.getDevice())) return;
-        if (skipStreamIoTestForStream(stream.getStreamContext(), stream.getStreamWorkerMethods())) {
-            return;
-        }
+        if (!SetUpStreamFixture(stream, portConfig, fileInfo)) return;
         ASSERT_EQ("", stream.skipTestReason());
+
+        auto commandsAndStates = getCommandsAndStates(stream, isNonBlocking);
         StreamLogicDefaultDriver driver(commandsAndStates,
                                         stream.getStreamContext()->getFrameSizeBytes(),
                                         stream.getStreamContext()->isMmapped());
@@ -6073,35 +6179,7 @@ class AudioStreamIo : public AudioCoreModuleBase,
         if (fileInfo != nullptr) {
             worker.setMediaFilePath(fileInfo->path);
         }
-
-        ASSERT_NO_FATAL_FAILURE(RunWorker(stream, driver, worker, validatePositionIncrease));
-    }
-
-    // Open a stream, then set up a patch for it. Since first it is needed to get
-    // the minimum buffer size, a preliminary patch is set up, then removed.
-    void RunStreamIoCommandsImplSeq2(const AudioPortConfig& portConfig,
-                                     std::shared_ptr<StateSequence> commandsAndStates,
-                                     bool validatePositionIncrease, const MediaFileInfo* fileInfo) {
-        StreamFixture<Stream> stream;
-        ASSERT_NO_FATAL_FAILURE(
-                stream.SetUpPatchForMixPortConfig(module.get(), moduleConfig.get(), portConfig));
-        if (skipStreamIoTestForDevice(stream.getDevice())) return;
-        ASSERT_EQ("", stream.skipTestReason());
-        ASSERT_NO_FATAL_FAILURE(stream.TeardownPatchSetUpStream(module.get(), fileInfo));
-        if (skipStreamIoTestForStream(stream.getStreamContext(), stream.getStreamWorkerMethods())) {
-            return;
-        }
-        StreamLogicDefaultDriver driver(commandsAndStates,
-                                        stream.getStreamContext()->getFrameSizeBytes(),
-                                        stream.getStreamContext()->isMmapped());
-
-        typename IOTraits<Stream>::Worker worker(*stream.getStreamContext(), &driver,
-                                                 stream.getStreamWorkerMethods(),
-                                                 stream.getStreamEventReceiver());
-        if (fileInfo != nullptr) {
-            worker.setMediaFilePath(fileInfo->path);
-        }
-        ASSERT_NO_FATAL_FAILURE(stream.ReconnectPatch(module.get()));
+        ReconnectPatchIfNeeded(stream);
 
         ASSERT_NO_FATAL_FAILURE(RunWorker(stream, driver, worker, validatePositionIncrease));
     }
@@ -6118,6 +6196,319 @@ using AudioStreamIoOut = AudioStreamIo<IStreamOut>;
     }
 
 TEST_IN_AND_OUT_STREAM_IO(Run);
+
+static const std::string kSimulateHwFailuresName = "aosp.simulateHwFailures";
+
+class DynamicParameterInjector {
+  public:
+    DynamicParameterInjector(IStreamCommon* streamCommon, const std::string& paramId,
+                             std::chrono::milliseconds interval)
+        : mStreamCommon(streamCommon),
+          mParamId(paramId),
+          mInterval(interval),
+          mRunning(true),
+          mThread(&DynamicParameterInjector::run, this) {}
+
+    ~DynamicParameterInjector() {
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mRunning = false;
+        }
+        mCv.notify_all();
+        if (mThread.joinable()) mThread.join();
+        // Restore to false
+        VendorParameter param{.id = mParamId};
+        param.ext.setParcelable(Boolean{false});
+        mStreamCommon->setVendorParameters({param}, false);
+    }
+
+  private:
+    void run() {
+        bool state = false;
+        std::unique_lock<std::mutex> lock(mMutex);
+        while (mRunning) {
+            if (mCv.wait_for(lock, mInterval, [this] { return !mRunning; })) {
+                break;
+            }
+            state = !state;
+            VendorParameter param{.id = mParamId};
+            param.ext.setParcelable(Boolean{state});
+            lock.unlock();
+            mStreamCommon->setVendorParameters({param}, false);
+            lock.lock();
+        }
+    }
+
+    IStreamCommon* const mStreamCommon;
+    const std::string mParamId;
+    const std::chrono::milliseconds mInterval;
+    std::mutex mMutex;
+    std::condition_variable mCv;
+    bool mRunning = true;
+    std::thread mThread;
+};
+
+class PauseResumeFaultInjectionDriver : public StreamLogicDefaultDriver {
+  public:
+    PauseResumeFaultInjectionDriver(std::shared_ptr<StateSequence> commands, size_t frameSizeBytes,
+                                    bool isMmap, IStreamCommon* streamCommon,
+                                    bool injectFailureOnPause,
+                                    std::chrono::milliseconds pauseDuration)
+        : StreamLogicDefaultDriver(commands, frameSizeBytes, isMmap),
+          mStreamCommon(streamCommon),
+          mInjectFailureOnPause(injectFailureOnPause),
+          mPauseDuration(pauseDuration) {}
+
+    int64_t getPauseDurationNs() const override { return mPauseDurationNs; }
+
+    bool processValidReply(const StreamDescriptor::Reply& reply) override {
+        if (!StreamLogicDefaultDriver::processValidReply(reply)) {
+            return false;
+        }
+        if (reply.state == StreamDescriptor::State::PAUSED ||
+            reply.state == StreamDescriptor::State::TRANSFER_PAUSED) {
+            if (!mActionExecuted) {
+                mActionExecuted = true;
+                const int64_t pauseStartNs = ::android::uptimeNanos();
+                VendorParameter param{.id = kSimulateHwFailuresName};
+                param.ext.setParcelable(Boolean{mInjectFailureOnPause});
+                mStreamCommon->setVendorParameters({param}, false);
+                std::this_thread::sleep_for(mPauseDuration);
+                mPauseDurationNs += (::android::uptimeNanos() - pauseStartNs);
+            }
+        }
+        return true;
+    }
+
+  private:
+    IStreamCommon* const mStreamCommon;
+    const bool mInjectFailureOnPause;
+    const std::chrono::milliseconds mPauseDuration;
+    bool mActionExecuted = false;
+    int64_t mPauseDurationNs = 0;
+};
+
+template <typename Stream>
+class AudioStreamTimeSkew : public AudioStreamIo<Stream> {
+  public:
+    static constexpr auto kPauseDuration = 200ms;
+    static constexpr double kMaxAllowedSkewError = 0.20;
+    static constexpr auto kFaultInjectionInterval = 50ms;
+    static constexpr auto kDynamicTestDuration = 5s;
+    static constexpr size_t kPauseResumeBurstsBefore = 50;
+    static constexpr size_t kPauseResumeBurstsAfter = 50;
+    static constexpr size_t kFlushRestartBurstsBefore = 50;
+    static constexpr size_t kFlushRestartBurstsAfter = 50;
+
+    void SetUp() override {
+        // b/553034302: TimeSkew tests may crash DSP on physical devices.
+        if (!isEmulator()) {
+            GTEST_SKIP() << "Skipping TimeSkew tests on non-emulator devices (b/553034302)";
+        }
+        AudioStreamIo<Stream>::SetUp();
+    }
+
+    void DynamicHwFailureToggling() { ASSERT_NO_FATAL_FAILURE(RunDynamicHwFailureTogglingImpl()); }
+
+    void PauseResumeWithFaultInjection() {
+        ASSERT_NO_FATAL_FAILURE(RunPauseResumeWithFaultInjectionImpl());
+    }
+
+    void FlushRestartWithFaultClearance() {
+        ASSERT_NO_FATAL_FAILURE(RunFlushRestartWithFaultClearanceImpl());
+    }
+
+  protected:
+    std::vector<std::string> getExtraModuleParameters(bool /*isNonBlocking*/) const override {
+        return {};
+    }
+
+    std::vector<AudioPortConfig> getPortConfigs(
+            const std::vector<AudioPortConfig>& allPortConfigs) override {
+        return filterSinglePcmConfigPerMixPort(allPortConfigs);
+    }
+
+    static size_t getBurstCountForTargetDuration(StreamFixture<Stream>& stream,
+                                                 std::chrono::nanoseconds targetDuration) {
+        const size_t burstSize = stream.getStreamContext()->isMmapped()
+                                         ? stream.getStreamContext()->getMmapBurstSizeFrames()
+                                         : stream.getStreamContext()->getBufferSizeFrames();
+        const int32_t sampleRate = stream.getStreamContext()->getSampleRate();
+        const int64_t burstDurationNanos = durationNanosFromFrameCount(burstSize, sampleRate);
+        if (burstDurationNanos <= 0) return 0;
+        const int64_t targetDurationNanos = targetDuration.count();
+        return (targetDurationNanos + burstDurationNanos - 1) / burstDurationNanos;
+    }
+
+    std::shared_ptr<StateSequence> getCommandsAndStates(StreamFixture<Stream>& stream,
+                                                        bool isNonBlocking) override {
+        const size_t burstCount = getBurstCountForTargetDuration(stream, kDynamicTestDuration);
+        return makeBurstCommands(!isNonBlocking, burstCount);
+    }
+
+    void ValidateMonotonicityAndSkew(StreamFixture<Stream>& stream,
+                                     const StreamLogicDefaultDriver& driver,
+                                     int64_t pauseDurationNs = 0) {
+        if (this->HasFatalFailure()) return;
+        if (this->ValidatePosition(stream.getDevice())) {
+            EXPECT_FALSE(driver.hasObservableRetrogradePosition())
+                    << "Observable frames jumped backwards during transitions!";
+
+            const auto& first = driver.getFirstObservablePosition();
+            const auto& last = driver.getLastObservablePosition();
+            ASSERT_TRUE(first.has_value() && last.has_value());
+            ASSERT_GT(last->frames, first->frames) << "Observable frame count did not increase";
+            ASSERT_GT(last->timeNs, first->timeNs) << "Observable time did not increase";
+
+            const double tReal =
+                    static_cast<double>((last->timeNs - first->timeNs) - pauseDurationNs);
+            const double tMedia = static_cast<double>(durationNanosFromFrameCount(
+                    last->frames - first->frames, stream.getStreamContext()->getSampleRate()));
+            ASSERT_GT(tMedia, 0.0);
+            const double error = std::abs(tReal - tMedia) / tMedia;
+            EXPECT_LT(error, kMaxAllowedSkewError)
+                    << "tReal: " << tReal << " ns, tMedia: " << tMedia << " ns, error: " << error
+                    << " (must be < " << kMaxAllowedSkewError << ")"
+                    << ", first position: frames=" << first->frames << " timeNs=" << first->timeNs
+                    << ", last position: frames=" << last->frames << " timeNs=" << last->timeNs;
+        }
+    }
+
+    void RunWorker(StreamFixture<Stream>& stream, StreamLogicDefaultDriver& driver,
+                   typename IOTraits<Stream>::Worker& worker,
+                   bool validatePositionIncrease) override {
+        std::shared_ptr<IStreamCommon> streamCommon;
+        if (stream.getStream() != nullptr &&
+            stream.getStream()->getStreamCommon(&streamCommon).isOk() && streamCommon != nullptr) {
+            std::vector<VendorParameter> params;
+            bool supported =
+                    streamCommon->getVendorParameters({kSimulateHwFailuresName}, &params).isOk() &&
+                    !params.empty();
+            sSimulateHwFailuresSupport[stream.getPortConfig().portId] = supported;
+        }
+        AudioStreamIo<Stream>::RunWorker(stream, driver, worker, validatePositionIncrease);
+        ValidateMonotonicityAndSkew(stream, driver, driver.getPauseDurationNs());
+    }
+
+  private:
+    static inline std::map<int32_t, bool> sSimulateHwFailuresSupport;
+
+    template <typename InitStreamFunc, typename MakeDriverFunc>
+    void RunCustomFaultTest(InitStreamFunc initStream, MakeDriverFunc makeDriver) {
+        if (!sSimulateHwFailuresSupport.empty() &&
+            std::none_of(sSimulateHwFailuresSupport.begin(), sSimulateHwFailuresSupport.end(),
+                         [](const auto& p) { return p.second; })) {
+            GTEST_SKIP() << "Skip as no mix ports support " << kSimulateHwFailuresName;
+        }
+        this->ForEachPort([&](const AudioPortConfig& portConfig, bool isNonBlocking,
+                              const std::vector<MediaFileInfo>&) {
+            if (auto it = sSimulateHwFailuresSupport.find(portConfig.portId);
+                it != sSimulateHwFailuresSupport.end() && !it->second) {
+                return;
+            }
+            StreamFixture<Stream> stream;
+            if (!this->SetUpStreamFixture(stream, portConfig)) return;
+
+            std::shared_ptr<IStreamCommon> streamCommon;
+            ASSERT_IS_OK(stream.getStream()->getStreamCommon(&streamCommon));
+            ASSERT_NE(nullptr, streamCommon);
+
+            std::vector<VendorParameter> params;
+            bool supported =
+                    streamCommon->getVendorParameters({kSimulateHwFailuresName}, &params).isOk() &&
+                    !params.empty();
+            sSimulateHwFailuresSupport[portConfig.portId] = supported;
+            if (!supported) return;
+
+            initStream(streamCommon.get());
+
+            auto [driver, injector] = makeDriver(stream, streamCommon.get(), isNonBlocking);
+
+            typename IOTraits<Stream>::Worker worker(*stream.getStreamContext(), driver.get(),
+                                                     stream.getStreamWorkerMethods(),
+                                                     stream.getStreamEventReceiver());
+            this->ReconnectPatchIfNeeded(stream);
+
+            LOG(DEBUG) << __func__ << ": starting worker...";
+            ASSERT_TRUE(worker.start());
+            LOG(DEBUG) << __func__ << ": joining worker...";
+            worker.join();
+            EXPECT_FALSE(worker.hasError()) << worker.getError();
+            EXPECT_EQ("", driver->getUnexpectedStateTransition());
+
+            ValidateMonotonicityAndSkew(stream, *driver, driver->getPauseDurationNs());
+        });
+    }
+
+    void RunDynamicHwFailureTogglingImpl() {
+        RunCustomFaultTest(
+                [](IStreamCommon*) {},
+                [](StreamFixture<Stream>& stream, IStreamCommon* streamCommon, bool isNonBlocking) {
+                    auto injector = std::make_unique<DynamicParameterInjector>(
+                            streamCommon, kSimulateHwFailuresName, kFaultInjectionInterval);
+                    const size_t burstCount =
+                            getBurstCountForTargetDuration(stream, kDynamicTestDuration);
+                    auto commands = makeBurstCommands(!isNonBlocking, burstCount);
+                    auto driver = std::make_unique<StreamLogicDefaultDriver>(
+                            commands, stream.getStreamContext()->getFrameSizeBytes(),
+                            stream.getStreamContext()->isMmapped());
+                    return std::make_pair(std::move(driver), std::move(injector));
+                });
+    }
+
+    void RunPauseResumeWithFaultInjectionImpl() {
+        RunCustomFaultTest(
+                [](IStreamCommon*) {},
+                [](StreamFixture<Stream>& stream, IStreamCommon* streamCommon, bool isNonBlocking) {
+                    auto commands = makePauseResumeCommands(
+                            !isNonBlocking, kPauseResumeBurstsBefore, kPauseResumeBurstsAfter);
+                    auto driver = std::make_unique<PauseResumeFaultInjectionDriver>(
+                            commands, stream.getStreamContext()->getFrameSizeBytes(),
+                            stream.getStreamContext()->isMmapped(), streamCommon,
+                            true /*injectFailureOnPause*/, kPauseDuration);
+                    return std::make_pair(std::move(driver),
+                                          std::unique_ptr<DynamicParameterInjector>());
+                });
+    }
+
+    void RunFlushRestartWithFaultClearanceImpl() {
+        RunCustomFaultTest(
+                [](IStreamCommon* streamCommon) {
+                    VendorParameter failureOn{.id = kSimulateHwFailuresName};
+                    failureOn.ext.setParcelable(Boolean{true});
+                    streamCommon->setVendorParameters({failureOn}, false);
+                },
+                [](StreamFixture<Stream>& stream, IStreamCommon* streamCommon, bool isNonBlocking) {
+                    auto commands = makeFlushRestartCommands(
+                            !isNonBlocking, kFlushRestartBurstsBefore, kFlushRestartBurstsAfter);
+                    auto driver = std::make_unique<PauseResumeFaultInjectionDriver>(
+                            commands, stream.getStreamContext()->getFrameSizeBytes(),
+                            stream.getStreamContext()->isMmapped(), streamCommon,
+                            false /*injectFailureOnPause*/, kPauseDuration);
+                    return std::make_pair(std::move(driver),
+                                          std::unique_ptr<DynamicParameterInjector>());
+                });
+    }
+};
+using AudioStreamTimeSkewIn = AudioStreamTimeSkew<IStreamIn>;
+using AudioStreamTimeSkewOut = AudioStreamTimeSkew<IStreamOut>;
+
+#define TEST_IN_AND_OUT_STREAM_TIME_SKEW(method_name) \
+    TEST_P(AudioStreamTimeSkewIn, method_name) {      \
+        ASSERT_NO_FATAL_FAILURE(method_name());       \
+    }                                                 \
+    TEST_P(AudioStreamTimeSkewOut, method_name) {     \
+        ASSERT_NO_FATAL_FAILURE(method_name());       \
+    }
+
+TEST_IN_AND_OUT_STREAM_TIME_SKEW(Run);
+TEST_IN_AND_OUT_STREAM_TIME_SKEW(DynamicHwFailureToggling);
+TEST_P(AudioStreamTimeSkewOut, PauseResumeWithFaultInjection) {
+    ASSERT_NO_FATAL_FAILURE(PauseResumeWithFaultInjection());
+}
+TEST_P(AudioStreamTimeSkewOut, FlushRestartWithFaultClearance) {
+    ASSERT_NO_FATAL_FAILURE(FlushRestartWithFaultClearance());
+}
 
 // Tests specific to audio patches. The fixure class is named 'AudioModulePatch'
 // to avoid clashing with 'AudioPatch' class.
@@ -7301,6 +7692,70 @@ static const NamedCommandSequence kFlushFromFrameExactSeq = std::make_tuple(
         StreamTypeFilter::PCM_OFFLOAD, makeFlushFromFrameOutCommands(kFlushFromFrameExactCommand),
         false /*validatePositionIncrease*/);
 
+// Helper to build the initial DAG sequence up to pause:
+// STANDBY ->(start) IDLE ->(burst) ACTIVE (or TRANSFERRING ->(onTransferReady) ACTIVE)
+//   ->(burst * burstCount1) ACTIVE
+//   ->(pause) PAUSED (or TRANSFER_PAUSED)
+//   ->(postPauseCommand) postPauseNode
+static void makePausePrelude(StateDag* d, bool isSync, size_t burstCount1,
+                             const StreamDescriptor::Command& postPauseCommand,
+                             StateDag::Node postPauseNode) {
+    using State = StreamDescriptor::State;
+    StateDag::Node paused = d->makeNode(State::PAUSED, postPauseCommand, postPauseNode);
+    StateDag::Node pauseEntry = d->makeNode(State::ACTIVE, kPauseCommand, paused);
+    if (!isSync) {
+        StateDag::Node transferPaused =
+                d->makeNode(State::TRANSFER_PAUSED, postPauseCommand, postPauseNode);
+        pauseEntry.children().push_back(
+                d->makeNode(State::TRANSFERRING, kPauseCommand, transferPaused));
+    }
+    StateDag::Node active1 =
+            isSync ? d->makeNodes(State::ACTIVE, kBurstCommand, burstCount1, pauseEntry)
+                   : makeAsyncBurstCommands(d, burstCount1, pauseEntry);
+    StateDag::Node idle1 = d->makeNode(State::IDLE, kBurstCommand, active1);
+    if (!isSync) {
+        idle1.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active1));
+    }
+    d->makeNode(State::STANDBY, kStartCommand, idle1);
+}
+
+// STANDBY ->(start) IDLE ->(burst) ACTIVE (or TRANSFERRING ->(onTransferReady) ACTIVE)
+//   ->(burst * burstCount1) ACTIVE
+//   ->(pause) PAUSED (or TRANSFER_PAUSED)
+//   ->(start) ACTIVE
+//   ->(burst * burstCount2) ACTIVE
+std::shared_ptr<StateSequence> makePauseResumeCommands(bool isSync, size_t burstCount1,
+                                                       size_t burstCount2) {
+    using State = StreamDescriptor::State;
+    auto d = std::make_unique<StateDag>();
+    StateDag::Node last = d->makeFinalNode(State::ACTIVE);
+    StateDag::Node active2 = isSync ? d->makeNodes(State::ACTIVE, kBurstCommand, burstCount2, last)
+                                    : makeAsyncBurstCommands(d.get(), burstCount2, last);
+    makePausePrelude(d.get(), isSync, burstCount1, kStartCommand, active2);
+    return std::make_shared<StateSequenceFollower>(std::move(d));
+}
+
+// STANDBY ->(start) IDLE ->(burst) ACTIVE (or TRANSFERRING ->(onTransferReady) ACTIVE)
+//   ->(burst * burstCount1) ACTIVE
+//   ->(pause) PAUSED (or TRANSFER_PAUSED)
+//   ->(flush) IDLE
+//   ->(burst) ACTIVE (or TRANSFERRING ->(onTransferReady) ACTIVE)
+//   ->(burst * burstCount2) ACTIVE
+std::shared_ptr<StateSequence> makeFlushRestartCommands(bool isSync, size_t burstCount1,
+                                                        size_t burstCount2) {
+    using State = StreamDescriptor::State;
+    auto d = std::make_unique<StateDag>();
+    StateDag::Node last = d->makeFinalNode(State::ACTIVE);
+    StateDag::Node active2 = isSync ? d->makeNodes(State::ACTIVE, kBurstCommand, burstCount2, last)
+                                    : makeAsyncBurstCommands(d.get(), burstCount2, last);
+    StateDag::Node idle2 = d->makeNode(State::IDLE, kBurstCommand, active2);
+    if (!isSync) {
+        idle2.children().push_back(d->makeNode(State::TRANSFERRING, kTransferReadyEvent, active2));
+    }
+    makePausePrelude(d.get(), isSync, burstCount1, kFlushCommand, idle2);
+    return std::make_shared<StateSequenceFollower>(std::move(d));
+}
+
 // Note, this isn't the "official" enum printer, it is only used to make the test name suffix.
 std::string PrintStreamFilterToString(StreamTypeFilter filter) {
     switch (filter) {
@@ -7360,6 +7815,29 @@ INSTANTIATE_TEST_SUITE_P(
                 testing::Values(false, true)),
         GetStreamIoTestName);
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(AudioStreamIoOut);
+
+// Testing is limited to the default primary module because all other modules either work
+// with non-attached devices (bluetooth, usb) or implement special logic (r_submix).
+static std::vector<std::string> getDefaultModuleInstance() {
+    auto instances = android::getAidlHalInstanceNames(IModule::descriptor);
+    for (auto instance : instances) {
+        if (instance.ends_with("/default")) return {instance};
+    }
+    return {};
+}
+
+INSTANTIATE_TEST_SUITE_P(AudioStreamTimeSkewInTest, AudioStreamTimeSkewIn,
+                         testing::Combine(testing::ValuesIn(getDefaultModuleInstance()),
+                                          testing::Values(kReadSeq), testing::Values(false, true)),
+                         GetStreamIoTestName);
+GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(AudioStreamTimeSkewIn);
+
+INSTANTIATE_TEST_SUITE_P(AudioStreamTimeSkewOutTest, AudioStreamTimeSkewOut,
+                         testing::Combine(testing::ValuesIn(getDefaultModuleInstance()),
+                                          testing::Values(kWriteSyncSeq, kWriteAsyncSeq),
+                                          testing::Values(false, true)),
+                         GetStreamIoTestName);
+GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(AudioStreamTimeSkewOut);
 
 INSTANTIATE_TEST_SUITE_P(AudioPatchTest, AudioModulePatch,
                          testing::ValuesIn(android::getAidlHalInstanceNames(IModule::descriptor)),

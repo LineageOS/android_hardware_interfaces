@@ -726,6 +726,12 @@ TEST_P(GraphicsCompositionTest, MixedColorSpaces) {
     }
 
     for (const DisplayWrapper& display : mAllDisplays) {
+        EXPECT_TRUE(mComposerClient->setPowerMode(display.getDisplayId(), PowerMode::OFF).isOk());
+    }
+
+    for (const DisplayWrapper& display : mAllDisplays) {
+        EXPECT_TRUE(mComposerClient->setPowerMode(display.getDisplayId(), PowerMode::ON).isOk());
+
         ASSERT_TRUE(
                 mComposerClient
                         ->setClientTargetSlotCount(display.getDisplayId(), kClientTargetSlotCount)
@@ -805,6 +811,8 @@ TEST_P(GraphicsCompositionTest, MixedColorSpaces) {
             mComposerClient->destroyLayer(display.getDisplayId(), displayP3Layer->getLayer(),
                     &mDisplayProperties.at(display.getDisplayId()).writer);
         }
+
+        EXPECT_TRUE(mComposerClient->setPowerMode(display.getDisplayId(), PowerMode::OFF).isOk());
     }
 }
 

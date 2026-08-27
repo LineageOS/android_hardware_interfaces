@@ -41,6 +41,9 @@ class StreamAlsaNonBlock : public StreamAlsaBase {
     ::android::status_t start() override;
     ::android::status_t transfer(void* buffer, size_t frameCount, size_t* actualFrameCount,
                                  int32_t* latencyMs) override;
+    ::android::status_t pause() override;
+    ::android::status_t flush() override;
+    ::android::status_t refinePosition(StreamDescriptor::Position* position) override;
     void shutdown() override;
 
     // Override from StreamCommonInterface to allow interrupting the blocking simulator
@@ -49,8 +52,13 @@ class StreamAlsaNonBlock : public StreamAlsaBase {
   private:
     static std::optional<struct pcm_config> generatePcmConfig(StreamContext* context,
                                                               const Metadata& metadata);
+    int64_t getPipelineLatencyFrames() const;
 
     const ::android::base::unique_fd mExitRequestFd;
+    bool mIsFailed = false;
+    int64_t mStartTimeNs = 0;
+    int64_t mPacedFrames = 0;
+    int64_t mLastReportedFrames = 0;
 };
 
 }  // namespace aidl::android::hardware::audio::core

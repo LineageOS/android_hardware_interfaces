@@ -999,9 +999,9 @@ std::pair<std::shared_ptr<IWifiNanIface>, ndk::ScopedAStatus> WifiChip::createNa
     if (!canCurrentModeSupportConcurrencyTypeWithCurrentTypes(IfaceConcurrencyType::NAN_IFACE)) {
         return {nullptr, createWifiStatus(WifiStatusCode::ERROR_NOT_AVAILABLE)};
     }
-    bool is_dedicated_iface = true;
-    std::shared_ptr<WifiNanIface> iface;
     std::string ifname = getPredefinedNanIfaceName();
+    bool is_dedicated_iface = (ifname != getFirstActiveWlanIfaceName());
+    std::shared_ptr<WifiNanIface> iface;
     bool use_supplicant = property_get_bool("wifi.aware.use_supplicant", false);
     LOG(INFO) << "Using Aware supplicant solution: " << (use_supplicant ? "true" : "false");
     if (use_supplicant) {

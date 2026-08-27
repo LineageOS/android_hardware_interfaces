@@ -17,16 +17,23 @@
 #define LOG_TAG "AHAL_StreamAlsaNonBlock"
 #include <Log.h>
 
-#include <cmath>
+#include <algorithm>
+#include <chrono>
+#include <thread>
 
+#include <audio_utils/clock.h>
 #include <media/AidlConversionCppNdk.h>
 
 #include "core-impl/StreamAlsaNonBlock.h"
+
+using namespace std::chrono_literals;
 
 using aidl::android::hardware::audio::common::durationNanosFromFrameCount;
 using aidl::android::hardware::audio::common::getChannelCount;
 
 namespace aidl::android::hardware::audio::core {
+
+static constexpr auto kWatchdogMargin = 50ms;
 
 // static
 std::optional<struct pcm_config> StreamAlsaNonBlock::generatePcmConfig(StreamContext* context,
@@ -55,7 +62,7 @@ std::optional<struct pcm_config> StreamAlsaNonBlock::generatePcmConfig(StreamCon
 StreamAlsaNonBlock::StreamAlsaNonBlock(StreamContext* context, const Metadata& metadata,
                                        int readWriteRetries)
     : StreamAlsaBase(context, metadata, readWriteRetries, generatePcmConfig(context, metadata)),
-      mExitRequestFd(::eventfd(0, EFD_NONBLOCK)) {}
+      mExitRequestFd(::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)) {}
 
 StreamAlsaNonBlock::~StreamAlsaNonBlock() {
     cleanupWorker();
@@ -70,16 +77,27 @@ StreamAlsaNonBlock::~StreamAlsaNonBlock() {
     return ::android::OK;
 }
 
+int64_t StreamAlsaNonBlock::getPipelineLatencyFrames() const {
+    const size_t bufferFrames = mConfig.has_value() ? (mConfig->period_size * mConfig->period_count)
+                                                    : mBufferSizeFrames;
+    return static_cast<int64_t>(bufferFrames);
+}
+
 ::android::status_t StreamAlsaNonBlock::standby() {
     for (const auto& proxy : mAlsaDeviceProxies) {
         proxy_stop(proxy.get());
     }
     mAlsaDeviceProxies.clear();
+    mIsFailed = false;
+    mStartTimeNs = 0;
+    mPacedFrames = 0;
     return ::android::OK;
 }
 
 ::android::status_t StreamAlsaNonBlock::start() {
     LOG(DEBUG) << __func__;
+    mStartTimeNs = 0;
+    mPacedFrames = 0;
     if (!mAlsaDeviceProxies.empty()) {
         // This is a resume after a pause.
         return ::android::OK;
@@ -103,22 +121,42 @@ StreamAlsaNonBlock::~StreamAlsaNonBlock() {
     return ::android::OK;
 }
 
+::android::status_t StreamAlsaNonBlock::pause() {
+    // Reset pacing timestamps for continuous transfer intervals;
+    // mIsFailed is only cleared in standby() when hardware resources are released.
+    mStartTimeNs = 0;
+    mPacedFrames = 0;
+    return StreamAlsaBase::pause();
+}
+
+::android::status_t StreamAlsaNonBlock::flush() {
+    // Reset pacing timestamps for continuous transfer intervals;
+    // mIsFailed is only cleared in standby() when hardware resources are released.
+    mStartTimeNs = 0;
+    mPacedFrames = 0;
+    return StreamAlsaBase::flush();
+}
+
 ::android::status_t StreamAlsaNonBlock::transfer(void* buffer, size_t frameCount,
                                                  size_t* actualFrameCount, int32_t* latencyMs) {
     if (mAlsaDeviceProxies.empty()) {
-        LOG(FATAL) << __func__ << ": no opened devices";
+        LOG(ERROR) << __func__ << ": no opened devices";
         return ::android::NO_INIT;
     }
     if (mAlsaDeviceProxies.size() != 1) {
-        LOG(FATAL) << __func__ << ": only supports a single input/output device";
+        LOG(ERROR) << __func__ << ": only supports a single input/output device";
         return ::android::NO_INIT;
     }
+
     if (!mIsInput) {
         alsa::applyGain(buffer, mGain, frameCount * mFrameSizeBytes, mConfig->format,
                         mConfig->channels);
     }
-    size_t framesTransferred = 0;
-    bool exitRequested = false;
+
+    if (getSimulateHwFailures()) {
+        mIsFailed = true;
+    }
+
     alsa::DeviceProxy& proxy = mAlsaDeviceProxies[0];
     struct pcm* pcm = proxy.get()->pcm;
     struct pollfd fds[] = {
@@ -127,14 +165,26 @@ StreamAlsaNonBlock::~StreamAlsaNonBlock() {
              .revents = 0},
             {.fd = mExitRequestFd.get(), .events = POLLIN, .revents = 0},
     };
-    const int64_t deadlineNs =
-            ::android::uptimeNanos() + durationNanosFromFrameCount(frameCount, mSampleRate);
-    bool deadlineExceeded = false;
-    while (framesTransferred < frameCount && !exitRequested) {
-        if (::android::uptimeNanos() >= deadlineNs) {
-            deadlineExceeded = true;
+
+    const int64_t burstDurationNs = durationNanosFromFrameCount(frameCount, mSampleRate);
+    const int64_t watchdogMarginNs =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(kWatchdogMargin).count();
+    const int64_t watchdogDeadlineNs =
+            ::android::uptimeNanos() + burstDurationNs + watchdogMarginNs;
+
+    size_t framesTransferred = 0;
+    bool exitRequested = false;
+
+    while (!mIsFailed && framesTransferred < frameCount && !exitRequested) {
+        if (::android::uptimeNanos() >= watchdogDeadlineNs) {
             break;
         }
+        if (::poll(&fds[1], 1, 0) > 0 && (fds[1].revents & POLLIN)) {
+            LOG(INFO) << __func__ << ": exit request received";
+            exitRequested = true;
+            break;
+        }
+
         int framesOrError = 0;
         char* bufferPtr = static_cast<char*>(buffer) + (framesTransferred * mFrameSizeBytes);
         size_t framesRemaining = frameCount - framesTransferred;
@@ -143,6 +193,7 @@ StreamAlsaNonBlock::~StreamAlsaNonBlock() {
         } else {
             framesOrError = ::pcm_writei(pcm, bufferPtr, framesRemaining);
         }
+
         if (framesOrError > 0) {
             framesTransferred += framesOrError;
             proxy.get()->transferred += framesOrError;
@@ -152,7 +203,8 @@ StreamAlsaNonBlock::~StreamAlsaNonBlock() {
             fds[1].revents = 0;
             // A timeout of '0' causes 'poll' to return immediately regardless of fds state.
             const int64_t durationNanos = durationNanosFromFrameCount(framesRemaining, mSampleRate);
-            const int timeoutMs = std::max(static_cast<int>(std::ceil(durationNanos * 1e-6)), 1);
+            const int timeoutMs =
+                    std::max(static_cast<int>((durationNanos + 999'999LL) / 1'000'000LL), 1);
             int pollRet = ::poll(fds, std::size(fds), timeoutMs);
             if (pollRet == 0) continue;  // Timeout
             if (pollRet < 0) {
@@ -167,8 +219,6 @@ StreamAlsaNonBlock::~StreamAlsaNonBlock() {
             if (fds[1].revents & POLLIN) {
                 LOG(INFO) << __func__ << ": exit request received";
                 exitRequested = true;
-                eventfd_t val;
-                ::eventfd_read(mExitRequestFd.get(), &val);  // Consume the signal
                 break;
             }
         } else if (framesOrError == -EPIPE || (framesOrError == -1 && errno == EPIPE)) {
@@ -181,26 +231,53 @@ StreamAlsaNonBlock::~StreamAlsaNonBlock() {
             break;
         }
     }
-    if (!exitRequested && framesTransferred < frameCount) {
-        size_t framesMissing = frameCount - framesTransferred;
-        *actualFrameCount = frameCount;
+
+    if (framesTransferred < frameCount && !exitRequested) {
+        mIsFailed = true;
         if (mIsInput) {
-            LOG(WARNING) << __func__ << ": incomplete data received, inserting " << framesMissing
-                         << " frames of silence; timed out? " << deadlineExceeded;
             memset(static_cast<char*>(buffer) + framesTransferred * mFrameSizeBytes, 0,
-                   framesMissing * mFrameSizeBytes);
-        } else {
-            LOG(WARNING) << __func__ << ": incomplete data written, lost " << framesMissing
-                         << " frames; timed out? " << deadlineExceeded;
+                   (frameCount - framesTransferred) * mFrameSizeBytes);
         }
-        if (int64_t sleepTimeNs = deadlineNs - ::android::uptimeNanos(); sleepTimeNs > 0) {
-            const int64_t usecPerNano = 1000;
-            usleep(sleepTimeNs / usecPerNano);
+        if (mStartTimeNs == 0) {
+            mStartTimeNs = ::android::uptimeNanos();
+            mPacedFrames = 0;
         }
-    } else {
-        *actualFrameCount = framesTransferred;
+        mPacedFrames += (frameCount - framesTransferred);
+        const int64_t targetNs =
+                mStartTimeNs + durationNanosFromFrameCount(mPacedFrames, mSampleRate);
+        const int64_t sleepNs = targetNs - ::android::uptimeNanos();
+        if (sleepNs > 0) {
+            struct pollfd pfd = {.fd = mExitRequestFd.get(), .events = POLLIN, .revents = 0};
+            const int timeoutMs =
+                    std::max(static_cast<int>((sleepNs + 999'999LL) / 1'000'000LL), 1);
+            int ret = ::poll(&pfd, 1, timeoutMs);
+            if (ret > 0 && (pfd.revents & POLLIN)) {
+                LOG(INFO) << __func__ << ": exit request received";
+                exitRequested = true;
+            }
+        }
     }
+
+    *actualFrameCount = exitRequested ? framesTransferred : frameCount;
     *latencyMs = proxy_get_latency(proxy.get());
+    return ::android::OK;
+}
+
+::android::status_t StreamAlsaNonBlock::refinePosition(StreamDescriptor::Position* position) {
+    if (mAlsaDeviceProxies.empty()) return ::android::NO_INIT;
+
+    if (!mIsFailed) {
+        if (StreamAlsaBase::refinePosition(position) == ::android::OK) {
+            mLastReportedFrames = position->frames;
+            return ::android::OK;
+        }
+        mIsFailed = true;
+    }
+
+    const int64_t latencyFrames = mIsInput ? 0 : getPipelineLatencyFrames();
+    position->frames = std::max<int64_t>(mLastReportedFrames, position->frames - latencyFrames);
+    mLastReportedFrames = position->frames;
+    position->timeNs = ::android::uptimeNanos();
     return ::android::OK;
 }
 
