@@ -987,6 +987,8 @@ ndk::ScopedAStatus StreamCommonImpl::setVendorParameters(
         if (p.id == kSimulateHwFailuresName) {
             bool value = false;
             if (!extractParameter<Boolean>(p, &value)) {
+                LOG(ERROR) << __func__ << ": failed to read the value of the parameter \"" << p.id
+                           << "\"";
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
             simulateHwFailures = value;
