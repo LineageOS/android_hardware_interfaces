@@ -23,7 +23,6 @@
 #include <vector>
 
 #include <aidl/android/hardware/audio/core/VendorParameter.h>
-#include <android-base/logging.h>
 #include <android/binder_auto_utils.h>
 
 namespace aidl::android::hardware::audio::core {
@@ -37,8 +36,6 @@ bool extractParameter(const VendorParameter& p, decltype(W::value)* v) {
         *v = value.value().value;
         return true;
     }
-    LOG(ERROR) << __func__ << ": failed to read the value of the parameter \"" << p.id
-               << "\": " << result;
     return false;
 }
 
