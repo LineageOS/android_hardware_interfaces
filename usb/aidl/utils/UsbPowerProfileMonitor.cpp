@@ -360,7 +360,8 @@ std::vector<std::optional<PowerProfileMatchResult>> matchPowerProfiles(
 
                         sprPpsProfile.minVoltageMv =
                                 std::max(portMinVoltageMv, partnerMinVoltageMv);
-                        sprPpsProfile.maxVoltageMv = partnerMaxVoltageMv;
+                        sprPpsProfile.maxVoltageMv =
+                                std::min(portMaxVoltageMv, partnerMaxVoltageMv);
                         sprPpsProfile.maxCurrentMa =
                                 std::min(portMaxCurrentMa, partnerMaxCurrentMa);
                         matchProfile.set<PowerProfile::sprPpsProfile>(sprPpsProfile);
