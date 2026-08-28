@@ -345,6 +345,9 @@ BufferPoolStatus ClientManager::Impl::flush(ConnectionId connectionId) {
 BufferPoolStatus ClientManager::Impl::allocate(
         ConnectionId connectionId, const std::vector<uint8_t> &params,
         native_handle_t **handle, std::shared_ptr<BufferPoolData> *buffer) {
+    if (handle == nullptr || buffer == nullptr) {
+        return ResultStatus::CRITICAL_ERROR;
+    }
     std::shared_ptr<BufferPoolClient> client;
     {
         std::lock_guard<std::mutex> lock(mActive.mMutex);
@@ -354,27 +357,26 @@ BufferPoolStatus ClientManager::Impl::allocate(
         }
         client = it->second;
     }
-#ifdef BUFFERPOOL_CLONE_HANDLES
-    native_handle_t *origHandle;
+    native_handle_t *origHandle = nullptr;
     BufferPoolStatus res = client->allocate(params, &origHandle, buffer);
     if (res != ResultStatus::OK) {
         return res;
     }
     *handle = native_handle_clone(origHandle);
-    if (handle == NULL) {
+    if (*handle == nullptr) {
         buffer->reset();
         return ResultStatus::NO_MEMORY;
     }
     return ResultStatus::OK;
-#else
-    return client->allocate(params, handle, buffer);
-#endif
 }
 
 BufferPoolStatus ClientManager::Impl::receive(
         ConnectionId connectionId, TransactionId transactionId,
         BufferId bufferId, int64_t timestampMs,
         native_handle_t **handle, std::shared_ptr<BufferPoolData> *buffer) {
+    if (handle == nullptr || buffer == nullptr) {
+        return ResultStatus::CRITICAL_ERROR;
+    }
     std::shared_ptr<BufferPoolClient> client;
     {
         std::lock_guard<std::mutex> lock(mActive.mMutex);
@@ -384,22 +386,18 @@ BufferPoolStatus ClientManager::Impl::receive(
         }
         client = it->second;
     }
-#ifdef BUFFERPOOL_CLONE_HANDLES
-    native_handle_t *origHandle;
+    native_handle_t *origHandle = nullptr;
     BufferPoolStatus res = client->receive(
             transactionId, bufferId, timestampMs, &origHandle, buffer);
     if (res != ResultStatus::OK) {
         return res;
     }
     *handle = native_handle_clone(origHandle);
-    if (handle == NULL) {
+    if (*handle == nullptr) {
         buffer->reset();
         return ResultStatus::NO_MEMORY;
     }
     return ResultStatus::OK;
-#else
-    return client->receive(transactionId, bufferId, timestampMs, handle, buffer);
-#endif
 }
 
 BufferPoolStatus ClientManager::Impl::postSend(
