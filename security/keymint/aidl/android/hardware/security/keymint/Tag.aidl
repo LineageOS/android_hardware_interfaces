@@ -166,6 +166,14 @@ enum Tag {
     ML_DSA_VARIANT = TagType.ENUM | 11,
 
     /**
+     * Tag::ML_KEM_VARIANT specifies an ML-KEM variant. Possible values are defined in the
+     * MlKemVariant enumeration.
+     *
+     * Must be hardware-enforced.
+     */
+    ML_KEM_VARIANT = TagType.ENUM | 12,
+
+    /**
      * Tag::RSA_PUBLIC_EXPONENT specifies the value of the public exponent for an RSA key pair.
      * This tag is relevant only to RSA keys, and is required for all RSA keys.
      *

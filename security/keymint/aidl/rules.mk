@@ -60,6 +60,7 @@ MODULE_AIDLS := \
     $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/KeyParameterValue.aidl     \
     $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/KeyPurpose.aidl     \
     $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/MlDsaVariant.aidl     \
+    $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/MlKemVariant.aidl     \
     $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/PaddingMode.aidl     \
     $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/SecurityLevel.aidl     \
     $(AIDL_DIR)/$(MODULE_AIDL_PACKAGE)/Tag.aidl     \

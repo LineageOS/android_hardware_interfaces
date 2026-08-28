@@ -94,12 +94,9 @@ const size_t kPkcs1UndigestedSignaturePaddingOverhead = 11;
 // Determine whether the key description is for an asymmetric key.
 bool is_asymmetric(const AuthorizationSet& key_desc) {
     auto algorithm = key_desc.GetTagValue(TAG_ALGORITHM);
-    if (algorithm && (algorithm.value() == Algorithm::RSA || algorithm.value() == Algorithm::EC ||
-                      algorithm.value() == Algorithm::ML_DSA)) {
-        return true;
-    } else {
-        return false;
-    }
+    return algorithm &&
+           (algorithm.value() == Algorithm::RSA || algorithm.value() == Algorithm::EC ||
+            algorithm.value() == Algorithm::ML_DSA || algorithm.value() == Algorithm::ML_KEM);
 }
 
 size_t count_tag_invalid_entries(const std::vector<KeyParameter>& authorizations) {
@@ -415,6 +412,16 @@ bool KeyMintAidlTestBase::MlDsaSupported(SecurityLevel sec_level, int32_t aidl_v
 
     // ML-DSA was included in version 5 of the KeyMint interface.
     return aidl_version >= 5;
+}
+
+bool KeyMintAidlTestBase::MlKemSupported(SecurityLevel sec_level, int32_t aidl_version) {
+    // Strongbox never supports ML-KEM
+    if (sec_level == SecurityLevel::STRONGBOX) {
+        return false;
+    }
+
+    // ML-KEM was included in version 6 of the KeyMint interface.
+    return aidl_version >= 6;
 }
 
 void KeyMintAidlTestBase::InitializeKeyMint(std::shared_ptr<IKeyMintDevice> keyMint) {
@@ -1429,6 +1436,33 @@ void KeyMintAidlTestBase::LocalVerifyMessage(const vector<uint8_t>& der_cert, co
     }
 }
 
+void KeyMintAidlTestBase::LocalEncapsulate(const vector<uint8_t>& der_cert,
+                                           vector<uint8_t>& ciphertext,
+                                           vector<uint8_t>& shared_secret) {
+    SCOPED_TRACE("LocalEncapsulate");
+    X509_Ptr cert(parse_cert_blob(der_cert));
+    ASSERT_NE(cert, nullptr);
+    EVP_PKEY_Ptr pubkey(X509_get_pubkey(cert.get()));
+    ASSERT_NE(pubkey, nullptr);
+
+    EVP_PKEY_CTX_Ptr ctx(EVP_PKEY_CTX_new(pubkey.get(), nullptr));
+    ASSERT_NE(ctx, nullptr);
+    ASSERT_EQ(EVP_PKEY_encapsulate_init(ctx.get(), nullptr), 1);
+
+    size_t ciphertext_len = 0;
+    size_t shared_secret_len = 0;
+    ASSERT_EQ(
+            EVP_PKEY_encapsulate(ctx.get(), nullptr, &ciphertext_len, nullptr, &shared_secret_len),
+            1);
+
+    ciphertext.resize(ciphertext_len);
+    shared_secret.resize(shared_secret_len);
+
+    ASSERT_EQ(EVP_PKEY_encapsulate(ctx.get(), ciphertext.data(), &ciphertext_len,
+                                   shared_secret.data(), &shared_secret_len),
+              1);
+}
+
 string KeyMintAidlTestBase::LocalRsaEncryptMessage(const string& message,
                                                    const AuthorizationSet& params) {
     SCOPED_TRACE("LocalRsaEncryptMessage");
@@ -1643,6 +1677,23 @@ string KeyMintAidlTestBase::DecryptMessage(const string& ciphertext, BlockMode b
                           .Padding(padding_mode)
                           .Authorization(TAG_NONCE, iv);
     return DecryptMessage(key_blob_, ciphertext, params);
+}
+
+string KeyMintAidlTestBase::DecapsulateMessage(const vector<uint8_t>& key_blob,
+                                               const string& ciphertext,
+                                               const AuthorizationSet& params) {
+    SCOPED_TRACE("DecapsulateMessage");
+    AuthorizationSet out_params;
+    string plaintext =
+            ProcessMessage(key_blob, KeyPurpose::DECAPSULATE, ciphertext, params, &out_params);
+    EXPECT_TRUE(out_params.empty());
+    return plaintext;
+}
+
+string KeyMintAidlTestBase::DecapsulateMessage(const string& ciphertext,
+                                               const AuthorizationSet& params) {
+    SCOPED_TRACE("DecapsulateMessage");
+    return DecapsulateMessage(key_blob_, ciphertext, params);
 }
 
 std::pair<ErrorCode, vector<uint8_t>> KeyMintAidlTestBase::UpgradeKey(
@@ -1947,6 +1998,13 @@ void KeyMintAidlTestBase::CheckSymmetricParams(
     EXPECT_TRUE(auths.Contains(TAG_PURPOSE, KeyPurpose::ENCRYPT));
     EXPECT_TRUE(auths.Contains(TAG_PURPOSE, KeyPurpose::DECRYPT));
 
+    EXPECT_FALSE(auths.Contains(TAG_PURPOSE, KeyPurpose::SIGN));
+}
+
+void KeyMintAidlTestBase::CheckKemParams(const vector<KeyCharacteristics>& keyCharacteristics) {
+    AuthorizationSet auths = CheckCommonParams(keyCharacteristics, KeyOrigin::GENERATED);
+    EXPECT_TRUE(auths.Contains(TAG_PURPOSE, KeyPurpose::DECAPSULATE));
+    EXPECT_FALSE(auths.Contains(TAG_PURPOSE, KeyPurpose::DECRYPT));
     EXPECT_FALSE(auths.Contains(TAG_PURPOSE, KeyPurpose::SIGN));
 }
 

@@ -1653,10 +1653,14 @@ ndk::ScopedAStatus Module::setVendorParameters(const std::vector<VendorParameter
     for (const auto& p : in_parameters) {
         if (p.id == VendorDebug::kForceTransientBurstName) {
             if (!extractParameter<Boolean>(p, &mVendorDebug.forceTransientBurst)) {
+                LOG(ERROR) << __func__ << ": " << mType
+                           << ": failed to read the value of the parameter \"" << p.id << "\"";
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
         } else if (p.id == VendorDebug::kForceSynchronousDrainName) {
             if (!extractParameter<Boolean>(p, &mVendorDebug.forceSynchronousDrain)) {
+                LOG(ERROR) << __func__ << ": " << mType
+                           << ": failed to read the value of the parameter \"" << p.id << "\"";
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
         } else {
