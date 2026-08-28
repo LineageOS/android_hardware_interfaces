@@ -52,4 +52,7 @@ enum KeyPurpose {
      * would have no security properties.
      */
     ATTEST_KEY = 7,
+
+    /* Usable with KEM keys (e.g. ML-KEM) to decapsulate shared secrets. */
+    DECAPSULATE = 8,
 }
