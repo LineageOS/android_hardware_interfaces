@@ -101,13 +101,13 @@ struct ClientManager : public BnClientManager {
 
     /**
      * Allocates a buffer from the specified connection. The output parameter
-     * handle is cloned from the internal handle. So it is safe to use directly,
-     * and it should be deleted and destroyed after use.
+     * handle is cloned from the internal handle (with duplicated file descriptors).
+     * The caller takes ownership of this cloned handle, so it is safe to use directly,
+     * and it must be closed and deleted after use (or transferred to a consumer).
      *
      * @param connectionId  The id of the connection.
      * @param params        The allocation parameters.
-     * @param handle        The native handle to the allocated buffer. handle
-     *                      should be cloned before use.
+     * @param handle        The native handle to the allocated buffer (cloned).
      * @param buffer        The allocated buffer.
      *
      * @return OK when a buffer was allocated successfully.
@@ -122,15 +122,15 @@ struct ClientManager : public BnClientManager {
 
     /**
      * Receives a buffer for the transaction. The output parameter handle is
-     * cloned from the internal handle. So it is safe to use directly, and it
-     * should be deleted and destoyed after use.
+     * cloned from the internal handle (with duplicated file descriptors).
+     * The caller takes ownership of this cloned handle, so it is safe to use directly,
+     * and it must be closed and deleted after use (or transferred to a consumer).
      *
      * @param connectionId  The id of the receiving connection.
      * @param transactionId The id for the transaction.
      * @param bufferId      The id for the buffer.
      * @param timestampMs   The timestamp of the buffer is being sent.
-     * @param handle        The native handle to the allocated buffer. handle
-     *                      should be cloned before use.
+     * @param handle        The native handle to the allocated buffer (cloned).
      * @param buffer        The received buffer.
      *
      * @return OK when a buffer was received successfully.
