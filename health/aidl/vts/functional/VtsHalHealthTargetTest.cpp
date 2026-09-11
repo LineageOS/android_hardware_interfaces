@@ -69,7 +69,7 @@ static constexpr int32_t kFullChargeDesignCapMinUah = 100'000;
 static constexpr int32_t kFullChargeDesignCapMaxUah = 100'000'000;
 
 static constexpr int32_t kHandheldBatteryVoltageMinMv = 1'000;
-static constexpr int32_t kHandheldBatteryVoltageMaxMv = 15'000;
+static constexpr int32_t kHandheldBatteryVoltageMaxMv = 22'000;
 
 // This temperature range is narrower than what a device might experience in
 // the real world, but should be safe for what is experienced in a lab.  We
