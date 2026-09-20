@@ -565,6 +565,46 @@ TEST_F(BluetoothCccHandlerTest, HandleMonitoringTimeSyncEventMultipleToggleCount
     ccc_handler_->OnPacketCallback(timesync_event);
 }
 
+TEST_F(BluetoothCccHandlerTest, HandleMonitoringTimeSyncEvent64BitSystemTime) {
+    std::vector<CccLmpEventId> lmp_ids = {CccLmpEventId::kConnectInd};
+    auto mock_callback = std::make_shared<MockCallbackVerifier>();
+    auto timesync_event = CreateTimesyncEvent(address_, 1);
+
+    EXPECT_CALL(mock_system_call_wrapper_,
+                Open(testing::StrEq("/proc/bluetooth/timesync"), O_RDONLY))
+            .Times(1)
+            .WillOnce(Return(1));
+
+    // A 64-bit microsecond timestamp that exceeds 32-bit ULONG_MAX (e.g. ~3.5 hours uptime)
+    const std::string val = "12701037258";
+    EXPECT_CALL(mock_system_call_wrapper_, Read(1, _, _))
+            .Times(1)
+            .WillOnce(Invoke([&val](int, void* buf, size_t count) {
+                size_t bytes_to_copy = std::min(count, val.size());
+                std::memcpy(buf, val.c_str(), bytes_to_copy);
+                return static_cast<int>(bytes_to_copy);
+            }));
+
+    EXPECT_CALL(mock_system_call_wrapper_, Close(1)).Times(1);
+
+    EXPECT_CALL(mock_hci_router_, SendCommand(_, _)).Times(1);
+    EXPECT_CALL(*mock_callback, OnRegistered(true)).Times(1);
+
+    // Read: 12701037258ULL. Offset in CreateTimesyncEvent: 0x1234 (4660).
+    // expected system_time = 12701037258 - 4660 = 12701032598.
+    EXPECT_CALL(*mock_callback,
+                OnEventGenerated(testing::Field(&CccTimestamp::system_time, 12701032598ULL),
+                                 address_, _, _, _))
+            .Times(1);
+
+    EnableBluetooth();
+    EXPECT_TRUE(ccc_handler_->RegisterForLmpEvents(
+            std::make_unique<MockBluetoothCccHandlerCallback>(address_, lmp_ids, mock_callback)));
+    ccc_handler_->OnCommandCallback(GenerateTimesyncCommandCompleteEvent(true));
+
+    ccc_handler_->OnPacketCallback(timesync_event);
+}
+
 TEST_F(BluetoothCccHandlerTest, HandleCccLockPropertyDisabled) {
     std::vector<CccLmpEventId> lmp_ids = {CccLmpEventId::kConnectInd};
     auto mock_callback = std::make_shared<MockCallbackVerifier>();

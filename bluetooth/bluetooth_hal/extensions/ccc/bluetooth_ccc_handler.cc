@@ -347,7 +347,7 @@ uint64_t BluetoothCccHandler::GetSystemTime(uint8_t current_toggle_count, uint16
         }
         buff[bytes_read] = '\0';
     }
-    uint64_t system_time = static_cast<uint64_t>(strtoul(buff, nullptr, 0));
+    uint64_t system_time = static_cast<uint64_t>(strtoull(buff, nullptr, 0));
     if (system_time > offset) {
         system_time -= offset;
     }
