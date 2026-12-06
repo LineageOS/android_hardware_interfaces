@@ -18,8 +18,8 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
-#include <future>
 #include <mutex>
 
 #include "bluetooth_hal/hal_packet.h"
@@ -48,8 +48,10 @@ class BluetoothChannelAvoidanceHandler : public ::bluetooth_hal::hci::HciRouterC
 
   private:
     std::mutex command_mtx_;
-    std::promise<void> command_promise_;
-    std::atomic<bool> command_success_{false};
+    std::condition_variable cv_idle_;
+    std::condition_variable cv_response_;
+    bool command_pending_{false};
+    bool command_success_{false};
 };
 
 }  // namespace bluetooth_hal::extensions::channel_avoidance

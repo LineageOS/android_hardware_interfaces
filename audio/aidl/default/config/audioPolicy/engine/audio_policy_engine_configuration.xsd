@@ -329,6 +329,7 @@
             <xs:enumeration value="AUDIO_STREAM_TTS"/>
             <xs:enumeration value="AUDIO_STREAM_ACCESSIBILITY"/>
             <xs:enumeration value="AUDIO_STREAM_ASSISTANT"/>
+            <xs:enumeration value="AUDIO_STREAM_CALL_ASSISTANT"/>
         </xs:restriction>
     </xs:simpleType>
 
@@ -419,6 +420,7 @@
             <xs:enumeration value="BT_SCO"/>
             <xs:enumeration value="BT_BLE"/>
             <xs:enumeration value="WIRED_ACCESSORY"/>
+            <xs:enumeration value="BT_ASHA"/>
         </xs:restriction>
     </xs:simpleType>
 

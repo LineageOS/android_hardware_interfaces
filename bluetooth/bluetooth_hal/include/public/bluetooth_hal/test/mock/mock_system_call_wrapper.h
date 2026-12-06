@@ -33,6 +33,17 @@ namespace bluetooth_hal::util {
 
 class MockSystemCallWrapper : public SystemCallWrapper {
   public:
+    MOCK_METHOD(pid_t, Getpid, (), (override));
+
+    MOCK_METHOD(uid_t, Getuid, (), (override));
+
+    MOCK_METHOD(pid_t, Gettid, (), (override));
+
+    MOCK_METHOD(int, RtTgsigqueueinfo, (pid_t tgid, pid_t tid, int sig, siginfo_t* info),
+                (override));
+
+    MOCK_METHOD(void, SetAbortMessage, (const char* message), (override));
+
     MOCK_METHOD(int, Select,
                 (int nfds, fd_set* readfds, fd_set* writefds, fd_set* errorfds,
                  struct timeval* timeout),
@@ -54,6 +65,8 @@ class MockSystemCallWrapper : public SystemCallWrapper {
     MOCK_METHOD(int, Open, (const char* pathname, int flags), (override));
 
     MOCK_METHOD(void, Close, (int fd), (override));
+
+    MOCK_METHOD(off_t, Lseek, (int fd, off_t offset, int whence), (override));
 
     MOCK_METHOD(void, Unlink, (const char* path), (override));
 
@@ -81,6 +94,12 @@ class MockSystemCallWrapper : public SystemCallWrapper {
     MOCK_METHOD(void, FdZero, (fd_set * set), (override));
 
     MOCK_METHOD(int, Kill, (pid_t pid, int signal), (override));
+
+    MOCK_METHOD(int, PthreadSetschedparam,
+                (pthread_t thread, int policy, const struct sched_param* param), (override));
+
+    MOCK_METHOD(bool, WriteStringToFile, (const std::string& content, const std::string& path),
+                (override));
 
     static void SetMockWrapper(MockSystemCallWrapper* wrapper);
 

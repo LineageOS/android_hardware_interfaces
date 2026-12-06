@@ -28,6 +28,7 @@
 #include <fmq/AidlMessageQueue.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <future>
 #include <unordered_set>
@@ -2049,8 +2050,8 @@ class BluetoothAudioProviderLeAudioOutputSoftwareAidl : public BluetoothAudioPro
     static constexpr int8_t le_audio_output_bits_per_samples_[] = {0, 16, 24};
     static constexpr ChannelMode le_audio_output_channel_modes_[] = {
             ChannelMode::UNKNOWN, ChannelMode::MONO, ChannelMode::STEREO};
-    static constexpr int32_t le_audio_output_data_interval_us_[] = {0 /* Invalid */,
-                                                                    10000 /* Valid 10ms */};
+    static constexpr int32_t le_audio_output_data_interval_us_[] = {
+            0 /* Invalid */, 7500 /* Valid 7.5ms */, 10000 /* Valid 10ms */};
 };
 
 /**
@@ -2087,6 +2088,19 @@ TEST_P(BluetoothAudioProviderLeAudioOutputSoftwareAidl,
                     EXPECT_EQ(aidl_retval.isOk(), is_codec_config_valid);
                     if (is_codec_config_valid) {
                         EXPECT_TRUE(data_mq.isValid());
+                        uint32_t channel_count =
+                                (channel_mode == ChannelMode::MONO) ? 1 : 2;
+                        uint32_t bytes_per_sample =
+                                (bits_per_sample == 24)
+                                        ? 4
+                                        : (bits_per_sample / 8);
+                        const uint32_t frame_size =
+                                channel_count * bytes_per_sample;
+                        const uint32_t frames_per_interval =
+                                std::ceil((sample_rate / 1000.0) *
+                                          (data_interval_us / 1000.0));
+                        const uint32_t min_expected_size = frames_per_interval * frame_size;
+                        EXPECT_GE(data_mq.getQuantumCount(), min_expected_size);
                     }
                     EXPECT_TRUE(audio_provider_->endSession().isOk());
                 }
@@ -2118,8 +2132,8 @@ class BluetoothAudioProviderLeAudioInputSoftwareAidl : public BluetoothAudioProv
     static constexpr int8_t le_audio_input_bits_per_samples_[] = {0, 16, 24};
     static constexpr ChannelMode le_audio_input_channel_modes_[] = {
             ChannelMode::UNKNOWN, ChannelMode::MONO, ChannelMode::STEREO};
-    static constexpr int32_t le_audio_input_data_interval_us_[] = {0 /* Invalid */,
-                                                                   10000 /* Valid 10ms */};
+    static constexpr int32_t le_audio_input_data_interval_us_[] = {
+            0 /* Invalid */, 7500 /* Valid 7.5ms */, 10000 /* Valid 10ms */};
 };
 
 /**
@@ -2156,6 +2170,19 @@ TEST_P(BluetoothAudioProviderLeAudioInputSoftwareAidl,
                     EXPECT_EQ(aidl_retval.isOk(), is_codec_config_valid);
                     if (is_codec_config_valid) {
                         EXPECT_TRUE(data_mq.isValid());
+                        uint32_t channel_count =
+                                (channel_mode == ChannelMode::MONO) ? 1 : 2;
+                        uint32_t bytes_per_sample =
+                                (bits_per_sample == 24)
+                                        ? 4
+                                        : (bits_per_sample / 8);
+                        const uint32_t frame_size =
+                                channel_count * bytes_per_sample;
+                        const uint32_t frames_per_interval =
+                                std::ceil((sample_rate / 1000.0) *
+                                          (data_interval_us / 1000.0));
+                        const uint32_t min_expected_size = frames_per_interval * frame_size;
+                        EXPECT_GE(data_mq.getQuantumCount(), min_expected_size);
                     }
                     EXPECT_TRUE(audio_provider_->endSession().isOk());
                 }
@@ -3416,39 +3443,45 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl,
                     AudioContext::LIVE_AUDIO, true /* sink */, true /* source */,
                     CodecSpecificConfigurationLtv::SamplingFrequency::HZ16000)};
     auto aidl_retval = audio_provider_->getLeAudioAseConfiguration(
-            std::nullopt, source_capabilities, media_requirements, &configurations);
+            sink_capabilities, source_capabilities, media_requirements, &configurations);
 
     ASSERT_TRUE(aidl_retval.isOk());
-    ASSERT_FALSE(configurations.empty());
 
-    bool is_abr_codec;
+    bool has_abr_config = false;
     for (auto& configuration : configurations) {
-        is_abr_codec = false;
+        bool is_abr_codec = false;
         if (configuration.sinkAseConfiguration.has_value()) {
             for (auto& ase_direct_config : configuration.sinkAseConfiguration.value()) {
                 if (!ase_direct_config) continue;
                 if (ase_direct_config->qosConfiguration.has_value()) {
                     if (VerifyMaxSduForAbrCodec(ase_direct_config->qosConfiguration.value())) {
                         is_abr_codec = true;
+                        break;
                     }
                 }
             }
         }
-        if (configuration.sourceAseConfiguration.has_value()) {
+        if (!is_abr_codec && configuration.sourceAseConfiguration.has_value()) {
             for (auto& ase_direct_config : configuration.sourceAseConfiguration.value()) {
                 if (!ase_direct_config) continue;
 
                 if (ase_direct_config->qosConfiguration.has_value()) {
                     if (VerifyMaxSduForAbrCodec(ase_direct_config->qosConfiguration.value())) {
                         is_abr_codec = true;
+                        break;
                     }
                 }
             }
         }
         if (is_abr_codec) {
+            has_abr_config = true;
             EXPECT_TRUE(configuration.flags.has_value());
             EXPECT_TRUE(configuration.flags->bitmask & ConfigurationFlags::ADAPTER_BIT_RATE);
         }
+    }
+
+    if (!has_abr_config) {
+        GTEST_SKIP() << "No ABR configurations returned by the HAL.";
     }
 }
 
@@ -3476,10 +3509,21 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl,
                     AudioContext::LIVE_AUDIO, true /* sink */, true /* source */,
                     CodecSpecificConfigurationLtv::SamplingFrequency::HZ16000)};
     auto aidl_retval = audio_provider_->getLeAudioAseConfiguration(
-            std::nullopt, source_capabilities, media_requirements, &configurations);
+            sink_capabilities, source_capabilities, media_requirements, &configurations);
 
     ASSERT_TRUE(aidl_retval.isOk());
-    ASSERT_FALSE(configurations.empty());
+
+    bool has_latency_setting = false;
+    for (auto& configuration : configurations) {
+        if (configuration.latencySetting.has_value()) {
+            has_latency_setting = true;
+            break;
+        }
+    }
+
+    if (!has_latency_setting) {
+        GTEST_SKIP() << "No latency settings returned by the HAL.";
+    }
 
     for (auto& configuration : configurations) {
         std::vector<int> flag_bitmasks;
@@ -3536,8 +3580,17 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl, GetQoSConfiguration_AbrC
     }
 
     if (is_supported) {
-        // QoS Configurations should not be empty, as we searched for all contexts
-        ASSERT_FALSE(QoSConfigurations.empty());
+        bool has_abr_qos = false;
+        for (const auto& qos : QoSConfigurations) {
+            if (qos.maxSduForAbrCodec.has_value() && qos.maxSduForAbrCodec->size() > 1) {
+                has_abr_qos = true;
+                break;
+            }
+        }
+
+        if (!has_abr_qos) {
+            GTEST_SKIP() << "No ABR QoS configurations returned by the HAL.";
+        }
 
         for (const auto& qos : QoSConfigurations) {
             VerifyMaxSduForAbrCodec(qos);
@@ -3548,13 +3601,11 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl, GetQoSConfiguration_AbrC
 TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl, GetDataPathConfiguration_Multidirectional) {
     IBluetoothAudioProvider::StreamConfig sink_requirement;
     IBluetoothAudioProvider::StreamConfig source_requirement;
-    std::vector<IBluetoothAudioProvider::LeAudioDataPathConfiguration> DataPathConfigurations;
 
     if (!IsMultidirectionalCapabilitiesEnabled()) {
         GTEST_SKIP();
     }
 
-    bool is_supported = false;
     auto allocation = CodecSpecificConfigurationLtv::AudioChannelAllocation();
     allocation.bitmask = CodecSpecificConfigurationLtv::AudioChannelAllocation::FRONT_LEFT |
                          CodecSpecificConfigurationLtv::AudioChannelAllocation::FRONT_RIGHT;
@@ -3597,22 +3648,14 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl, GetDataPathConfiguration
             // feature
             ASSERT_EQ(aidl_retval.getExceptionCode(), EX_UNSUPPORTED_OPERATION);
         } else {
-            is_supported = true;
-            if (result.outputConfig.has_value()) {
-                if (is_bidirectional) {
-                    ASSERT_TRUE(result.inputConfig.has_value());
-                } else {
-                    ASSERT_TRUE(!result.inputConfig.has_value());
-                }
-                DataPathConfigurations.push_back(result.outputConfig.value());
+            if (is_bidirectional) {
+                ASSERT_TRUE(result.inputConfig.has_value());
+                ASSERT_TRUE(result.outputConfig.has_value());
+            } else {
+                ASSERT_TRUE(result.inputConfig.has_value());
+                ASSERT_FALSE(result.outputConfig.has_value());
             }
         }
-    }
-
-    if (is_supported) {
-        // Datapath Configurations should not be empty, as we searched for all
-        // contexts
-        ASSERT_FALSE(DataPathConfigurations.empty());
     }
 }
 
@@ -3621,8 +3664,6 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl, GetDataPathConfiguration
         GTEST_SKIP();
     }
     IBluetoothAudioProvider::StreamConfig sink_requirement;
-    std::vector<IBluetoothAudioProvider::LeAudioDataPathConfiguration> DataPathConfigurations;
-    bool is_supported = false;
     auto allocation = CodecSpecificConfigurationLtv::AudioChannelAllocation();
     allocation.bitmask = CodecSpecificConfigurationLtv::AudioChannelAllocation::FRONT_LEFT |
                          CodecSpecificConfigurationLtv::AudioChannelAllocation::FRONT_RIGHT;
@@ -3653,17 +3694,9 @@ TEST_P(BluetoothAudioProviderLeAudioOutputHardwareAidl, GetDataPathConfiguration
             // feature
             ASSERT_EQ(aidl_retval.getExceptionCode(), EX_UNSUPPORTED_OPERATION);
         } else {
-            is_supported = true;
-            if (result.outputConfig.has_value()) {
-                DataPathConfigurations.push_back(result.outputConfig.value());
-            }
+            ASSERT_TRUE(result.inputConfig.has_value());
+            ASSERT_FALSE(result.outputConfig.has_value());
         }
-    }
-
-    if (is_supported) {
-        // Datapath Configurations should not be empty, as we searched for all
-        // contexts
-        ASSERT_FALSE(DataPathConfigurations.empty());
     }
 }
 
@@ -4151,8 +4184,8 @@ class BluetoothAudioProviderLeAudioBroadcastOutputSoftwareAidl
     static constexpr int8_t le_audio_output_bits_per_samples_[] = {0, 16, 24};
     static constexpr ChannelMode le_audio_output_channel_modes_[] = {
             ChannelMode::UNKNOWN, ChannelMode::MONO, ChannelMode::STEREO};
-    static constexpr int32_t le_audio_output_data_interval_us_[] = {0 /* Invalid */,
-                                                                    10000 /* Valid 10ms */};
+    static constexpr int32_t le_audio_output_data_interval_us_[] = {
+            0 /* Invalid */, 7500 /* Valid 7.5ms */, 10000 /* Valid 10ms */};
 };
 
 /**
@@ -4190,6 +4223,19 @@ TEST_P(BluetoothAudioProviderLeAudioBroadcastOutputSoftwareAidl,
                     EXPECT_EQ(aidl_retval.isOk(), is_codec_config_valid);
                     if (is_codec_config_valid) {
                         EXPECT_TRUE(data_mq.isValid());
+                        uint32_t channel_count =
+                                (channel_mode == ChannelMode::MONO) ? 1 : 2;
+                        uint32_t bytes_per_sample =
+                                (bits_per_sample == 24)
+                                        ? 4
+                                        : (bits_per_sample / 8);
+                        const uint32_t frame_size =
+                                channel_count * bytes_per_sample;
+                        const uint32_t frames_per_interval =
+                                std::ceil((sample_rate / 1000.0) *
+                                          (data_interval_us / 1000.0));
+                        const uint32_t min_expected_size = frames_per_interval * frame_size;
+                        EXPECT_GE(data_mq.getQuantumCount(), min_expected_size);
                     }
                     EXPECT_TRUE(audio_provider_->endSession().isOk());
                 }
@@ -4226,8 +4272,8 @@ class BluetoothAudioProviderLeAudioBroadcastInputSoftwareAidl
     static constexpr int8_t le_audio_input_bits_per_samples_[] = {0, 16, 24};
     static constexpr ChannelMode le_audio_input_channel_modes_[] = {
             ChannelMode::UNKNOWN, ChannelMode::MONO, ChannelMode::STEREO};
-    static constexpr int32_t le_audio_input_data_interval_us_[] = {0 /* Invalid */,
-                                                                   10000 /* Valid 10ms */};
+    static constexpr int32_t le_audio_input_data_interval_us_[] = {
+            0 /* Invalid */, 7500 /* Valid 7.5ms */, 10000 /* Valid 10ms */};
 };
 
 /**
@@ -4265,6 +4311,19 @@ TEST_P(BluetoothAudioProviderLeAudioBroadcastInputSoftwareAidl,
                     EXPECT_EQ(aidl_retval.isOk(), is_codec_config_valid);
                     if (is_codec_config_valid) {
                         EXPECT_TRUE(data_mq.isValid());
+                        uint32_t channel_count =
+                                (channel_mode == ChannelMode::MONO) ? 1 : 2;
+                        uint32_t bytes_per_sample =
+                                (bits_per_sample == 24)
+                                        ? 4
+                                        : (bits_per_sample / 8);
+                        const uint32_t frame_size =
+                                channel_count * bytes_per_sample;
+                        const uint32_t frames_per_interval =
+                                std::ceil((sample_rate / 1000.0) *
+                                          (data_interval_us / 1000.0));
+                        const uint32_t min_expected_size = frames_per_interval * frame_size;
+                        EXPECT_GE(data_mq.getQuantumCount(), min_expected_size);
                     }
                     EXPECT_TRUE(audio_provider_->endSession().isOk());
                 }

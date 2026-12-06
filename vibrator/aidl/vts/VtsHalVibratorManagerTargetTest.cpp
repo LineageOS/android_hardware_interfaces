@@ -28,6 +28,7 @@
 #include <aidl/android/hardware/vibrator/PredefinedEffect.h>
 #include <aidl/android/hardware/vibrator/PwleV2Primitive.h>
 #include <aidl/android/hardware/vibrator/VibrationEffectContent.h>
+#include <aidl/android/hardware/vibrator/VibrationMetadata.h>
 #include <aidl/android/media/audio/common/AudioChannelLayout.h>
 #include <aidl/android/media/audio/common/AudioConfigBase.h>
 #include <aidl/android/media/audio/common/AudioFormatDescription.h>
@@ -61,8 +62,10 @@ using aidl::android::hardware::vibrator::IVibratorManager;
 using aidl::android::hardware::vibrator::OneShotPrimitive;
 using aidl::android::hardware::vibrator::PredefinedEffect;
 using aidl::android::hardware::vibrator::PwleV2Primitive;
+using aidl::android::hardware::vibrator::VibrationUsage;
 using aidl::android::hardware::vibrator::VibrationEffectContent;
 using aidl::android::hardware::vibrator::VibrationSessionConfig;
+using aidl::android::hardware::vibrator::VibrationMetadata;
 using aidl::android::hardware::vibrator::testing::hapticgenerator::HapticGeneratorUtils;
 using aidl::android::media::audio::common::AudioChannelLayout;
 using aidl::android::media::audio::common::AudioConfigBase;
@@ -154,6 +157,14 @@ TEST_P(VibratorManagerAidl, ValidateExistingVibrators) {
         ASSERT_NE(vibrator, nullptr);
     }
 }
+
+TEST_P(VibratorManagerAidl, VibratorIdsWithinBounds) {
+    for (int32_t id : vibratorIds) {
+        EXPECT_GE(id, 0) << "Vibrator ID must be non-negative";
+        EXPECT_LT(id, 32) << "Vibrator ID must be strictly less than 32 to support bitmask metadata targeting";
+    }
+}
+
 
 TEST_P(VibratorManagerAidl, GetVibratorWithInvalidId) {
     int32_t invalidId = *max_element(vibratorIds.begin(), vibratorIds.end()) + 1;
@@ -271,6 +282,69 @@ TEST_P(VibratorManagerAidl, TriggerCallbackNotSupported) {
         EXPECT_OK(manager->prepareSynced(vibratorIds));
         EXPECT_UNKNOWN_OR_UNSUPPORTED(manager->triggerSynced(callback));
         EXPECT_OK(manager->cancelSynced());
+    }
+}
+
+TEST_P(VibratorManagerAidl, SetVibrationMetadataSupported) {
+    if (!(capabilities & IVibratorManager::CAP_CONTEXT_AWARE_VIBRATION)) {
+        GTEST_SKIP() << "Context-aware vibration capability not supported";
+    }
+    if (vibratorIds.empty()) {
+        GTEST_SKIP() << "No vibrator IDs found";
+    }
+
+    std::vector<VibrationMetadata> metadataList;
+    VibrationMetadata metadata;
+    metadata.vibratorMask = 0;
+    metadata.usage = VibrationUsage::RINGTONE;
+    metadataList.push_back(metadata);
+
+    EXPECT_OK(manager->setVibrationMetadata(metadataList));
+}
+
+TEST_P(VibratorManagerAidl, SetVibrationMetadataUnsupported) {
+    if (capabilities & IVibratorManager::CAP_CONTEXT_AWARE_VIBRATION) {
+        GTEST_SKIP() << "Context-aware vibration capability is supported";
+    }
+
+    std::vector<VibrationMetadata> metadataList;
+    VibrationMetadata metadata;
+    metadataList.push_back(metadata);
+
+    EXPECT_UNKNOWN_OR_UNSUPPORTED(manager->setVibrationMetadata(metadataList));
+}
+
+TEST_P(VibratorManagerAidl, ContextAwareVibrationCapabilityVersionCheck) {
+    if (version < 5) {
+        EXPECT_FALSE(capabilities & IVibratorManager::CAP_CONTEXT_AWARE_VIBRATION)
+                << "Context-aware vibration capability must not be supported in version "
+                << version;
+    }
+}
+
+TEST_P(VibratorManagerAidl, SetVibrationMetadataInvalidMetadata) {
+    if (!(capabilities & IVibratorManager::CAP_CONTEXT_AWARE_VIBRATION)) {
+        GTEST_SKIP() << "Context-aware vibration capability not supported";
+    }
+
+    // Test 1: Empty metadata list must throw EX_ILLEGAL_ARGUMENT
+    std::vector<VibrationMetadata> emptyMetadataList;
+    EXPECT_ILLEGAL_ARGUMENT(manager->setVibrationMetadata(emptyMetadataList));
+
+    // Test 2: Invalid vibratorMask (referencing non-existent vibrator ID) must throw EX_ILLEGAL_ARGUMENT
+    if (vibratorIds.empty()) {
+        GTEST_SKIP() << "No vibrator IDs found";
+    }
+    auto maxIdIt = std::max_element(vibratorIds.begin(), vibratorIds.end());
+    int32_t wrongId = maxIdIt == vibratorIds.end() ? 0 : *maxIdIt + 1;
+    if (wrongId < 32) {
+        std::vector<VibrationMetadata> invalidMetadataList;
+        VibrationMetadata metadata;
+        metadata.vibratorMask = (1 << wrongId);
+        metadata.usage = VibrationUsage::RINGTONE;
+        invalidMetadataList.push_back(metadata);
+
+        EXPECT_ILLEGAL_ARGUMENT(manager->setVibrationMetadata(invalidMetadataList));
     }
 }
 

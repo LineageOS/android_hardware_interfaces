@@ -38,6 +38,7 @@
 #include <sync/sync.h>
 #include <utils/Trace.h>
 #include <deque>
+#include <tuple>
 
 #define HAVE_JPEG  // required for libyuv.h to export MJPEG decode APIs
 #include <libyuv.h>
@@ -114,7 +115,7 @@ ExternalCameraDeviceSession::ExternalCameraDeviceSession(
         const std::shared_ptr<ICameraDeviceCallback>& callback, const ExternalCameraConfig& cfg,
         const std::vector<SupportedV4L2Format>& sortedFormats, const CroppingType& croppingType,
         const common::V1_0::helper::CameraMetadata& chars, const std::string& cameraId,
-        unique_fd v4l2Fd)
+        unique_fd v4l2Fd, v4l2_buf_type captureType)
     : mCallback(callback),
       mCfg(cfg),
       mCameraCharacteristics(chars),
@@ -122,6 +123,7 @@ ExternalCameraDeviceSession::ExternalCameraDeviceSession(
       mCroppingType(croppingType),
       mCameraId(cameraId),
       mV4l2Fd(std::move(v4l2Fd)),
+      mCaptureType(captureType),
       mMaxThumbResolution(getMaxThumbResolution()),
       mMaxJpegResolution(getMaxJpegResolution()) {}
 
@@ -341,58 +343,10 @@ ScopedAStatus ExternalCameraDeviceSession::configureStreams(
         }
     }
 
-    // Now select a V4L2 format to produce all output streams
-    float desiredAr = (mCroppingType == VERTICAL) ? kMaxAspectRatio : kMinAspectRatio;
-    uint32_t maxDim = 0;
-    for (const auto& stream : in_requestedConfiguration.streams) {
-        float aspectRatio = ASPECT_RATIO(stream);
-        ALOGI("%s: request stream %dx%d", __FUNCTION__, stream.width, stream.height);
-        if ((mCroppingType == VERTICAL && aspectRatio < desiredAr) ||
-            (mCroppingType == HORIZONTAL && aspectRatio > desiredAr)) {
-            desiredAr = aspectRatio;
-        }
-
-        // The dimension that's not cropped
-        uint32_t dim = (mCroppingType == VERTICAL) ? stream.width : stream.height;
-        if (dim > maxDim) {
-            maxDim = dim;
-        }
-    }
-
-    // Find the smallest format that matches the desired aspect ratio and is wide/high enough
     SupportedV4L2Format v4l2Fmt{.width = 0, .height = 0};
-    for (const auto& fmt : mSupportedFormats) {
-        uint32_t dim = (mCroppingType == VERTICAL) ? fmt.width : fmt.height;
-        if (dim >= maxDim) {
-            float aspectRatio = ASPECT_RATIO(fmt);
-            if (isAspectRatioClose(aspectRatio, desiredAr)) {
-                v4l2Fmt = fmt;
-                // since mSupportedFormats is sorted by width then height, the first matching fmt
-                // will be the smallest one with matching aspect ratio
-                break;
-            }
-        }
-    }
-
-    if (v4l2Fmt.width == 0) {
-        // Cannot find exact good aspect ratio candidate, try to find a close one
-        for (const auto& fmt : mSupportedFormats) {
-            uint32_t dim = (mCroppingType == VERTICAL) ? fmt.width : fmt.height;
-            if (dim >= maxDim) {
-                float aspectRatio = ASPECT_RATIO(fmt);
-                if ((mCroppingType == VERTICAL && aspectRatio < desiredAr) ||
-                    (mCroppingType == HORIZONTAL && aspectRatio > desiredAr)) {
-                    v4l2Fmt = fmt;
-                    break;
-                }
-            }
-        }
-    }
-
-    if (v4l2Fmt.width == 0) {
-        ALOGE("%s: unable to find a resolution matching (%s at least %d, aspect ratio %f)",
-              __FUNCTION__, (mCroppingType == VERTICAL) ? "width" : "height", maxDim, desiredAr);
-        return fromStatus(Status::ILLEGAL_ARGUMENT);
+    status = selectV4L2Format(in_requestedConfiguration, &v4l2Fmt);
+    if (status != Status::OK) {
+        return fromStatus(status);
     }
 
     if (configureV4l2StreamLocked(v4l2Fmt) != 0) {
@@ -1061,10 +1015,18 @@ int ExternalCameraDeviceSession::configureV4l2StreamLocked(const SupportedV4L2Fo
 
     // VIDIOC_S_FMT w/h/fmt
     v4l2_format fmt;
-    fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    fmt.fmt.pix.width = v4l2Fmt.width;
-    fmt.fmt.pix.height = v4l2Fmt.height;
-    fmt.fmt.pix.pixelformat = v4l2Fmt.fourcc;
+    memset(&fmt, 0, sizeof(fmt));
+    fmt.type = mCaptureType;
+    if (isMultiPlanar(mCaptureType)) {
+        fmt.fmt.pix_mp.width = v4l2Fmt.width;
+        fmt.fmt.pix_mp.height = v4l2Fmt.height;
+        fmt.fmt.pix_mp.pixelformat = v4l2Fmt.fourcc;
+        fmt.fmt.pix_mp.num_planes = getPlaneCountForFormat(v4l2Fmt.fourcc);
+    } else {
+        fmt.fmt.pix.width = v4l2Fmt.width;
+        fmt.fmt.pix.height = v4l2Fmt.height;
+        fmt.fmt.pix.pixelformat = v4l2Fmt.fourcc;
+    }
 
     {
         int numAttempt = 0;
@@ -1085,20 +1047,60 @@ int ExternalCameraDeviceSession::configureV4l2StreamLocked(const SupportedV4L2Fo
         }
     }
 
-    if (v4l2Fmt.width != fmt.fmt.pix.width || v4l2Fmt.height != fmt.fmt.pix.height ||
-        v4l2Fmt.fourcc != fmt.fmt.pix.pixelformat) {
-        ALOGE("%s: S_FMT expect %c%c%c%c %dx%d, got %c%c%c%c %dx%d instead!", __FUNCTION__,
-              v4l2Fmt.fourcc & 0xFF, (v4l2Fmt.fourcc >> 8) & 0xFF, (v4l2Fmt.fourcc >> 16) & 0xFF,
-              (v4l2Fmt.fourcc >> 24) & 0xFF, v4l2Fmt.width, v4l2Fmt.height,
-              fmt.fmt.pix.pixelformat & 0xFF, (fmt.fmt.pix.pixelformat >> 8) & 0xFF,
-              (fmt.fmt.pix.pixelformat >> 16) & 0xFF, (fmt.fmt.pix.pixelformat >> 24) & 0xFF,
-              fmt.fmt.pix.width, fmt.fmt.pix.height);
+    if (mCaptureType != fmt.type) {
+        ALOGE("%s: S_FMT returned mismatched type %d, expected %d", __FUNCTION__, fmt.type,
+              mCaptureType);
         return -EINVAL;
     }
 
-    uint32_t bufferSize = fmt.fmt.pix.sizeimage;
+    if (isMultiPlanar(mCaptureType)) {
+        if (v4l2Fmt.width != fmt.fmt.pix_mp.width || v4l2Fmt.height != fmt.fmt.pix_mp.height ||
+            v4l2Fmt.fourcc != fmt.fmt.pix_mp.pixelformat) {
+            ALOGE("%s: S_FMT expect %c%c%c%c %dx%d, got %c%c%c%c %dx%d instead!", __FUNCTION__,
+                  v4l2Fmt.fourcc & 0xFF, (v4l2Fmt.fourcc >> 8) & 0xFF,
+                  (v4l2Fmt.fourcc >> 16) & 0xFF, (v4l2Fmt.fourcc >> 24) & 0xFF, v4l2Fmt.width,
+                  v4l2Fmt.height, fmt.fmt.pix_mp.pixelformat & 0xFF,
+                  (fmt.fmt.pix_mp.pixelformat >> 8) & 0xFF,
+                  (fmt.fmt.pix_mp.pixelformat >> 16) & 0xFF,
+                  (fmt.fmt.pix_mp.pixelformat >> 24) & 0xFF, fmt.fmt.pix_mp.width,
+                  fmt.fmt.pix_mp.height);
+            return -EINVAL;
+        }
+    } else {
+        if (v4l2Fmt.width != fmt.fmt.pix.width || v4l2Fmt.height != fmt.fmt.pix.height ||
+            v4l2Fmt.fourcc != fmt.fmt.pix.pixelformat) {
+            ALOGE("%s: S_FMT expect %c%c%c%c %dx%d, got %c%c%c%c %dx%d instead!", __FUNCTION__,
+                  v4l2Fmt.fourcc & 0xFF, (v4l2Fmt.fourcc >> 8) & 0xFF,
+                  (v4l2Fmt.fourcc >> 16) & 0xFF, (v4l2Fmt.fourcc >> 24) & 0xFF, v4l2Fmt.width,
+                  v4l2Fmt.height, fmt.fmt.pix.pixelformat & 0xFF,
+                  (fmt.fmt.pix.pixelformat >> 8) & 0xFF, (fmt.fmt.pix.pixelformat >> 16) & 0xFF,
+                  (fmt.fmt.pix.pixelformat >> 24) & 0xFF, fmt.fmt.pix.width, fmt.fmt.pix.height);
+            return -EINVAL;
+        }
+    }
+
+    uint32_t bufferSize = 0;
+    if (isMultiPlanar(mCaptureType)) {
+        mV4L2PlaneCount = fmt.fmt.pix_mp.num_planes;
+        mV4L2BytesPerLine.resize(mV4L2PlaneCount);
+        for (uint32_t i = 0; i < mV4L2PlaneCount; i++) {
+            mV4L2BytesPerLine[i] = fmt.fmt.pix_mp.plane_fmt[i].bytesperline;
+            bufferSize += fmt.fmt.pix_mp.plane_fmt[i].sizeimage;
+        }
+    } else {
+        mV4L2PlaneCount = 1;
+        mV4L2BytesPerLine.resize(1);
+        mV4L2BytesPerLine[0] = fmt.fmt.pix.bytesperline;
+        bufferSize = fmt.fmt.pix.sizeimage;
+    }
     ALOGI("%s: V4L2 buffer size is %d", __FUNCTION__, bufferSize);
-    uint32_t expectedMaxBufferSize = kMaxBytesPerPixel * fmt.fmt.pix.width * fmt.fmt.pix.height;
+
+    uint32_t expectedMaxBufferSize = 0;
+    if (isMultiPlanar(mCaptureType)) {
+        expectedMaxBufferSize = kMaxBytesPerPixel * fmt.fmt.pix_mp.width * fmt.fmt.pix_mp.height;
+    } else {
+        expectedMaxBufferSize = kMaxBytesPerPixel * fmt.fmt.pix.width * fmt.fmt.pix.height;
+    }
     if (bufferSize == 0) {
         ALOGE("%s: Invalid V4L2 buffer size = 0", __FUNCTION__);
         return -EINVAL;
@@ -1146,7 +1148,7 @@ int ExternalCameraDeviceSession::configureV4l2StreamLocked(const SupportedV4L2Fo
 
     // VIDIOC_REQBUFS: create buffers
     v4l2_requestbuffers req_buffers{};
-    req_buffers.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    req_buffers.type = mCaptureType;
     req_buffers.memory = V4L2_MEMORY_MMAP;
     req_buffers.count = v4lBufferCount;
     if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_REQBUFS, &req_buffers)) < 0) {
@@ -1164,16 +1166,59 @@ int ExternalCameraDeviceSession::configureV4l2StreamLocked(const SupportedV4L2Fo
     // VIDIOC_QUERYBUF:  get buffer offset in the V4L2 fd
     // VIDIOC_QBUF: send buffer to driver
     mV4L2BufferCount = req_buffers.count;
-    for (uint32_t i = 0; i < req_buffers.count; i++) {
-        v4l2_buffer buffer = {
-                .index = i, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP};
+    mV4L2Buffers.clear();
+    mV4L2Buffers.resize(mV4L2BufferCount);
 
-        if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_QUERYBUF, &buffer)) < 0) {
+    for (uint32_t i = 0; i < mV4L2BufferCount; i++) {
+        V4L2BufferInfo& info = mV4L2Buffers[i];
+        memset(&info.buffer, 0, sizeof(v4l2_buffer));
+        info.buffer.index = i;
+        info.buffer.type = mCaptureType;
+        info.buffer.memory = V4L2_MEMORY_MMAP;
+
+        if (isMultiPlanar(mCaptureType)) {
+            memset(info.planes, 0, sizeof(info.planes));
+            info.buffer.m.planes = info.planes;
+            info.buffer.length = VIDEO_MAX_PLANES;
+        }
+
+        if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_QUERYBUF, &info.buffer)) < 0) {
             ALOGE("%s: QUERYBUF %d failed: %s", __FUNCTION__, i, strerror(errno));
             return -errno;
         }
 
-        if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_QBUF, &buffer)) < 0) {
+        if (isMultiPlanar(mCaptureType)) {
+            for (uint32_t j = 0; j < info.buffer.length; j++) {
+                void* addr = mmap(nullptr, info.planes[j].length, PROT_READ | PROT_WRITE,
+                                  MAP_SHARED, mV4l2Fd.get(), info.planes[j].m.mem_offset);
+                if (addr == MAP_FAILED) {
+                    ALOGE("%s: mmap buffer %d plane %d failed: %s", __FUNCTION__, i, j,
+                          strerror(errno));
+                    v4l2StreamOffLocked();
+                    return -errno;
+                }
+                info.mMappedAllocations.emplace_back(addr, info.planes[j].length);
+                info.planeAddrs.push_back(addr);
+                info.planeSizes.push_back(info.planes[j].length);
+            }
+        } else {
+            void* addr = mmap(nullptr, info.buffer.length, PROT_READ | PROT_WRITE, MAP_SHARED,
+                              mV4l2Fd.get(), info.buffer.m.offset);
+            if (addr == MAP_FAILED) {
+                ALOGE("%s: mmap buffer %d failed: %s", __FUNCTION__, i, strerror(errno));
+                v4l2StreamOffLocked();
+                return -errno;
+            }
+            info.mMappedAllocations.emplace_back(addr, info.buffer.length);
+            info.planeAddrs.push_back(addr);
+            info.planeSizes.push_back(info.buffer.length);
+        }
+
+        if (isMultiPlanar(mCaptureType)) {
+            info.buffer.length = mV4L2PlaneCount;
+        }
+
+        if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_QBUF, &info.buffer)) < 0) {
             ALOGE("%s: QBUF %d failed: %s", __FUNCTION__, i, strerror(errno));
             return -errno;
         }
@@ -1181,7 +1226,7 @@ int ExternalCameraDeviceSession::configureV4l2StreamLocked(const SupportedV4L2Fo
 
     {
         // VIDIOC_STREAMON: start streaming
-        v4l2_buf_type capture_type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        v4l2_buf_type capture_type = mCaptureType;
         int numAttempt = 0;
         do {
             ret = TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_STREAMON, &capture_type));
@@ -1197,6 +1242,7 @@ int ExternalCameraDeviceSession::configureV4l2StreamLocked(const SupportedV4L2Fo
 
         if (ret < 0) {
             ALOGE("%s: VIDIOC_STREAMON ioctl failed: %s", __FUNCTION__, strerror(errno));
+            v4l2StreamOffLocked();
             return -errno;
         }
     }
@@ -1204,11 +1250,23 @@ int ExternalCameraDeviceSession::configureV4l2StreamLocked(const SupportedV4L2Fo
     // Swallow first few frames after streamOn to account for bad frames from some devices
     for (int i = 0; i < kBadFramesAfterStreamOn; i++) {
         v4l2_buffer buffer{};
-        buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        memset(&buffer, 0, sizeof(buffer));
+        buffer.type = mCaptureType;
         buffer.memory = V4L2_MEMORY_MMAP;
+        v4l2_plane planes[VIDEO_MAX_PLANES];
+        if (isMultiPlanar(mCaptureType)) {
+            memset(planes, 0, sizeof(planes));
+            buffer.m.planes = planes;
+            buffer.length = VIDEO_MAX_PLANES;
+        }
+
         if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_DQBUF, &buffer)) < 0) {
             ALOGE("%s: DQBUF fails: %s", __FUNCTION__, strerror(errno));
             return -errno;
+        }
+
+        if (isMultiPlanar(mCaptureType)) {
+            buffer.length = mV4L2PlaneCount;
         }
 
         if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_QBUF, &buffer)) < 0) {
@@ -1243,10 +1301,17 @@ std::unique_ptr<V4L2Frame> ExternalCameraDeviceSession::dequeueV4l2FrameLocked(n
 
     uint64_t lagNs = 0;
     v4l2_buffer buffer{};
+    v4l2_plane planes[VIDEO_MAX_PLANES];
     do {
         ATRACE_BEGIN("VIDIOC_DQBUF");
-        buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        memset(&buffer, 0, sizeof(buffer));
+        buffer.type = mCaptureType;
         buffer.memory = V4L2_MEMORY_MMAP;
+        if (isMultiPlanar(mCaptureType)) {
+            memset(planes, 0, sizeof(planes));
+            buffer.m.planes = planes;
+            buffer.length = VIDEO_MAX_PLANES;
+        }
         if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_DQBUF, &buffer)) < 0) {
             ALOGE("%s: DQBUF fails: %s", __FUNCTION__, strerror(errno));
             return ret;
@@ -1263,8 +1328,17 @@ std::unique_ptr<V4L2Frame> ExternalCameraDeviceSession::dequeueV4l2FrameLocked(n
             // TODO: try to dequeue again
         }
 
-        if (buffer.bytesused > mMaxV4L2BufferSize) {
-            ALOGE("%s: v4l2 buffer bytes used: %u maximum %u", __FUNCTION__, buffer.bytesused,
+        uint32_t bytesused = 0;
+        if (isMultiPlanar(mCaptureType)) {
+            for (uint32_t i = 0; i < buffer.length; i++) {
+                bytesused += planes[i].bytesused;
+            }
+        } else {
+            bytesused = buffer.bytesused;
+        }
+
+        if (bytesused > mMaxV4L2BufferSize) {
+            ALOGE("%s: v4l2 buffer bytes used: %u maximum %u", __FUNCTION__, bytesused,
                   mMaxV4L2BufferSize);
             return ret;
         }
@@ -1285,7 +1359,8 @@ std::unique_ptr<V4L2Frame> ExternalCameraDeviceSession::dequeueV4l2FrameLocked(n
         if (curTimeNs < *shutterTs) {
             lagNs = 0;
             ALOGW("%s: should not happen, the monotonic clock has issue, shutterTs is in the "
-                  "future, curTimeNs %" PRId64 "  < "
+                  "future, curTimeNs %" PRId64
+                  "  < "
                   "shutterTs %" PRId64 "",
                   __func__, curTimeNs, *shutterTs);
         } else {
@@ -1293,8 +1368,14 @@ std::unique_ptr<V4L2Frame> ExternalCameraDeviceSession::dequeueV4l2FrameLocked(n
         }
 
         if (lagNs > mMaxLagNs) {
-            ALOGI("%s: drop too old buffer, index %d, lag %" PRIu64 " ns > max %" PRIu64 " ns", __FUNCTION__,
-                  buffer.index, lagNs, mMaxLagNs);
+            ALOGI("%s: drop too old buffer, index %d, lag %" PRIu64 " ns > max %" PRIu64
+                  " ns. "
+                  "bufferTs: %" PRId64 ", curTime: %" PRId64,
+                  __FUNCTION__, buffer.index, lagNs, mMaxLagNs, *shutterTs, curTimeNs);
+
+            if (isMultiPlanar(mCaptureType)) {
+                buffer.length = mV4L2PlaneCount;
+            }
             int retVal = ioctl(mV4l2Fd.get(), VIDIOC_QBUF, &buffer);
             if (retVal) {
                 ALOGE("%s: unexpected VIDIOC_QBUF failed, retVal %d", __FUNCTION__, retVal);
@@ -1308,19 +1389,38 @@ std::unique_ptr<V4L2Frame> ExternalCameraDeviceSession::dequeueV4l2FrameLocked(n
         mNumDequeuedV4l2Buffers++;
     }
 
+    std::vector<size_t> bytesused_vec;
+    std::vector<uint32_t> data_offsets;
+    if (isMultiPlanar(mCaptureType)) {
+        for (uint32_t i = 0; i < mV4L2PlaneCount; i++) {
+            bytesused_vec.push_back(planes[i].bytesused);
+            data_offsets.push_back(planes[i].data_offset);
+        }
+    } else {
+        bytesused_vec.push_back(buffer.bytesused);
+        data_offsets.push_back(0);
+    }
+
+    const V4L2BufferInfo& info = mV4L2Buffers[buffer.index];
+    auto [addrs, _] = info.getAddrsAndSizes();
     return std::make_unique<V4L2Frame>(mV4l2StreamingFmt.width, mV4l2StreamingFmt.height,
                                        mV4l2StreamingFmt.fourcc, buffer.index, mV4l2Fd.get(),
-                                       buffer.bytesused, buffer.m.offset);
+                                       bytesused_vec, addrs, mV4L2BytesPerLine, data_offsets);
 }
 
 void ExternalCameraDeviceSession::enqueueV4l2Frame(const std::shared_ptr<V4L2Frame>& frame) {
     ATRACE_CALL();
-    frame->unmap();
     ATRACE_BEGIN("VIDIOC_QBUF");
     v4l2_buffer buffer{};
-    buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    memset(&buffer, 0, sizeof(buffer));
+    buffer.type = mCaptureType;
     buffer.memory = V4L2_MEMORY_MMAP;
     buffer.index = frame->mBufferIndex;
+
+    if (isMultiPlanar(mCaptureType)) {
+        buffer.m.planes = mV4L2Buffers[frame->mBufferIndex].planes;
+        buffer.length = mV4L2PlaneCount;
+    }
     if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_QBUF, &buffer)) < 0) {
         ALOGE("%s: QBUF index %d fails: %s", __FUNCTION__, frame->mBufferIndex, strerror(errno));
         return;
@@ -1444,6 +1544,151 @@ ScopedAStatus ExternalCameraDeviceSession::repeatingRequestEnd(
     return fromStatus(Status::OK);
 }
 
+Status ExternalCameraDeviceSession::selectV4L2Format(
+        const StreamConfiguration& in_requestedConfiguration, SupportedV4L2Format* outFmt) {
+    if (outFmt == nullptr) {
+        return Status::INTERNAL_ERROR;
+    }
+
+    // Now select a V4L2 format to produce all output streams
+    float desiredAr = (mCroppingType == VERTICAL) ? kMaxAspectRatio : kMinAspectRatio;
+    uint32_t maxDim = 0;
+    for (const auto& stream : in_requestedConfiguration.streams) {
+        float aspectRatio = ASPECT_RATIO(stream);
+        if ((mCroppingType == VERTICAL && aspectRatio < desiredAr) ||
+            (mCroppingType == HORIZONTAL && aspectRatio > desiredAr)) {
+            desiredAr = aspectRatio;
+        }
+
+        // The dimension that's not cropped
+        uint32_t dim = (mCroppingType == VERTICAL) ? stream.width : stream.height;
+        if (dim > maxDim) {
+            maxDim = dim;
+        }
+    }
+
+    // Determine Target FPS from session parameters
+    double targetFps = 0.0;
+    const camera_metadata_t* sessionParams = nullptr;
+    if (!in_requestedConfiguration.sessionParams.metadata.empty()) {
+        if (convertFromAidl(in_requestedConfiguration.sessionParams, &sessionParams) &&
+            sessionParams != nullptr) {
+            camera_metadata_ro_entry entry;
+            int ret = find_camera_metadata_ro_entry(sessionParams,
+                                                    ANDROID_CONTROL_AE_TARGET_FPS_RANGE, &entry);
+            if (ret == 0 && entry.count == 2) {
+                targetFps = entry.data.i32[1];
+            }
+        }
+    }
+
+    auto getMaxFps = [](const SupportedV4L2Format& format) {
+        double maxFps = 0.0;
+        for (const auto& fr : format.frameRates) {
+            maxFps = std::max(maxFps, fr.getFramesPerSecond());
+        }
+        return maxFps;
+    };
+
+    auto selectBetterFormat = [&](const SupportedV4L2Format& cand,
+                                  const SupportedV4L2Format& fmt) -> const SupportedV4L2Format& {
+        // Helper lambda to calculate a "score" for a given format
+        auto getScore = [&](const SupportedV4L2Format& f) {
+            double fps = getMaxFps(f);
+
+            if (targetFps <= 0.0) {
+                // If targetFps is 0, we only care about the highest framerate.
+                // We fill the first two priorities with 'true' so only the FPS tie-breaker matters.
+                return std::make_tuple(true, true, fps);
+            }
+
+            bool meetsTarget = (fps >= targetFps);
+            bool isBetterQuality = (f.fourcc != V4L2_PIX_FMT_MJPEG);
+
+            // Score Priority 1: Does it meet the target FPS? (true > false)
+            // Score Priority 2: Is it a preferred format? (Non-MJPEG > MJPEG)
+            // Score Priority 3: What is the absolute highest framerate?
+            return std::make_tuple(meetsTarget, isBetterQuality, fps);
+        };
+
+        // The tuple's > operator natively compares Priority 1, then 2, then 3.
+        return (getScore(fmt) > getScore(cand)) ? fmt : cand;
+    };
+
+    // Select the optimal V4L2 format and resolution to satisfy the requested stream configuration.
+    // Policy Hierarchy:
+    // 1. Resolution: Find the closest matching resolution >= requested dimensions.
+    //    Once the minimal viable resolution is identified, it is locked in.
+    // 2. Framerate: Within that resolution, prefer formats that satisfy the target FPS range.
+    // 3. Format Preference: Prefer uncompressed YUV/NV12 over MJPEG to eliminate decompression
+    //    overhead.
+    SupportedV4L2Format v4l2Fmt{.width = 0, .height = 0};
+    for (const auto& fmt : mSupportedFormats) {
+        uint32_t dim = (mCroppingType == VERTICAL) ? fmt.width : fmt.height;
+        if (dim < maxDim) {
+            // Skip dimensions smaller than what we need.
+            continue;
+        }
+
+        float aspectRatio = ASPECT_RATIO(fmt);
+        if (!isAspectRatioClose(aspectRatio, desiredAr)) {
+            // Skip dimensions in the aspect ratio not close enough to the
+            // request.
+            continue;
+        }
+
+        // Since mSupportedFormats is sorted from smallest to largest resolution,
+        // the first matching size we find is our optimal resolution.
+        if (v4l2Fmt.width == 0) {
+            v4l2Fmt = fmt;
+        } else if (v4l2Fmt.width != fmt.width || v4l2Fmt.height != fmt.height) {
+            // We already found an optimal resolution match and have moved past it.
+            break;
+        }
+
+        v4l2Fmt = selectBetterFormat(v4l2Fmt, fmt);
+    }
+
+    if (v4l2Fmt.width != 0) {
+        *outFmt = v4l2Fmt;
+        return Status::OK;
+    }
+
+    // Cannot find exact good aspect ratio candidate, try to find a close one
+    for (const auto& fmt : mSupportedFormats) {
+        uint32_t dim = (mCroppingType == VERTICAL) ? fmt.width : fmt.height;
+        if (dim < maxDim) {
+            // Skip dimensions smaller than what we need.
+            continue;
+        }
+
+        float aspectRatio = ASPECT_RATIO(fmt);
+        if ((mCroppingType == VERTICAL && aspectRatio < desiredAr) ||
+            (mCroppingType == HORIZONTAL && aspectRatio > desiredAr)) {
+            // Skip dimensions with unsatisfying aspect ratios.
+            continue;
+        }
+
+        if (v4l2Fmt.width == 0) {
+            v4l2Fmt = fmt;
+        } else if (v4l2Fmt.width != fmt.width || v4l2Fmt.height != fmt.height) {
+            // We already found an optimal resolution match and have moved past it.
+            break;
+        }
+
+        v4l2Fmt = selectBetterFormat(v4l2Fmt, fmt);
+    }
+
+    if (v4l2Fmt.width != 0) {
+        *outFmt = v4l2Fmt;
+        return Status::OK;
+    }
+
+    ALOGE("%s: unable to find a resolution matching (%s at least %d, aspect ratio %f)",
+          __FUNCTION__, (mCroppingType == VERTICAL) ? "width" : "height", maxDim, desiredAr);
+    return Status::ILLEGAL_ARGUMENT;
+}
+
 int ExternalCameraDeviceSession::v4l2StreamOffLocked() {
     if (!mV4l2Streaming) {
         return OK;
@@ -1459,7 +1704,7 @@ int ExternalCameraDeviceSession::v4l2StreamOffLocked() {
     mV4L2BufferCount = 0;
 
     // VIDIOC_STREAMOFF
-    v4l2_buf_type capture_type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    v4l2_buf_type capture_type = mCaptureType;
     if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_STREAMOFF, &capture_type)) < 0) {
         ALOGE("%s: STREAMOFF failed: %s", __FUNCTION__, strerror(errno));
         return -errno;
@@ -1467,9 +1712,11 @@ int ExternalCameraDeviceSession::v4l2StreamOffLocked() {
 
     // VIDIOC_REQBUFS: clear buffers
     v4l2_requestbuffers req_buffers{};
-    req_buffers.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    req_buffers.type = mCaptureType;
     req_buffers.memory = V4L2_MEMORY_MMAP;
     req_buffers.count = 0;
+
+    mV4L2Buffers.clear();  // RAII handles munmap automatically
     if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_REQBUFS, &req_buffers)) < 0) {
         ALOGE("%s: REQBUFS failed: %s", __FUNCTION__, strerror(errno));
         return -errno;
@@ -1481,7 +1728,7 @@ int ExternalCameraDeviceSession::v4l2StreamOffLocked() {
 
 int ExternalCameraDeviceSession::setV4l2FpsLocked(double fps) {
     // VIDIOC_G_PARM/VIDIOC_S_PARM: set fps
-    v4l2_streamparm streamparm = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE};
+    v4l2_streamparm streamparm = {.type = mCaptureType};
     // The following line checks that the driver knows about framerate get/set.
     int ret = TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_G_PARM, &streamparm));
     if (ret != 0) {
@@ -2778,7 +3025,10 @@ bool ExternalCameraDeviceSession::OutputThread::threadLoop() {
         return false;
     };
 
-    if (req->frameIn->mFourcc != V4L2_PIX_FMT_MJPEG && req->frameIn->mFourcc != V4L2_PIX_FMT_Z16) {
+    if (req->frameIn->mFourcc != V4L2_PIX_FMT_MJPEG && req->frameIn->mFourcc != V4L2_PIX_FMT_Z16 &&
+        req->frameIn->mFourcc != V4L2_PIX_FMT_YUV420 &&
+        req->frameIn->mFourcc != V4L2_PIX_FMT_YUV420M &&
+        req->frameIn->mFourcc != V4L2_PIX_FMT_NV12 && req->frameIn->mFourcc != V4L2_PIX_FMT_NV12M) {
         return onDeviceError("%s: do not support V4L2 format %c%c%c%c", __FUNCTION__,
                              req->frameIn->mFourcc & 0xFF, (req->frameIn->mFourcc >> 8) & 0xFF,
                              (req->frameIn->mFourcc >> 16) & 0xFF,
@@ -2826,43 +3076,131 @@ bool ExternalCameraDeviceSession::OutputThread::threadLoop() {
     }
 
     // TODO: in some special case maybe we can decode jpg directly to gralloc output?
-    if (req->frameIn->mFourcc == V4L2_PIX_FMT_MJPEG) {
+    res = 0;
+    if (mCameraMuted && req->frameIn->mFourcc != V4L2_PIX_FMT_Z16) {
+        ATRACE_BEGIN("MutePatternToI420");
+        res = libyuv::ConvertToI420(
+                mMuteTestPatternFrame.data(), mMuteTestPatternFrame.size(),
+                static_cast<uint8_t*>(mYu12FrameLayout.y), mYu12FrameLayout.yStride,
+                static_cast<uint8_t*>(mYu12FrameLayout.cb), mYu12FrameLayout.cStride,
+                static_cast<uint8_t*>(mYu12FrameLayout.cr), mYu12FrameLayout.cStride, 0, 0,
+                mYu12Frame->mWidth, mYu12Frame->mHeight, mYu12Frame->mWidth, mYu12Frame->mHeight,
+                libyuv::kRotate0, libyuv::FOURCC_RAW);
+        ATRACE_END();
+    } else if (req->frameIn->mFourcc == V4L2_PIX_FMT_MJPEG) {
         ATRACE_BEGIN("MJPGtoI420");
-        res = 0;
-        if (mCameraMuted) {
-            res = libyuv::ConvertToI420(
-                    mMuteTestPatternFrame.data(), mMuteTestPatternFrame.size(),
-                    static_cast<uint8_t*>(mYu12FrameLayout.y), mYu12FrameLayout.yStride,
-                    static_cast<uint8_t*>(mYu12FrameLayout.cb), mYu12FrameLayout.cStride,
-                    static_cast<uint8_t*>(mYu12FrameLayout.cr), mYu12FrameLayout.cStride, 0, 0,
-                    mYu12Frame->mWidth, mYu12Frame->mHeight, mYu12Frame->mWidth,
-                    mYu12Frame->mHeight, libyuv::kRotate0, libyuv::FOURCC_RAW);
+        res = libyuv::MJPGToI420(
+                inData, inDataSize, static_cast<uint8_t*>(mYu12FrameLayout.y),
+                mYu12FrameLayout.yStride, static_cast<uint8_t*>(mYu12FrameLayout.cb),
+                mYu12FrameLayout.cStride, static_cast<uint8_t*>(mYu12FrameLayout.cr),
+                mYu12FrameLayout.cStride, mYu12Frame->mWidth, mYu12Frame->mHeight,
+                mYu12Frame->mWidth, mYu12Frame->mHeight);
+        ATRACE_END();
+    } else if (req->frameIn->mFourcc == V4L2_PIX_FMT_YUV420 ||
+               req->frameIn->mFourcc == V4L2_PIX_FMT_YUV420M) {
+        ATRACE_BEGIN("YU12copy");
+        std::shared_ptr<V4L2Frame> v4l2Frame = std::static_pointer_cast<V4L2Frame>(req->frameIn);
+        uint8_t *y = nullptr, *cb = nullptr, *cr = nullptr;
+        size_t y_size, cb_size, cr_size;
+
+        if (v4l2Frame->mFourcc == V4L2_PIX_FMT_YUV420M) {
+            if (v4l2Frame->getPlaneData(0, &y, &y_size) != 0 ||
+                v4l2Frame->getPlaneData(1, &cb, &cb_size) != 0 ||
+                v4l2Frame->getPlaneData(2, &cr, &cr_size) != 0) {
+                return onDeviceError("%s: YUV420M must have 3 planes", __FUNCTION__);
+            }
+            // Explicit bounds check to prevent SIGSEGV on truncated V4L2 payloads
+            size_t min_y_size = v4l2Frame->mBytesPerLine[0] * mYu12Frame->mHeight;
+            size_t min_cb_size = v4l2Frame->mBytesPerLine[1] * (mYu12Frame->mHeight / 2);
+            size_t min_cr_size = v4l2Frame->mBytesPerLine[2] * (mYu12Frame->mHeight / 2);
+            if (y_size < min_y_size || cb_size < min_cb_size || cr_size < min_cr_size) {
+                return onDeviceError(
+                        "%s: Dequeued YUV420M planes truncated (Y:%zu<%zu, Cb:%zu<%zu, Cr:%zu<%zu)",
+                        __FUNCTION__, y_size, min_y_size, cb_size, min_cb_size, cr_size,
+                        min_cr_size);
+            }
         } else {
-            res = libyuv::MJPGToI420(
-                    inData, inDataSize, static_cast<uint8_t*>(mYu12FrameLayout.y),
-                    mYu12FrameLayout.yStride, static_cast<uint8_t*>(mYu12FrameLayout.cb),
-                    mYu12FrameLayout.cStride, static_cast<uint8_t*>(mYu12FrameLayout.cr),
-                    mYu12FrameLayout.cStride, mYu12Frame->mWidth, mYu12Frame->mHeight,
-                    mYu12Frame->mWidth, mYu12Frame->mHeight);
+            v4l2Frame->getPlaneData(0, &y, &y_size);
+            uint32_t stride = v4l2Frame->mBytesPerLine[0];
+            // Explicit bounds check to prevent SIGSEGV on truncated V4L2 payloads
+            size_t min_total_size = stride * mYu12Frame->mHeight * 3 / 2;
+            if (y_size < min_total_size) {
+                return onDeviceError("%s: Dequeued YUV420 buffer truncated (%zu < %zu)",
+                                     __FUNCTION__, y_size, min_total_size);
+            }
+            cb = y + (stride * mYu12Frame->mHeight);
+            cr = cb + ((stride / 2) * (mYu12Frame->mHeight / 2));
         }
+
+        res = libyuv::I420Copy(
+                y, v4l2Frame->mBytesPerLine[0], cb,
+                (v4l2Frame->mFourcc == V4L2_PIX_FMT_YUV420M) ? v4l2Frame->mBytesPerLine[1]
+                                                             : v4l2Frame->mBytesPerLine[0] / 2,
+                cr,
+                (v4l2Frame->mFourcc == V4L2_PIX_FMT_YUV420M) ? v4l2Frame->mBytesPerLine[2]
+                                                             : v4l2Frame->mBytesPerLine[0] / 2,
+                static_cast<uint8_t*>(mYu12FrameLayout.y), mYu12FrameLayout.yStride,
+                static_cast<uint8_t*>(mYu12FrameLayout.cb), mYu12FrameLayout.cStride,
+                static_cast<uint8_t*>(mYu12FrameLayout.cr), mYu12FrameLayout.cStride,
+                mYu12Frame->mWidth, mYu12Frame->mHeight);
+        ATRACE_END();
+    } else if (req->frameIn->mFourcc == V4L2_PIX_FMT_NV12 ||
+               req->frameIn->mFourcc == V4L2_PIX_FMT_NV12M) {
+        ATRACE_BEGIN("NV12copy");
+        std::shared_ptr<V4L2Frame> v4l2Frame = std::static_pointer_cast<V4L2Frame>(req->frameIn);
+        uint8_t *y = nullptr, *uv = nullptr;
+        size_t y_size, uv_size;
+
+        if (v4l2Frame->mFourcc == V4L2_PIX_FMT_NV12M) {
+            if (v4l2Frame->getPlaneData(0, &y, &y_size) != 0 ||
+                v4l2Frame->getPlaneData(1, &uv, &uv_size) != 0) {
+                return onDeviceError("%s: NV12M must have 2 planes", __FUNCTION__);
+            }
+            // Explicit bounds check to prevent SIGSEGV on truncated V4L2 payloads
+            size_t min_y_size = v4l2Frame->mBytesPerLine[0] * mYu12Frame->mHeight;
+            size_t min_uv_size = v4l2Frame->mBytesPerLine[1] * (mYu12Frame->mHeight / 2);
+            if (y_size < min_y_size || uv_size < min_uv_size) {
+                return onDeviceError("%s: Dequeued NV12M planes truncated (Y:%zu<%zu, UV:%zu<%zu)",
+                                     __FUNCTION__, y_size, min_y_size, uv_size, min_uv_size);
+            }
+        } else {
+            v4l2Frame->getPlaneData(0, &y, &y_size);
+            uint32_t stride = v4l2Frame->mBytesPerLine[0];
+            // Explicit bounds check to prevent SIGSEGV on truncated V4L2 payloads
+            size_t min_total_size = stride * mYu12Frame->mHeight * 3 / 2;
+            if (y_size < min_total_size) {
+                return onDeviceError("%s: Dequeued NV12 buffer truncated (%zu < %zu)", __FUNCTION__,
+                                     y_size, min_total_size);
+            }
+            uv = y + (stride * mYu12Frame->mHeight);
+        }
+
+        res = libyuv::NV12ToI420(
+                y, v4l2Frame->mBytesPerLine[0], uv,
+                (v4l2Frame->mFourcc == V4L2_PIX_FMT_NV12M) ? v4l2Frame->mBytesPerLine[1]
+                                                           : v4l2Frame->mBytesPerLine[0],
+                static_cast<uint8_t*>(mYu12FrameLayout.y), mYu12FrameLayout.yStride,
+                static_cast<uint8_t*>(mYu12FrameLayout.cb), mYu12FrameLayout.cStride,
+                static_cast<uint8_t*>(mYu12FrameLayout.cr), mYu12FrameLayout.cStride,
+                mYu12Frame->mWidth, mYu12Frame->mHeight);
+        ATRACE_END();
+    }
+
+    if (res != 0) {
+        // For some webcam, the first few V4L2 frames might be malformed...
+        ALOGE("%s: Convert V4L2 frame to YU12 failed! res %d", __FUNCTION__, res);
+
+        ATRACE_BEGIN("Wait for BufferRequest done");
+        res = waitForBufferRequestDone(&req->buffers);
         ATRACE_END();
 
-        if (res != 0) {
-            // For some webcam, the first few V4L2 frames might be malformed...
-            ALOGE("%s: Convert V4L2 frame to YU12 failed! res %d", __FUNCTION__, res);
-
-            ATRACE_BEGIN("Wait for BufferRequest done");
-            res = waitForBufferRequestDone(&req->buffers);
-            ATRACE_END();
-
-            lk.unlock();
-            Status st = parent->processCaptureRequestError(req);
-            if (st != Status::OK) {
-                return onDeviceError("%s: failed to process capture request error!", __FUNCTION__);
-            }
-            signalRequestDone();
-            return true;
+        lk.unlock();
+        Status st = parent->processCaptureRequestError(req);
+        if (st != Status::OK) {
+            return onDeviceError("%s: failed to process capture request error!", __FUNCTION__);
         }
+        signalRequestDone();
+        return true;
     }
 
     ATRACE_BEGIN("Wait for BufferRequest done");

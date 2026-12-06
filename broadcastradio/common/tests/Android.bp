@@ -31,9 +31,6 @@ cc_test {
         "-Wextra",
         "-Werror",
     ],
-    cppflags: [
-        "-std=c++1z",
-    ],
     srcs: [
         "CommonXX_test.cpp",
     ],

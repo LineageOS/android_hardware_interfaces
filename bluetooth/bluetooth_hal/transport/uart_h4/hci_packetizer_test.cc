@@ -27,6 +27,7 @@
 #include "bluetooth_hal/test/common/test_helper.h"
 #include "bluetooth_hal/test/mock/mock_bluetooth_activities.h"
 #include "bluetooth_hal/test/mock/mock_hal_config_loader.h"
+#include "bluetooth_hal/test/mock/mock_hci_router.h"
 #include "gtest/gtest.h"
 
 namespace bluetooth_hal::transport {
@@ -38,11 +39,13 @@ using ::testing::Test;
 using ::testing::Values;
 using ::testing::WithParamInterface;
 
+using ::bluetooth_hal::HalState;
 using ::bluetooth_hal::config::MockHalConfigLoader;
 using ::bluetooth_hal::debug::MockBluetoothActivities;
 using ::bluetooth_hal::hci::HalPacket;
 using ::bluetooth_hal::hci::HalPacketCallback;
 using ::bluetooth_hal::hci::HciPacketType;
+using ::bluetooth_hal::hci::MockHciRouter;
 using ::bluetooth_hal::util::MatcherFactory;
 using ::bluetooth_hal::util::MockPacketHandler;
 
@@ -72,9 +75,15 @@ class HciPacketizerTest : public Test {
                 std::bind_front(&MockPacketHandler::HalPacketCallback, &mock_packet_handler_));
         MockHalConfigLoader::SetMockLoader(&mock_hal_config_loader_);
         MockBluetoothActivities::SetMockBluetoothActivities(&mock_bluetooth_activities_);
+        MockHciRouter::SetMockRouter(&mock_hci_router_);
+
+        ON_CALL(mock_hci_router_, GetHalState()).WillByDefault(Return(HalState::kRunning));
     }
 
-    void TearDown() override { MockBluetoothActivities::SetMockBluetoothActivities(nullptr); }
+    void TearDown() override {
+        MockBluetoothActivities::SetMockBluetoothActivities(nullptr);
+        MockHciRouter::SetMockRouter(nullptr);
+    }
 
     void ProcessDataStream(std::span<const uint8_t> data_stream, size_t chunk_size = 0) {
         const size_t total_size = data_stream.size();
@@ -99,6 +108,7 @@ class HciPacketizerTest : public Test {
     MockPacketHandler mock_packet_handler_;
     MockHalConfigLoader mock_hal_config_loader_;
     MockBluetoothActivities mock_bluetooth_activities_;
+    MockHciRouter mock_hci_router_;
 };
 
 class LargePacketTest : public HciPacketizerTest, public WithParamInterface<int> {};
@@ -139,6 +149,9 @@ INSTANTIATE_TEST_SUITE_P(
         Values(HciPacketTestParam{.packet_type = HciPacketType::kCommand,
                                   .preamble = std::vector<uint8_t>{0x00, 0x00, 0x03},
                                   .payload = std::vector<uint8_t>{0x01, 0x02, 0x03}},
+               HciPacketTestParam{.packet_type = HciPacketType::kCommand,
+                                  .preamble = std::vector<uint8_t>{0x00, 0x00, 0x00},
+                                  .payload = std::vector<uint8_t>{}},
                HciPacketTestParam{.packet_type = HciPacketType::kAclData,
                                   .preamble = std::vector<uint8_t>{0x00, 0x00, 0x03, 0x00},
                                   .payload = std::vector<uint8_t>{0x01, 0x02, 0x03}},
@@ -148,6 +161,9 @@ INSTANTIATE_TEST_SUITE_P(
                HciPacketTestParam{.packet_type = HciPacketType::kEvent,
                                   .preamble = std::vector<uint8_t>{0x00, 0x03},
                                   .payload = std::vector<uint8_t>{0x01, 0x02, 0x03}},
+               HciPacketTestParam{.packet_type = HciPacketType::kEvent,
+                                  .preamble = std::vector<uint8_t>{0x00, 0x00},
+                                  .payload = std::vector<uint8_t>{}},
                HciPacketTestParam{.packet_type = HciPacketType::kIsoData,
                                   .preamble = std::vector<uint8_t>{0x00, 0x00, 0x03, 0x00},
                                   .payload = std::vector<uint8_t>{0x01, 0x02, 0x03}},
@@ -206,6 +222,23 @@ TEST_F(HciPacketizerTest, EnhancedValidationOffWithoutValidPacket) {
     const std::vector<uint8_t> data_stream = {0xFF, 0xFF, 0xAA, 0xBB, 0xCC};
 
     EXPECT_CALL(mock_packet_handler_, HalPacketCallback(_)).Times(0);
+    ProcessDataStream(std::span(data_stream));
+}
+
+TEST_F(HciPacketizerTest, IsoDataPayloadLengthMasking) {
+    // Verifies that the payload length for ISO Data packets correctly masks out the upper 2 bits
+    // of the second length byte.
+    // Length bytes are 0x03 and 0xC0. 0xC0 & 0x3F = 0x00, so length is 0x0003.
+    HciPacketTestParam test_param = {.packet_type = HciPacketType::kIsoData,
+                                     .preamble = std::vector<uint8_t>{0x00, 0x00, 0x03, 0xC0},
+                                     .payload = std::vector<uint8_t>{0x01, 0x02, 0x03}};
+
+    const std::vector<uint8_t> data_stream = GenerateStreamWithHciPacket(test_param);
+
+    EXPECT_CALL(mock_packet_handler_,
+                HalPacketCallback(MatcherFactory::CreateHalPacketMatcher(HalPacket(data_stream))))
+            .Times(1);
+
     ProcessDataStream(std::span(data_stream));
 }
 

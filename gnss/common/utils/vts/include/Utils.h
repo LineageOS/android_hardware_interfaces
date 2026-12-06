@@ -20,6 +20,7 @@
 #include <android/hardware/gnss/1.0/IGnss.h>
 #include <android/hardware/gnss/2.0/IGnss.h>
 #include <android/hardware/gnss/IGnss.h>
+#include <android/hardware/gnss/gnss_assistance/DgnssCorrection.h>
 #include <android/hardware/gnss/measurement_corrections/1.0/IMeasurementCorrections.h>
 #include <android/hardware/gnss/measurement_corrections/1.1/IMeasurementCorrections.h>
 #include <android/hardware/gnss/measurement_corrections/BnMeasurementCorrectionsInterface.h>
@@ -31,6 +32,12 @@ namespace android {
 namespace hardware {
 namespace gnss {
 namespace common {
+
+struct ThresholdRange {
+    double min;
+    double max;
+    bool contains(double val) const { return val >= min && val <= max; }
+};
 
 struct Utils {
   public:
@@ -54,9 +61,16 @@ struct Utils {
     getMockMeasurementCorrections_1_1();
     static const android::hardware::gnss::measurement_corrections::MeasurementCorrections
     getMockMeasurementCorrections_aidl();
+    static const android::hardware::gnss::gnss_assistance::DgnssCorrection getMockDgnssCorrection(
+            int64_t startMillisSinceGpsEpoch, int64_t endMillisSinceGpsEpoch);
 
     static V1_0::GnssConstellationType mapConstellationType(
             V2_0::GnssConstellationType constellation);
+
+    static ThresholdRange getHardwareCodeBiasMetersRange(
+            const android::hardware::gnss::GnssSignalType& signalType);
+    static ThresholdRange getClockDriftMpsRange(
+            const android::hardware::gnss::GnssSignalType& signalType);
 
     static bool isAutomotiveDevice();
     static double distanceMeters(double lat1, double lon1, double lat2, double lon2);

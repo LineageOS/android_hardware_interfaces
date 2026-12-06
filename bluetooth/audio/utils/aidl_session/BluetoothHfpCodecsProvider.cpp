@@ -16,6 +16,7 @@
 
 #include "BluetoothHfpCodecsProvider.h"
 
+#include <filesystem>
 #include <unordered_map>
 
 namespace aidl {
@@ -28,11 +29,19 @@ using hfp::setting::CodecType;
 using hfp::setting::PathConfiguration;
 
 static const char* kHfpCodecCapabilitiesFile = "/vendor/etc/aidl/hfp/hfp_codec_capabilities.xml";
+static const char* kHfpDefaultCodecCapabilitiesFile =
+        "/vendor/etc/aidl/hfp/hfp_default_codec_capabilities.xml";
 
 std::optional<HfpOffloadSetting> BluetoothHfpCodecsProvider::ParseFromHfpOffloadSettingFile() {
-    auto hfp_offload_setting = hfp::setting::readHfpOffloadSetting(kHfpCodecCapabilitiesFile);
+    std::string file_path = kHfpCodecCapabilitiesFile;
+    if (!std::filesystem::exists(file_path)) {
+        file_path = kHfpDefaultCodecCapabilitiesFile;
+    }
+
+    LOG(INFO) << __func__ << ": Reading HFP capabilities from " << file_path;
+    auto hfp_offload_setting = hfp::setting::readHfpOffloadSetting(file_path.c_str());
     if (!hfp_offload_setting.has_value()) {
-        LOG(ERROR) << __func__ << ": Failed to read " << kHfpCodecCapabilitiesFile;
+        LOG(ERROR) << __func__ << ": Failed to read " << file_path;
     }
     return hfp_offload_setting;
 }

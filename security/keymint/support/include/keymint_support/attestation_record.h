@@ -78,7 +78,7 @@ ErrorCode parse_attestation_record(const uint8_t* asn1_key_desc, size_t asn1_key
                                    uint32_t* keymint_version, SecurityLevel* keymint_security_level,
                                    std::vector<uint8_t>* attestation_challenge,
                                    AuthorizationSet* software_enforced,
-                                   AuthorizationSet* tee_enforced,  //
+                                   AuthorizationSet* hardware_enforced,  //
                                    std::vector<uint8_t>* unique_id);
 
 ErrorCode parse_root_of_trust(const uint8_t* asn1_key_desc, size_t asn1_key_desc_len,

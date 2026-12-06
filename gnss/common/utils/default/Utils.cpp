@@ -286,7 +286,7 @@ GnssData Utils::getMockMeasurement(const bool enableCorrVecOutputs, const bool e
             // This is an hardcoded value indicating a 1ms of uncertainty between the two clocks.
             // In an actual implementation provide an estimate of the synchronization uncertainty
             // or don't set the field.
-            .timeUncertaintyNs = 1020400};
+            .timeUncertaintyNs = 1000000};
 
     GnssAgc gnssAgc1 = {
             .agcLevelDb = 3.5,
@@ -315,7 +315,7 @@ GnssLocation Utils::getMockLocation() {
             // This is an hardcoded value indicating a 1ms of uncertainty between the two clocks.
             // In an actual implementation provide an estimate of the synchronization uncertainty
             // or don't set the field.
-            .timeUncertaintyNs = 1020400};
+            .timeUncertaintyNs = 1000000};
     GnssLocation location = {.gnssLocationFlags = 0xFF,
                              .latitudeDegrees = gMockLatitudeDegrees,
                              .longitudeDegrees = gMockLongitudeDegrees,

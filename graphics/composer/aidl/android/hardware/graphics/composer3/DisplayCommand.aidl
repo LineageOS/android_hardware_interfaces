@@ -208,4 +208,16 @@ parcelable DisplayCommand {
      * Sets the active config for the display.
      */
     @nullable ActiveConfigCommand activeConfig;
+
+    /**
+     * Value used to indicate an invalid or missing Vsync ID.
+     */
+    const long INVALID_VSYNC_ID = -1;
+
+    /**
+     * The unique FrameTimeline token / Vsync ID from SurfaceFlinger for this frame.
+     * This identifies the specific frame sequence for end-to-end tracing and sync.
+     * If no valid ID is available, this must be set to INVALID_VSYNC_ID.
+     */
+    long vsyncId = INVALID_VSYNC_ID;
 }

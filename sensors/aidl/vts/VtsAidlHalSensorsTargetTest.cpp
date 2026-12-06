@@ -36,12 +36,12 @@
 #include <unordered_set>
 #include <vector>
 
+using aidl::android::hardware::sensors::AdditionalInfo;
 using aidl::android::hardware::sensors::Event;
 using aidl::android::hardware::sensors::ISensors;
 using aidl::android::hardware::sensors::SensorInfo;
 using aidl::android::hardware::sensors::SensorStatus;
 using aidl::android::hardware::sensors::SensorType;
-using aidl::android::hardware::sensors::AdditionalInfo;
 using android::ProcessState;
 using std::chrono::duration_cast;
 
@@ -212,10 +212,6 @@ void assertDelayMatchReportMode(int32_t minDelayUs, int32_t maxDelayUs, int repo
         default:
             FAIL() << "Report mode " << static_cast<int>(reportMode) << " not checked";
     }
-}
-
-void checkIsOk(ndk::ScopedAStatus status) {
-    ASSERT_TRUE(status.isOk());
 }
 
 }  // namespace
@@ -400,6 +396,10 @@ class SensorsAidlTest : public testing::TestWithParam<std::string> {
     SensorsAidlEnvironment* mEnvironment;
 };
 
+void checkGetSensorsListStatus(const ndk::ScopedAStatus& status) {
+    ASSERT_TRUE(status.isOk()) << "Failed to get sensors list: " << status.getDescription();
+}
+
 ndk::ScopedAStatus SensorsAidlTest::registerDirectChannel(const ISensors::SharedMemInfo& mem,
                                                           int32_t* aidlReturn) {
     // If registeration of a channel succeeds, add the handle of channel to a set so that it can be
@@ -415,7 +415,8 @@ ndk::ScopedAStatus SensorsAidlTest::registerDirectChannel(const ISensors::Shared
 
 std::vector<SensorInfo> SensorsAidlTest::getSensorsList() {
     std::vector<SensorInfo> sensorInfoList;
-    checkIsOk(getSensors()->getSensorsList(&sensorInfoList));
+    ndk::ScopedAStatus status = getSensors()->getSensorsList(&sensorInfoList);
+    checkGetSensorsListStatus(status);
     return sensorInfoList;
 }
 
@@ -434,11 +435,12 @@ void SensorsAidlTest::activateSensors(const std::vector<SensorInfo>& sensors, bo
     for (const SensorInfo& sensorInfo : sensors) {
         SCOPED_TRACE(::testing::Message()
                      << "enable=" << enable << " handle=0x" << std::hex << std::setw(8)
-                     << std::setfill('0') << sensorInfo.sensorHandle << std::dec << " type="
-                     << sensorInfo.typeAsString << " name=" << sensorInfo.name);
-        checkIsOk(batch(sensorInfo.sensorHandle, sensorInfo.minDelayUs,
-                        0 /* maxReportLatencyNs */));
-        checkIsOk(activate(sensorInfo.sensorHandle, enable));
+                     << std::setfill('0') << sensorInfo.sensorHandle << std::dec
+                     << " type=" << sensorInfo.typeAsString << " name=" << sensorInfo.name);
+        ASSERT_TRUE(
+                batch(sensorInfo.sensorHandle, sensorInfo.minDelayUs, 0 /* maxReportLatencyNs */)
+                        .isOk());
+        ASSERT_TRUE(activate(sensorInfo.sensorHandle, enable).isOk());
     }
 }
 
@@ -538,17 +540,18 @@ void SensorsAidlTest::runFlushTest(const std::vector<SensorInfo>& sensors, bool 
             // Flush the sensor
             for (int32_t i = 0; i < flushCalls; i++) {
                 SCOPED_TRACE(::testing::Message()
-                            << "Flush " << i << "/" << flushCalls << ": "
-                            << " handle=0x" << std::hex << std::setw(8) << std::setfill('0')
-                            << sensor.sensorHandle << std::dec
-                            << " type=" << static_cast<int>(sensor.type) << " name=" << sensor.name);
+                             << "Flush " << i << "/" << flushCalls << ": "
+                             << " handle=0x" << std::hex << std::setw(8) << std::setfill('0')
+                             << sensor.sensorHandle << std::dec << " type="
+                             << static_cast<int>(sensor.type) << " name=" << sensor.name);
 
                 EXPECT_EQ(flush(sensor.sensorHandle).isOk(), expectedResult);
             }
         }
 
         // Wait up to one second for the flush events
-        callback.waitForFlushEvents(sensors, flushCalls, std::chrono::milliseconds(1000) /* timeout */);
+        callback.waitForFlushEvents(sensors, flushCalls,
+                                    std::chrono::milliseconds(1000) /* timeout */);
 
         // Deactivate all sensors after waiting for flush events so pending flush events are not
         // abandoned by the HAL.
@@ -633,12 +636,10 @@ TEST_P(SensorsAidlTest, SetOperationMode) {
         ASSERT_TRUE(getSensors()->setOperationMode(ISensors::OperationMode::DATA_INJECTION).isOk());
         ASSERT_TRUE(getSensors()->setOperationMode(ISensors::OperationMode::NORMAL).isOk());
     } else {
-      int errorCode =
-          getSensors()
-              ->setOperationMode(ISensors::OperationMode::DATA_INJECTION)
-              .getExceptionCode();
-      ASSERT_TRUE((errorCode == EX_UNSUPPORTED_OPERATION) ||
-                  (errorCode == EX_ILLEGAL_ARGUMENT));
+        int errorCode = getSensors()
+                                ->setOperationMode(ISensors::OperationMode::DATA_INJECTION)
+                                .getExceptionCode();
+        ASSERT_TRUE((errorCode == EX_UNSUPPORTED_OPERATION) || (errorCode == EX_ILLEGAL_ARGUMENT));
     }
 }
 
@@ -775,7 +776,8 @@ TEST_P(SensorsAidlTest, CallInitializeTwice) {
     // Ensure that the original environment is receiving events
     activateSensors(sensors, true);
     if (numNonOneShotAndNonSpecialSensors > 0) {
-        EXPECT_GE(getEnvironment()->collectEvents(kCollectionTimeoutUs, kNumEvents).size(), kNumEvents);
+        EXPECT_GE(getEnvironment()->collectEvents(kCollectionTimeoutUs, kNumEvents).size(),
+                  kNumEvents);
     }
     activateSensors(sensors, false);
 }
@@ -790,7 +792,8 @@ TEST_P(SensorsAidlTest, CleanupConnectionsOnInitialize) {
 
     size_t numNonOneShotAndNonSpecialSensors = sensors.size();
     if (numNonOneShotAndNonSpecialSensors > 0) {
-        ASSERT_GE(getEnvironment()->collectEvents(kCollectionTimeoutUs, kNumEvents).size(), kNumEvents);
+        ASSERT_GE(getEnvironment()->collectEvents(kCollectionTimeoutUs, kNumEvents).size(),
+                  kNumEvents);
     }
 
     // Clear the active sensor handles so they are not disabled during TearDown
@@ -806,7 +809,8 @@ TEST_P(SensorsAidlTest, CleanupConnectionsOnInitialize) {
     ASSERT_EQ(getEnvironment()->collectEvents(kCollectionTimeoutUs, kNumEvents).size(), 0);
     activateSensors(sensors, true);
     if (numNonOneShotAndNonSpecialSensors > 0) {
-        ASSERT_GE(getEnvironment()->collectEvents(kCollectionTimeoutUs, kNumEvents).size(), kNumEvents);
+        ASSERT_GE(getEnvironment()->collectEvents(kCollectionTimeoutUs, kNumEvents).size(),
+                  kNumEvents);
     }
 
     // Disable sensors
@@ -872,13 +876,15 @@ TEST_P(SensorsAidlTest, Batch) {
                 extractReportMode(sensor.flags) == SensorInfo::SENSOR_FLAG_BITS_ONE_SHOT_MODE
                         ? 0
                         : sensor.minDelayUs;
-        checkIsOk(batch(sensor.sensorHandle, samplingPeriodNs, 0 /* maxReportLatencyNs */));
+        ASSERT_TRUE(
+                batch(sensor.sensorHandle, samplingPeriodNs, 0 /* maxReportLatencyNs */).isOk());
 
         // Activate the sensor
         activate(sensor.sensorHandle, true /* enable */);
 
         // Call batch on an active sensor
-        checkIsOk(batch(sensor.sensorHandle, sensor.maxDelayUs, 0 /* maxReportLatencyNs */));
+        ASSERT_TRUE(
+                batch(sensor.sensorHandle, sensor.maxDelayUs, 0 /* maxReportLatencyNs */).isOk());
         activate(sensor.sensorHandle, false /* enable */);
     }
 
@@ -902,17 +908,18 @@ TEST_P(SensorsAidlTest, Activate) {
                      << sensor.sensorHandle << std::dec << " type=" << static_cast<int>(sensor.type)
                      << " name=" << sensor.name);
 
-        checkIsOk(batch(sensor.sensorHandle, sensor.minDelayUs, 0 /* maxReportLatencyNs */));
-        checkIsOk(activate(sensor.sensorHandle, true));
+        ASSERT_TRUE(
+                batch(sensor.sensorHandle, sensor.minDelayUs, 0 /* maxReportLatencyNs */).isOk());
+        ASSERT_TRUE(activate(sensor.sensorHandle, true).isOk());
 
         // Call activate on a sensor that is already activated
-        checkIsOk(activate(sensor.sensorHandle, true));
+        ASSERT_TRUE(activate(sensor.sensorHandle, true).isOk());
 
         // Deactivate the sensor
-        checkIsOk(activate(sensor.sensorHandle, false));
+        ASSERT_TRUE(activate(sensor.sensorHandle, false).isOk());
 
         // Call deactivate on a sensor that is already deactivated
-        checkIsOk(activate(sensor.sensorHandle, false));
+        ASSERT_TRUE(activate(sensor.sensorHandle, false).isOk());
     }
 
     // Attempt to activate an invalid sensor
@@ -1012,10 +1019,10 @@ void SensorsAidlTest::checkRateLevel(const SensorInfo& sensor, int32_t directCha
     if (isDirectReportRateSupported(sensor, rateLevel)) {
         ASSERT_TRUE(status.isOk());
         if (rateLevel != ISensors::RateLevel::STOP) {
-          ASSERT_GT(*reportToken, 0);
+            ASSERT_GT(*reportToken, 0);
         }
     } else {
-      ASSERT_EQ(status.getExceptionCode(), EX_ILLEGAL_ARGUMENT);
+        ASSERT_EQ(status.getExceptionCode(), EX_ILLEGAL_ARGUMENT);
     }
 }
 
@@ -1060,7 +1067,7 @@ void SensorsAidlTest::verifyRegisterDirectChannel(
 
         // Verify that the memory has been zeroed
         for (size_t i = 0; i < mem->getSize(); i++) {
-          ASSERT_EQ(buffer[i], 0x00);
+            ASSERT_EQ(buffer[i], 0x00);
         }
     } else {
         int32_t error = supportsAnyDirectChannel ? EX_ILLEGAL_ARGUMENT : EX_UNSUPPORTED_OPERATION;

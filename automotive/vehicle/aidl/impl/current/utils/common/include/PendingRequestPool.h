@@ -37,6 +37,10 @@ class PendingRequestPool final {
   public:
     using TimeoutCallbackFunc = std::function<void(const std::unordered_set<int64_t>&)>;
 
+    // The maximum number of pending requests allowed per client. If exceeds this number, adding
+    // more requests would fail. This is to prevent spamming from client.
+    static constexpr size_t MAX_PENDING_REQUEST_PER_CLIENT = 10000;
+
     explicit PendingRequestPool(int64_t timeoutInNano);
 
     ~PendingRequestPool();
@@ -69,10 +73,6 @@ class PendingRequestPool final {
     size_t countPendingRequests() const;
 
   private:
-    // The maximum number of pending requests allowed per client. If exceeds this number, adding
-    // more requests would fail. This is to prevent spamming from client.
-    static constexpr size_t MAX_PENDING_REQUEST_PER_CLIENT = 10000;
-
     struct PendingRequest {
         std::unordered_set<int64_t> requestIds;
         int64_t timeoutTimestamp;

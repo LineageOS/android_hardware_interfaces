@@ -226,29 +226,46 @@ bool JsonFakeValueGenerator::isDiagnosticProperty(int32_t prop) {
 
 hidl_vec<uint8_t> JsonFakeValueGenerator::generateDiagnosticBytes(
     const VehiclePropValue::RawValue& diagnosticValue) {
-    size_t byteSize = ((size_t)DiagnosticIntegerSensorIndex::LAST_SYSTEM_INDEX +
-                       (size_t)DiagnosticFloatSensorIndex::LAST_SYSTEM_INDEX + 2);
-    hidl_vec<uint8_t> bytes(byteSize % 8 == 0 ? byteSize / 8 : byteSize / 8 + 1);
+    size_t lastIntegerSensorIndex = (size_t)DiagnosticIntegerSensorIndex::LAST_SYSTEM_INDEX;
+    size_t lastFloatSensorIndex = (size_t)DiagnosticFloatSensorIndex::LAST_SYSTEM_INDEX;
 
     auto& int32Values = diagnosticValue.int32Values;
+    if (int32Values.size() > lastIntegerSensorIndex + 1) {
+        ALOGE("%s: int32Values is too large: %zu", __func__, int32Values.size());
+        return {};
+    }
+
+    auto& floatValues = diagnosticValue.floatValues;
+    if (floatValues.size() > lastFloatSensorIndex + 1) {
+        ALOGE("%s: floatValues is too large: %zu", __func__, floatValues.size());
+        return {};
+    }
+
+    size_t byteSize = (lastIntegerSensorIndex + lastFloatSensorIndex + 2);
+    hidl_vec<uint8_t> bytes(byteSize % 8 == 0 ? byteSize / 8 : byteSize / 8 + 1);
+
     for (size_t i = 0; i < int32Values.size(); i++) {
         if (int32Values[i] != 0) {
             setBit(bytes, i);
         }
     }
 
-    auto& floatValues = diagnosticValue.floatValues;
     for (size_t i = 0; i < floatValues.size(); i++) {
         if (floatValues[i] != 0.0) {
-            setBit(bytes, i + (size_t)DiagnosticIntegerSensorIndex::LAST_SYSTEM_INDEX + 1);
+            setBit(bytes, i + lastIntegerSensorIndex + 1);
         }
     }
     return bytes;
 }
 
 void JsonFakeValueGenerator::setBit(hidl_vec<uint8_t>& bytes, size_t idx) {
+    size_t byteIdx = idx / 8;
+    if (byteIdx >= bytes.size()) {
+        ALOGE("%s: index %zu out of bounds", __func__, idx);
+        return;
+    }
     uint8_t mask = 1 << (idx % 8);
-    bytes[idx / 8] |= mask;
+    bytes[byteIdx] |= mask;
 }
 
 }  // namespace impl

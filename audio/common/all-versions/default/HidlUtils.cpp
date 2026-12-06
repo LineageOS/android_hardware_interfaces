@@ -98,9 +98,11 @@ status_t HidlUtils::audioGainToHal(const AudioGain& gain, struct audio_gain* hal
 
 status_t HidlUtils::audioUsageFromHal(audio_usage_t halUsage, AudioUsage* usage) {
     switch (halUsage) {
+#ifndef AUDIO_NO_SYSTEM_DECLARATIONS
         case AUDIO_USAGE_NOTIFICATION_COMMUNICATION_REQUEST:
         case AUDIO_USAGE_NOTIFICATION_COMMUNICATION_INSTANT:
         case AUDIO_USAGE_NOTIFICATION_COMMUNICATION_DELAYED:
+#endif  // AUDIO_NO_SYSTEM_DECLARATIONS
         case AUDIO_USAGE_NOTIFICATION_EVENT:
             *usage = AudioUsage::NOTIFICATION;
             break;

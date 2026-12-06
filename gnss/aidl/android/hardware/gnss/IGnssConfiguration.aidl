@@ -107,8 +107,8 @@ interface IGnssConfiguration {
      * to this method, is the set of satellites sources that must not be used in calculating
      * location.
      *
-     * All measurements from the specified satellites, across frequency bands, are blocklisted
-     * together.
+     * Blocklisted GnssSvInfo and GnssMeasurement are still provided if they are tracked, but they
+     * must not be used in calculating location (USED_IN_FIX flag is set to false).
      *
      * If this method is never called after the IGnssConfiguration.hal connection is made on boot,
      * or is called with an empty vector, then no satellites are to be blocklisted as a result of

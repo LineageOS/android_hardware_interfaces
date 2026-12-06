@@ -13,11 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 #include <unordered_set>
 
-#include <aidl/android/hardware/audio/effect/NoiseSuppression.h>
 #define LOG_TAG "VtsHalNSParamTest"
+#include <aidl/android/hardware/audio/effect/NoiseSuppression.h>
 #include <android-base/logging.h>
 #include <android/binder_enums.h>
 

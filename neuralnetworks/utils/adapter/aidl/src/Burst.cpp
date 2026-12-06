@@ -116,7 +116,7 @@ nn::ExecutionResult<ExecutionResult> executeSynchronously(
     const auto result = burst.execute(nnRequest, nnMeasureTiming, nnDeadline, nnLoopTimeoutDuration,
                                       nnHints, nnExtensionNameToPrefix);
 
-    if (!result.ok() && result.error().code == nn::ErrorStatus::OUTPUT_INSUFFICIENT_SIZE) {
+    if (!result.has_value() && result.error().code == nn::ErrorStatus::OUTPUT_INSUFFICIENT_SIZE) {
         const auto& [message, code, outputShapes] = result.error();
         return ExecutionResult{.outputSufficientSize = false,
                                .outputShapes = utils::convert(outputShapes).value(),

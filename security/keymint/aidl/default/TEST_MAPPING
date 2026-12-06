@@ -2,6 +2,15 @@
   "presubmit" : [
     {
       "name" : "vts_treble_vintf_framework_test"
+    },
+    {
+      "name": "VtsAidlKeyMintTargetTest"
+    },
+    {
+      "name": "VtsHalRemotelyProvisionedComponentTargetTest"
+    },
+    {
+      "name": "keystore2_client_tests"
     }
   ]
 }

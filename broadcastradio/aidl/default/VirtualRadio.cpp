@@ -79,6 +79,31 @@ vector<IdentifierType> VirtualRadio::getSupportedIdentifierTypes() const {
     return supportedIdentifierTypes;
 }
 
+void VirtualRadio::updateProgram(const VirtualProgram& program) {
+    for (auto& p : mPrograms) {
+        if (p.selector == program.selector) {
+            p = program;
+            return;
+        }
+    }
+}
+
+void VirtualRadio::addProgram(const VirtualProgram& program) {
+    mPrograms.push_back(program);
+    sort(mPrograms.begin(), mPrograms.end());
+}
+
+bool VirtualRadio::removeProgram(const ProgramSelector& selector) {
+    auto it =
+            std::remove_if(mPrograms.begin(), mPrograms.end(),
+                           [&selector](const VirtualProgram& p) { return p.selector == selector; });
+    if (it != mPrograms.end()) {
+        mPrograms.erase(it, mPrograms.end());
+        return true;
+    }
+    return false;
+}
+
 // get singleton of AMFM Virtual Radio
 const VirtualRadio& VirtualRadio::getAmFmRadio() {
     // clang-format off
@@ -98,17 +123,29 @@ const VirtualRadio& VirtualRadio::getAmFmRadio() {
             {makeSelectorAmfm(/* frequency= */ 97300u), "Alice@97.3", "Drops of Jupiter", "Train"},
             {makeSelectorAmfm(/* frequency= */ 99700u), "99.7 Now!", "The Chainsmokers", "Closer"},
             {makeSelectorHd(/* stationId= */ 0xA0000001u, /* subChannel= */ 0u, /* frequency= */ 97700u),
-                "K-LOVE", "ArtistHd0", "TitleHd0"},
+                "K-LOVE", "ArtistHd0", "TitleHd0", "AlbumHd0", 0, 0, "K-LOVE", "K-LOVE RDS RT",
+                "GenreHd0", "CommentShort0", "CommentActual0", "Commercial0", {"ufid0"},
+                "KLOVE-FM", "K-LOVE Radio", 0b111},
             {makeSelectorHd(/* stationId= */ 0xA0000001u, /* subChannel= */ 1u, /* frequency= */ 97700u),
-                "Air1", "ArtistHd1", "TitleHd1"},
+                "Air1", "ArtistHd1", "TitleHd1", "AlbumHd1", 0, 0, "Air1", "Air1 RDS RT",
+                "GenreHd1", "CommentShort1", "CommentActual1", "Commercial1", {"ufid1"},
+                "Air1-FM", "Air1 Radio", 0b111},
             {makeSelectorHd(/* stationId= */ 0xA0000001u, /* subChannel= */ 2u, /* frequency= */ 97700u),
-                "K-LOVE Classics", "ArtistHd2", "TitleHd2"},
+                "K-LOVE Classics", "ArtistHd2", "TitleHd2", "AlbumHd2", 0, 0, "K-LOVE Classics",
+                "K-LOVE Classics RDS RT", "GenreHd2", "CommentShort2", "CommentActual2",
+                "Commercial2", {"ufid2"}, "K-CLASSIC", "K-LOVE Classics Radio", 0b111},
             {makeSelectorHd(/* stationId= */ 0xA0000001u, /* subChannel= */ 0u, /* frequency= */ 98500u),
-                "98.5-1 South Bay's Classic Rock", "ArtistHd0", "TitleHd0"},
+                "98.5-1 South Bay's Classic Rock", "ArtistHd0", "TitleHd0", "AlbumHd0", 0, 0,
+                "98.5-1", "98.5-1 RDS RT", "GenreHd0", "CommentShort0", "CommentActual0",
+                "Commercial0", {"ufid0"}, "KUFX-FM", "98.5 K-FOX", 0b11},
             {makeSelectorHd(/* stationId= */ 0xA0000001u, /* subChannel= */ 1u, /* frequency= */ 98500u),
-                "Highway 1 - Different", "ArtistHd1", "TitleHd1"},
+                "Highway 1 - Different", "ArtistHd1", "TitleHd1", "AlbumHd1", 0, 0, "Highway 1",
+                "Highway 1 RDS RT", "GenreHd1", "CommentShort1", "CommentActual1", "Commercial1",
+                {"ufid1"}, "HWY1-FM", "Highway 1 Radio", 0b11},
             {makeSelectorHd(/* stationId= */ 0xB0000001u, /* subChannel= */ 0u, /* frequency= */ 1170u),
-                "KLOK", "ArtistHd1", "TitleHd1"},
+                "KLOK", "ArtistHd1", "TitleHd1", "AlbumHd1", 0, 0, "KLOK", "KLOK RDS RT",
+                "GenreHd1", "CommentShort1", "CommentActual1", "Commercial1", {"ufid1"},
+                "KLOK-AM", "KLOK Radio", 0b1},
         });
     // clang-format on
     return amFmRadioMock;

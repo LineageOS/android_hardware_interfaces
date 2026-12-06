@@ -226,10 +226,16 @@ interface IContextHub {
 
     /**
      * Puts the Context Hub in and out of test mode. Test mode is a clean state
-     * where tests can be executed in the same environment. If enable is true,
-     * this will enable test mode by unloading all nanoapps. If enable is false,
-     * this will disable test mode and reverse the actions of enabling test mode
-     * by loading all preloaded nanoapps. This puts CHRE in a normal state.
+     * where tests can be executed in the same environment. The intent is for the
+     * platform to ready itself for E2E testing.
+     *
+     * If enable is true, this will enable test mode. Depending on the platform's
+     * capability (e.g., if it supports dynamic loading), this may involve
+     * unloading nanoapps, but it is not a strict requirement.
+     *
+     * If enable is false, this will disable test mode and reverse the actions of
+     * enabling test mode (e.g., reloading preloaded nanoapps if they were unloaded).
+     * This puts CHRE in a normal state.
      *
      * This should only be used for a test environment, either through a
      * @TestApi or development tools. This should not be used in a production

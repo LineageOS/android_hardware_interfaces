@@ -61,6 +61,9 @@ enum class BqrReportId : uint8_t {
     // BqrEventType::kNone
     kGoogleReservedLowerBound = 0x10,
     kGoogleReservedUpperBound = 0x1F,
+
+    // BqrEventType::kOffload
+    kOffloadTimestamp = 0xF0,
 };
 
 enum class BqrEventType : uint8_t {
@@ -70,6 +73,7 @@ enum class BqrEventType : uint8_t {
     kEnergyMonitoring,
     kAdvancedRfStat,
     kControllerHealthMonitor,
+    kEventOffload,
 };
 
 inline BqrEventType GetBqrEventTypeFromReportId(BqrReportId id) {
@@ -91,6 +95,8 @@ inline BqrEventType GetBqrEventTypeFromReportId(BqrReportId id) {
         case BqrReportId::kControllerHealthMonitor:
         case BqrReportId::kControllerHealthMonitorPeriodic:
             return BqrEventType::kControllerHealthMonitor;
+        case BqrReportId::kOffloadTimestamp:
+            return BqrEventType::kEventOffload;
         default:
             return BqrEventType::kNone;
     }
@@ -122,6 +128,8 @@ inline constexpr std::string BqrReportIdToString(BqrReportId id) {
             return "Controller Health Monitor";
         case BqrReportId::kControllerHealthMonitorPeriodic:
             return "Controller Health Monitor Periodic";
+        case BqrReportId::kOffloadTimestamp:
+            return "Offload Timestamp";
         default:
             return "Unknown BQR Report ID";
     }
@@ -141,6 +149,7 @@ enum class BqrErrorCode : uint8_t {
     kFirmwareAssertionFailure = 0x15,
     kFirmwareMiscellaneous = 0x16,
     kFirmwareHostRequestDump = 0x17,
+    kFirmwareInvalidResourceState = 0x18,
     kFirmwareMiscellaneousMajorFault = 0x20,
     kFirmwareMiscellaneousCriticalFault = 0x21,
     kFirmwareThreadGenericError = 0x40,
@@ -189,6 +198,8 @@ inline std::string_view BqrErrorToStringView(BqrErrorCode error_code) {
             return "Firmware Crash Miscallaneuous (BtFw)";
         case BqrErrorCode::kFirmwareHostRequestDump:
             return "HCI Command Timeout (BtCmd)";
+        case BqrErrorCode::kFirmwareInvalidResourceState:
+            return "Firmware Crash due to Invalid resource state";
         case BqrErrorCode::kFirmwareMiscellaneousMajorFault:
             return "Firmware Miscellaneous error - Major (BtFw)";
         case BqrErrorCode::kFirmwareMiscellaneousCriticalFault:

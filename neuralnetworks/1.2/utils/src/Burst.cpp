@@ -316,7 +316,7 @@ nn::ExecutionResult<std::pair<std::vector<nn::OutputShape>, nn::Timing>> Burst::
 
     // if the request is valid but of a higher version than what's supported in burst execution,
     // fall back to another execution path
-    if (!compliantVersion(request).ok()) {
+    if (!compliantVersion(request).has_value()) {
         // fallback to another execution path if the packet could not be sent
         return kPreparedModel->execute(request, measure, deadline, loopTimeoutDuration, {}, {});
     }
@@ -362,7 +362,7 @@ nn::GeneralResult<nn::SharedExecution> Burst::createReusableExecution(
 
     // if the request is valid but of a higher version than what's supported in burst execution,
     // fall back to another execution path
-    if (!compliantVersion(request).ok()) {
+    if (!compliantVersion(request).has_value()) {
         // fallback to another execution path if the packet could not be sent
         return kPreparedModel->createReusableExecution(request, measure, loopTimeoutDuration, {},
                                                        {});
@@ -414,7 +414,7 @@ nn::ExecutionResult<std::pair<std::vector<nn::OutputShape>, nn::Timing>> Burst::
 
     // send request packet
     const auto sendStatus = mRequestChannelSender->sendPacket(requestPacket);
-    if (!sendStatus.ok()) {
+    if (!sendStatus.has_value()) {
         // fallback to another execution path if the packet could not be sent
         if (fallback) {
             return fallback();

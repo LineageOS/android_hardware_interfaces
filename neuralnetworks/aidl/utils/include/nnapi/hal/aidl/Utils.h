@@ -94,8 +94,8 @@ nn::GeneralResult<Model> clone(const Model& model);
 
 nn::GeneralResult<void> handleTransportError(const ndk::ScopedAStatus& ret);
 
-#define HANDLE_ASTATUS(ret)                                            \
-    for (const auto status = handleTransportError(ret); !status.ok();) \
+#define HANDLE_ASTATUS(ret)                                                   \
+    for (const auto status = handleTransportError(ret); !status.has_value();) \
     return NN_ERROR(status.error().code) << status.error().message << ": "
 
 #define HANDLE_STATUS_AIDL(status)                                                            \

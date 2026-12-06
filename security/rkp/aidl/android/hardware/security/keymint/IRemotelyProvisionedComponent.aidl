@@ -110,8 +110,8 @@ import android.hardware.security.keymint.RpcHardwareInfo;
  * (Android S/12) or Version 2 (Android T/13) do not need to implement generateCertificateRequestV2.
  * Vendors implementing Version 3 (Android U/14) need to implement generateCertificateRequestV2.
  *
- * For better coverage of changes from version to version, please see RKP_CHANGELOG.md in the root
- * of the keymint interface directory.
+ * For better coverage of changes from version to version, please see
+ * hardware/interfaces/security/rkp/CHANGELOG.md.
  *
  * @hide
  */

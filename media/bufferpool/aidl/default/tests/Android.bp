@@ -95,3 +95,27 @@ cc_test {
     ],
     compile_multilib: "both",
 }
+
+cc_test {
+    name: "VtsVndkAidlBufferpool2V1_0TargetCacheTest",
+    test_suites: ["device-tests"],
+    defaults: ["VtsHalTargetTestDefaults"],
+    srcs: [
+        "allocator.cpp",
+        "cache.cpp",
+    ],
+    shared_libs: [
+        "libbinder_ndk",
+        "libcutils",
+        "libfmq",
+        "liblog",
+        "libnativewindow",
+        "libutils",
+        "android.hardware.media.bufferpool2-V2-ndk",
+    ],
+    static_libs: [
+        "libaidlcommonsupport",
+        "libstagefright_aidl_bufferpool2",
+    ],
+    compile_multilib: "both",
+}

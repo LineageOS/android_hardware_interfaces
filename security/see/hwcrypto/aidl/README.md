@@ -44,6 +44,13 @@ documents:
 -   [**Command List Interface**](docs/command_list_interface.md): Documentation
     on the command-based API for performing cryptographic operations.
 
+## Reference Implementation
+
+A reference implementation of the HwCrypto HAL for the Trusty TEE can be found
+under `trusty/user/app/sample/hwcryptohal`.
+Refer to `trusty/user/app/sample/hwcryptohal/README.md` for details on the
+architecture and how to port it to a specific device.
+
 ## VTS Tests
 
 The functionality of the HwCrypto HAL is verified through VTS (Vendor Test

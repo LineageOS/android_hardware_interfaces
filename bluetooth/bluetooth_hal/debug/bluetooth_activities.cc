@@ -37,12 +37,9 @@
 #include "bluetooth_hal/hci_monitor.h"
 #include "bluetooth_hal/hci_router_client.h"
 #include "bluetooth_hal/util/logging.h"
-#include "com_android_bluetooth_bluetooth_hal_flags.h"
 
 namespace bluetooth_hal::debug {
 namespace {
-
-namespace hal_flags = ::com::android::bluetooth::bluetooth_hal::flags;
 
 using ::bluetooth_hal::hci::BleMetaEventSubCode;
 using ::bluetooth_hal::hci::BluetoothAddress;
@@ -212,10 +209,6 @@ void BluetoothActivitiesImpl::OnBluetoothChipClosed() {
 BluetoothActivities::ConnectionCallbackSubscription
 BluetoothActivitiesImpl::RegisterConnectionCountChangedCallback(
         ConnectionCountChangedCallback callback) {
-    if (!hal_flags::bt_activities_subscription()) {
-        return ConnectionCallbackSubscription([] {});
-    }
-
     uint32_t id = next_callback_id_++;
     connection_count_changed_callbacks_[id] = std::move(callback);
     return ConnectionCallbackSubscription(
@@ -223,10 +216,6 @@ BluetoothActivitiesImpl::RegisterConnectionCountChangedCallback(
 }
 
 void BluetoothActivitiesImpl::UnregisterConnectionCountChangedCallback(uint32_t id) {
-    if (!hal_flags::bt_activities_subscription()) {
-        return;
-    }
-
     connection_count_changed_callbacks_.erase(id);
 }
 
@@ -294,20 +283,16 @@ void BluetoothActivitiesImpl::OnDeviceConnected(const BluetoothAddress& bd_addre
                                                 uint16_t connection_handle) {
     connected_device_address_[connection_handle] = bd_address;
 
-    if (hal_flags::bt_activities_subscription()) {
-        for (const auto& [_, callback] : connection_count_changed_callbacks_) {
-            callback(connected_device_address_.size());
-        }
+    for (const auto& [_, callback] : connection_count_changed_callbacks_) {
+        callback(connected_device_address_.size());
     }
 }
 
 void BluetoothActivitiesImpl::OnDeviceDisconnected(uint16_t connection_handle) {
     connected_device_address_.erase(connection_handle);
 
-    if (hal_flags::bt_activities_subscription()) {
-        for (const auto& [_, callback] : connection_count_changed_callbacks_) {
-            callback(connected_device_address_.size());
-        }
+    for (const auto& [_, callback] : connection_count_changed_callbacks_) {
+        callback(connected_device_address_.size());
     }
 }
 
@@ -315,10 +300,8 @@ void BluetoothActivitiesImpl::OnAllDevicesDisconnected() {
     connected_device_address_.clear();
     CLIENT_LOG(INFO) << __func__ << ": " << "Clear connected devices.";
 
-    if (hal_flags::bt_activities_subscription()) {
-        for (const auto& [_, callback] : connection_count_changed_callbacks_) {
-            callback(0);
-        }
+    for (const auto& [_, callback] : connection_count_changed_callbacks_) {
+        callback(0);
     }
 }
 

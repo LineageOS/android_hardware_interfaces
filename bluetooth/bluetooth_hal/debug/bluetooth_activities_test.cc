@@ -30,7 +30,6 @@
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/test/mock/mock_hci_router.h"
 #include "bluetooth_hal/test/mock/mock_hci_router_client_agent.h"
-#include "com_android_bluetooth_bluetooth_hal_flags.h"
 
 namespace bluetooth_hal::debug {
 namespace {
@@ -40,11 +39,13 @@ using ::bluetooth_hal::hci::BluetoothAddress;
 using ::bluetooth_hal::hci::EventCode;
 using ::bluetooth_hal::hci::HalPacket;
 using ::bluetooth_hal::hci::HciPacketType;
+using ::bluetooth_hal::hci::HciRouterClientCallback;
 using ::bluetooth_hal::hci::MockHciRouter;
 using ::bluetooth_hal::hci::MockHciRouterClientAgent;
-using ::bluetooth_hal::hci::MonitorMode;
 using ::testing::_;
+using ::testing::DoAll;
 using ::testing::Return;
+using ::testing::SaveArg;
 using ::testing::Test;
 using ::testing::Values;
 using ::testing::WithParamInterface;
@@ -134,11 +135,15 @@ class BluetoothActivitiesTest : public Test {
         ON_CALL(mock_hci_router_, Send(_)).WillByDefault(Return(true));
         ON_CALL(mock_hci_router_, SendCommand(_, _)).WillByDefault(Return(true));
 
+        EXPECT_CALL(mock_hci_router_client_agent_, RegisterClient(_))
+                .WillOnce(DoAll(SaveArg<0>(&router_client_callback_), Return(true)));
+
         BluetoothActivities::Start();
         EnableBluetooth();
     }
 
     void TearDown() override {
+        EXPECT_CALL(mock_hci_router_client_agent_, UnregisterClient(_)).WillOnce(Return(true));
         BluetoothActivities::Stop();
         DisableBluetooth();
     }
@@ -154,8 +159,15 @@ class BluetoothActivitiesTest : public Test {
         ON_CALL(mock_hci_router_client_agent_, IsBluetoothChipReady()).WillByDefault(Return(false));
         ON_CALL(mock_hci_router_client_agent_, IsBluetoothEnabled()).WillByDefault(Return(false));
     }
+
+    void DispatchPacket(const HalPacket& packet) {
+        ASSERT_NE(router_client_callback_, nullptr);
+        router_client_callback_->OnPacketCallback(packet);
+    }
+
     MockHciRouter mock_hci_router_;
     MockHciRouterClientAgent mock_hci_router_client_agent_;
+    HciRouterClientCallback* router_client_callback_ = nullptr;
 };
 
 TEST_F(BluetoothActivitiesTest, InitialState) {
@@ -175,13 +187,12 @@ TEST_P(ActivitiesWithOneDeviceConnectionAndDisconnectionTest,
     EXPECT_FALSE(BluetoothActivities::Get().IsConnected(connect_handle));
     EXPECT_EQ(BluetoothActivities::Get().GetConnectionHandleCount(), 0);
 
-    BluetoothActivities::Get().OnMonitorPacketCallback(MonitorMode::kMonitor, packet);
+    DispatchPacket(packet);
     EXPECT_TRUE(BluetoothActivities::Get().HasConnectedDevice());
     EXPECT_TRUE(BluetoothActivities::Get().IsConnected(connect_handle));
     EXPECT_EQ(BluetoothActivities::Get().GetConnectionHandleCount(), 1);
 
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateDisconnectionCompleteEvent(device_1, true));
+    DispatchPacket(CreateDisconnectionCompleteEvent(device_1, true));
     EXPECT_FALSE(BluetoothActivities::Get().HasConnectedDevice());
     EXPECT_FALSE(BluetoothActivities::Get().IsConnected(connect_handle));
     EXPECT_EQ(BluetoothActivities::Get().GetConnectionHandleCount(), 0);
@@ -210,32 +221,28 @@ TEST_P(ActivitiesWithMultiDeviceConnectionsAndDisconnectionsTest,
     EXPECT_EQ(BluetoothActivities::Get().GetConnectionHandleCount(), 0);
 
     // Connect with device_1
-    BluetoothActivities::Get().OnMonitorPacketCallback(MonitorMode::kMonitor,
-                                                       device_1_connection_event);
+    DispatchPacket(device_1_connection_event);
     EXPECT_TRUE(BluetoothActivities::Get().HasConnectedDevice());
     EXPECT_TRUE(BluetoothActivities::Get().IsConnected(device_1.connection_handle));
     EXPECT_FALSE(BluetoothActivities::Get().IsConnected(device_2.connection_handle));
     EXPECT_EQ(BluetoothActivities::Get().GetConnectionHandleCount(), 1);
 
     // Connect with device_2
-    BluetoothActivities::Get().OnMonitorPacketCallback(MonitorMode::kMonitor,
-                                                       device_2_connection_event);
+    DispatchPacket(device_2_connection_event);
     EXPECT_TRUE(BluetoothActivities::Get().HasConnectedDevice());
     EXPECT_TRUE(BluetoothActivities::Get().IsConnected(device_1.connection_handle));
     EXPECT_TRUE(BluetoothActivities::Get().IsConnected(device_2.connection_handle));
     EXPECT_EQ(BluetoothActivities::Get().GetConnectionHandleCount(), 2);
 
     // Disconnect with device_1
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateDisconnectionCompleteEvent(device_1, true));
+    DispatchPacket(CreateDisconnectionCompleteEvent(device_1, true));
     EXPECT_TRUE(BluetoothActivities::Get().HasConnectedDevice());
     EXPECT_FALSE(BluetoothActivities::Get().IsConnected(device_1.connection_handle));
     EXPECT_TRUE(BluetoothActivities::Get().IsConnected(device_2.connection_handle));
     EXPECT_EQ(BluetoothActivities::Get().GetConnectionHandleCount(), 1);
 
     // Disconnect with device_2
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateDisconnectionCompleteEvent(device_2, true));
+    DispatchPacket(CreateDisconnectionCompleteEvent(device_2, true));
     EXPECT_FALSE(BluetoothActivities::Get().HasConnectedDevice());
     EXPECT_FALSE(BluetoothActivities::Get().IsConnected(device_1.connection_handle));
     EXPECT_FALSE(BluetoothActivities::Get().IsConnected(device_2.connection_handle));
@@ -268,7 +275,7 @@ TEST_P(ActivitiesWithConnectionFailTest, ActivitiesWithConnectionFail) {
     EXPECT_FALSE(BluetoothActivities::Get().IsConnected(connect_handle));
     EXPECT_EQ(BluetoothActivities::Get().GetConnectionHandleCount(), 0);
 
-    BluetoothActivities::Get().OnMonitorPacketCallback(MonitorMode::kMonitor, packet);
+    DispatchPacket(packet);
     EXPECT_FALSE(BluetoothActivities::Get().HasConnectedDevice());
     EXPECT_FALSE(BluetoothActivities::Get().IsConnected(connect_handle));
     EXPECT_EQ(BluetoothActivities::Get().GetConnectionHandleCount(), 0);
@@ -286,43 +293,34 @@ INSTANTIATE_TEST_SUITE_P(
                               device_1.connection_handle)));
 
 TEST_F(BluetoothActivitiesTest, RegisterConnectionCountChangedCallback) {
-    set_com_android_bluetooth_bluetooth_hal_flags_bt_activities_subscription(true);
-
     size_t callback_count_1 = 0;
     auto subscription_1 = BluetoothActivities::Get().RegisterConnectionCountChangedCallback(
             [&](size_t count) { callback_count_1 = count; });
 
     // Connect with device_1
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateClassicConnectionCompleteEvent(device_1, true));
+    DispatchPacket(CreateClassicConnectionCompleteEvent(device_1, true));
     EXPECT_EQ(callback_count_1, 1);
 
     // Connect with device_2
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateClassicConnectionCompleteEvent(device_2, true));
+    DispatchPacket(CreateClassicConnectionCompleteEvent(device_2, true));
     EXPECT_EQ(callback_count_1, 2);
 
     // Disconnect with device_1
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateDisconnectionCompleteEvent(device_1, true));
+    DispatchPacket(CreateDisconnectionCompleteEvent(device_1, true));
     EXPECT_EQ(callback_count_1, 1);
 
     // Disconnect with device_2
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateDisconnectionCompleteEvent(device_2, true));
+    DispatchPacket(CreateDisconnectionCompleteEvent(device_2, true));
     EXPECT_EQ(callback_count_1, 0);
 }
 
 TEST_F(BluetoothActivitiesTest, MultipleSubscriberRegisterConnectionCountChangedCallback) {
-    set_com_android_bluetooth_bluetooth_hal_flags_bt_activities_subscription(true);
-
     size_t callback_count_1 = 0, callback_count_2 = 0;
     auto subscription_1 = BluetoothActivities::Get().RegisterConnectionCountChangedCallback(
             [&](size_t count) { callback_count_1 = count; });
 
     // Connect with device_1
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateClassicConnectionCompleteEvent(device_1, true));
+    DispatchPacket(CreateClassicConnectionCompleteEvent(device_1, true));
     EXPECT_EQ(callback_count_1, 1);
     EXPECT_EQ(callback_count_2, 0);
 
@@ -331,54 +329,44 @@ TEST_F(BluetoothActivitiesTest, MultipleSubscriberRegisterConnectionCountChanged
             [&](size_t count) { callback_count_2 = count; });
 
     // Connect with device_2
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateClassicConnectionCompleteEvent(device_2, true));
+    DispatchPacket(CreateClassicConnectionCompleteEvent(device_2, true));
     EXPECT_EQ(callback_count_1, 2);
     EXPECT_EQ(callback_count_2, 2);
 
     // Disconnect with device_1
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateDisconnectionCompleteEvent(device_1, true));
+    DispatchPacket(CreateDisconnectionCompleteEvent(device_1, true));
     EXPECT_EQ(callback_count_1, 1);
     EXPECT_EQ(callback_count_2, 1);
 
     // Disconnect with device_2
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateDisconnectionCompleteEvent(device_2, true));
+    DispatchPacket(CreateDisconnectionCompleteEvent(device_2, true));
     EXPECT_EQ(callback_count_1, 0);
     EXPECT_EQ(callback_count_2, 0);
 }
 
 TEST_F(BluetoothActivitiesTest, AutomaticallyUnregisterConnectionCallbackSubscription) {
-    set_com_android_bluetooth_bluetooth_hal_flags_bt_activities_subscription(true);
-
     size_t callback_count_1 = 0;
     {
         auto subscription_1 = BluetoothActivities::Get().RegisterConnectionCountChangedCallback(
                 [&](size_t count) { callback_count_1 = count; });
 
         // Connect with device_1
-        BluetoothActivities::Get().OnMonitorPacketCallback(
-                MonitorMode::kMonitor, CreateClassicConnectionCompleteEvent(device_1, true));
+        DispatchPacket(CreateClassicConnectionCompleteEvent(device_1, true));
         EXPECT_EQ(callback_count_1, 1);
     }
 
     // Connect with device_2, subscription_1 should be unregistered
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateClassicConnectionCompleteEvent(device_2, true));
+    DispatchPacket(CreateClassicConnectionCompleteEvent(device_2, true));
     EXPECT_EQ(callback_count_1, 1);
 }
 
 TEST_F(BluetoothActivitiesTest, ConnectionCallbackCountChangedCallbackOnBluetoothChipClosed) {
-    set_com_android_bluetooth_bluetooth_hal_flags_bt_activities_subscription(true);
-
     size_t callback_count_1 = 0;
     auto subscription_1 = BluetoothActivities::Get().RegisterConnectionCountChangedCallback(
             [&](size_t count) { callback_count_1 = count; });
 
     // Connect with device_1
-    BluetoothActivities::Get().OnMonitorPacketCallback(
-            MonitorMode::kMonitor, CreateClassicConnectionCompleteEvent(device_1, true));
+    DispatchPacket(CreateClassicConnectionCompleteEvent(device_1, true));
     EXPECT_EQ(callback_count_1, 1);
     EXPECT_TRUE(BluetoothActivities::Get().HasConnectedDevice());
 

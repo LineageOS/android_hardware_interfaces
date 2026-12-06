@@ -19,9 +19,12 @@
 #include <BroadcastRadio.h>
 #include <VirtualRadio.h>
 #include <broadcastradio-utils-aidl/Utils.h>
+#include <broadcastradio-utils-aidl/UtilsV2.h>
+#include <resources.h>
 
 #include <android-base/logging.h>
 #include <gtest/gtest.h>
+#include <future>
 
 namespace aidl::android::hardware::broadcastradio {
 
@@ -226,6 +229,112 @@ TEST_F(DefaultBroadcastRadioHalTest, GetImage) {
     ASSERT_TRUE(img.empty());
 }
 
+TEST_F(DefaultBroadcastRadioHalTest, UpdateAndGetImage) {
+    // hex data for a tiny 1x1 image or just some arbitrary bytes
+    const char* args[] = {"--updateImage", "123", "deadbeef"};
+    binder_status_t dumpResult = mBroadcastRadioHal->dump(-1, args, 3);
+    ASSERT_EQ(dumpResult, STATUS_OK);
+
+    vector<uint8_t> img;
+    auto halResult = mBroadcastRadioHal->getImage(123, &img);
+
+    ASSERT_TRUE(halResult.isOk());
+    ASSERT_FALSE(img.empty());
+    std::vector<uint8_t> expected = {0xde, 0xad, 0xbe, 0xef};
+    EXPECT_EQ(img, expected);
+}
+
+TEST_F(DefaultBroadcastRadioHalTest, UpdateImageInvalidArguments) {
+    const char* argsInvalidNum[] = {"--updateImage", "123"};
+    binder_status_t dumpResult = mBroadcastRadioHal->dump(-1, argsInvalidNum, 2);
+    ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
+
+    const char* argsInvalidId[] = {"--updateImage", "not_an_int", "deadbeef"};
+    dumpResult = mBroadcastRadioHal->dump(-1, argsInvalidId, 3);
+    ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
+
+    const char* argsInvalidHex[] = {"--updateImage", "123", "deadbee"};
+    dumpResult = mBroadcastRadioHal->dump(-1, argsInvalidHex, 3);
+    ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
+
+    const char* argsInvalidHexChars[] = {"--updateImage", "123", "deadbeez"};
+    dumpResult = mBroadcastRadioHal->dump(-1, argsInvalidHexChars, 3);
+    ASSERT_EQ(dumpResult, STATUS_BAD_VALUE);
+}
+
+TEST_F(DefaultBroadcastRadioHalTest, UpdateMetadataAndNotify) {
+    auto halResult = mBroadcastRadioHal->setTunerCallback(mTunerCallback);
+    ASSERT_TRUE(halResult.isOk());
+
+    halResult = mBroadcastRadioHal->tune(kFmSel1);
+    ASSERT_TRUE(halResult.isOk());
+    verifyUpdatedProgramInfo(kFmSel1);
+
+    mTunerCallback->reset();
+
+    const char* args[] = {"--updateMetadata", "94900", "songTitle", "NewTitle"};
+    binder_status_t dumpResult = mBroadcastRadioHal->dump(-1, args, 4);
+    ASSERT_EQ(dumpResult, STATUS_OK);
+
+    ASSERT_TRUE(mTunerCallback->waitOnCurrentProgramInfoChangedCallback());
+    ProgramInfo infoCb = mTunerCallback->getCurrentProgramInfo();
+    EXPECT_EQ(infoCb.selector, kFmSel1);
+
+    bool foundTitle = false;
+    for (const auto& metadata : infoCb.metadata) {
+        if (metadata.getTag() == Metadata::songTitle) {
+            EXPECT_EQ(metadata.get<Metadata::songTitle>(), "NewTitle");
+            foundTitle = true;
+        }
+    }
+    EXPECT_TRUE(foundTitle);
+}
+
+TEST_F(DefaultBroadcastRadioHalTest, AddRemoveStationAndNotify) {
+    auto halResult = mBroadcastRadioHal->setTunerCallback(mTunerCallback);
+    ASSERT_TRUE(halResult.isOk());
+
+    ProgramFilter filter = {};
+    halResult = mBroadcastRadioHal->startProgramListUpdates(filter);
+    ASSERT_TRUE(halResult.isOk());
+    ASSERT_TRUE(mTunerCallback->waitProgramReady());
+
+    mTunerCallback->reset();
+
+    const char* addArgs[] = {"--addStation", "105500", "NewStation", "NewArtist", "NewSong"};
+    binder_status_t dumpResult = mBroadcastRadioHal->dump(-1, addArgs, 5);
+    ASSERT_EQ(dumpResult, STATUS_OK);
+
+    ASSERT_TRUE(mTunerCallback->waitProgramReady());
+    auto programList = mTunerCallback->getProgramList();
+    ProgramSelector newSel = utils::makeSelectorAmfm(105500);
+    bool found = false;
+    for (const auto& info : programList) {
+        if (info.selector == newSel) {
+            found = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(found);
+
+    mTunerCallback->reset();
+
+    const char* removeArgs[] = {"--removeStation", "105500"};
+    dumpResult = mBroadcastRadioHal->dump(-1, removeArgs, 2);
+    ASSERT_EQ(dumpResult, STATUS_OK);
+
+    ASSERT_TRUE(mTunerCallback->waitProgramReady());
+    programList = mTunerCallback->getProgramList();
+    found = false;
+    for (const auto& info : programList) {
+        if (info.selector == newSel) {
+            found = true;
+            break;
+        }
+    }
+    EXPECT_FALSE(found);
+}
+
 TEST_F(DefaultBroadcastRadioHalTest, GetProperties) {
     vector<VirtualProgram> mockPrograms = getAmFmMockTestRadio().getProgramList();
     Properties prop;
@@ -283,6 +392,27 @@ TEST_F(DefaultBroadcastRadioHalTest, TuneWithHdSelectorInProgramList) {
 
     ASSERT_TRUE(halResult.isOk());
     verifyUpdatedProgramInfo(kFmHdFreq1Sel2);
+}
+
+TEST_F(DefaultBroadcastRadioHalTest, HdRadioMetadata) {
+    ASSERT_TRUE(mBroadcastRadioHal->setTunerCallback(mTunerCallback).isOk());
+    mTunerCallback->reset();
+
+    auto halResult = mBroadcastRadioHal->tune(kFmHdFreq1Sel1);
+
+    ASSERT_TRUE(halResult.isOk());
+    ASSERT_TRUE(mTunerCallback->waitOnCurrentProgramInfoChangedCallback());
+    ProgramInfo info = mTunerCallback->getCurrentProgramInfo();
+
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::songAlbum).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::genre).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::hdStationNameShort).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::hdStationNameLong).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::commentShortDescription).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::commentActualText).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::commercial).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::ufids).has_value());
+    EXPECT_TRUE(utils::getMetadataStringV2(info, Metadata::hdSubChannelsAvailable).has_value());
 }
 
 TEST_F(DefaultBroadcastRadioHalTest, TuneWitFrequencyOfHdProgramInProgramList) {
@@ -532,6 +662,58 @@ TEST_F(DefaultBroadcastRadioHalTest, StartProgramListUpdatesWhenHdIsDisabled) {
         EXPECT_FALSE(utils::hasId(it->selector, IdentifierType::HD_STATION_ID_EXT));
         EXPECT_EQ(utils::getBand(utils::getAmFmFrequency(it->selector)), utils::FrequencyBand::FM);
     }
+}
+
+class DeadlockCallback final : public BnTunerCallback {
+  public:
+    explicit DeadlockCallback(std::shared_ptr<BroadcastRadio> hal) : mHal(hal) {}
+    ScopedAStatus onTuneFailed([[maybe_unused]] Result result,
+                               [[maybe_unused]] const ProgramSelector& selector) override {
+        LOG(INFO) << "DeadlockCallback::onTuneFailed: calling mHal->cancel() synchronously!";
+        // This will try to lock mMutex recursively on the same thread, causing a deadlock!
+        auto status = mHal->cancel();
+        LOG(INFO) << "DeadlockCallback::onTuneFailed: mHal->cancel() returned status: "
+                  << status.getMessage();
+        return ScopedAStatus::ok();
+    }
+    ScopedAStatus onCurrentProgramInfoChanged(const ProgramInfo&) override {
+        return ScopedAStatus::ok();
+    }
+    ScopedAStatus onProgramListUpdated(const ProgramListChunk&) override {
+        return ScopedAStatus::ok();
+    }
+    ScopedAStatus onParametersUpdated(const std::vector<VendorKeyValue>&) override {
+        return ScopedAStatus::ok();
+    }
+    ScopedAStatus onAntennaStateChange(bool) override { return ScopedAStatus::ok(); }
+    ScopedAStatus onConfigFlagUpdated(ConfigFlag, bool) override { return ScopedAStatus::ok(); }
+
+  private:
+    std::shared_ptr<BroadcastRadio> mHal;
+};
+
+TEST_F(DefaultBroadcastRadioHalTest, TriggerDeadlockTest) {
+    auto deadlockCallback = ndk::SharedRefBase::make<DeadlockCallback>(mBroadcastRadioHal);
+    ASSERT_TRUE(mBroadcastRadioHal->setTunerCallback(deadlockCallback).isOk());
+
+    // 1. Start a tune operation (schedules task1 on the worker thread)
+    ASSERT_TRUE(mBroadcastRadioHal->tune(kFmSel1).isOk());
+
+    // 2. Start the second tune asynchronously on a separate thread
+    LOG(INFO) << "Triggering second tune to trigger deadlock...";
+    auto future =
+            std::async(std::launch::async, [this]() { return mBroadcastRadioHal->tune(kFmSel2); });
+
+    // 3. Wait for the operation to complete, with a 2-second timeout
+    auto status = future.wait_for(std::chrono::seconds(2));
+
+    // 4. Assert that it completed (if it deadlocked, it would timeout)
+    ASSERT_EQ(status, std::future_status::ready)
+            << "Test deadlocked! tune(kFmSel2) did not complete within the 2-second timeout.";
+
+    // 5. Verify the return status of the second tune
+    auto res = future.get();
+    EXPECT_TRUE(res.isOk());
 }
 
 }  // namespace aidl::android::hardware::broadcastradio

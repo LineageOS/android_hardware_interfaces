@@ -23,18 +23,23 @@ namespace aidl::android::hardware::bluetooth::audio {
 
 class LeAudioSwOffloadCallbacks : public swoff::LeAudioCallbacks {
   public:
-    LeAudioSwOffloadCallbacks();
+    LeAudioSwOffloadCallbacks(swoff::SwoffDirection direction);
     void start() override;
     void stop() override;
+
+  private:
+    swoff::SwoffDirection direction_;
 };
 
 class LeAudioSwOffloadInstance {
   public:
-    static std::shared_ptr<LeAudioSwOffloadCallbacks> sw_offload_cbacks_;
-    static std::shared_ptr<swoff::LeAudioStream> sw_offload_streams_;
-    static std::atomic<bool> is_using_swoffload_;
-    static std::atomic<bool> is_swoff_stream_running_;
-    static void releaseSwOffload();
+    static std::shared_ptr<swoff::LeAudioStream> sw_offload_tx_streams_;
+    static std::shared_ptr<swoff::LeAudioStream> sw_offload_rx_streams_;
+    static std::atomic<bool> is_using_tx_swoffload_;
+    static std::atomic<bool> is_using_rx_swoffload_;
+    static std::atomic<bool> is_tx_swoff_stream_running_;
+    static std::atomic<bool> is_rx_swoff_stream_running_;
+    static void releaseSwOffload(SessionType session_type);
 };
 
 class A2dpSwOffloadCallbacks : public swoff::a2dp::A2dpAudio::Callbacks {

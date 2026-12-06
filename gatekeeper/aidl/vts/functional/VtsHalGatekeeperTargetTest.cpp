@@ -137,53 +137,53 @@ class GatekeeperAidlTest : public ::testing::TestWithParam<std::string> {
     void verifyPasswordSucceeds(const std::vector<uint8_t>& password,
                                 const std::vector<uint8_t>& passwordHandle, uint64_t challenge,
                                 int64_t expectedSid, GatekeeperVerifyResponse& verifyRsp) {
-        verifyPassword(password, passwordHandle, challenge, verifyRsp, expectedSid,
-                       /* expectSuccess= */ true);
-    }
-
-    void verifyPasswordFails(const std::vector<uint8_t>& password,
-                             const std::vector<uint8_t>& passwordHandle, uint64_t challenge) {
-        GatekeeperVerifyResponse verifyRsp;
-        verifyPassword(password, passwordHandle, challenge, verifyRsp,
-                       /* expectedSid= */ 0,
-                       /* expectSuccess= */ false);
-    }
-
-    void verifyPassword(const std::vector<uint8_t>& password,
-                        const std::vector<uint8_t>& passwordHandle, uint64_t challenge,
-                        GatekeeperVerifyResponse& verifyRsp, int64_t expectedSid,
-                        bool expectSuccess) {
-        // Assemble the arguments into the verify request.
         GatekeeperRequest verifyReq;
         verifyReq.newPwd = password;
         verifyReq.curPwdHandle = passwordHandle;
         verifyReq.challenge = challenge;
 
         Status ret = doVerify(verifyReq, verifyRsp);
-        if (expectSuccess) {
-            EXPECT_TRUE(ret.isOk());
-            EXPECT_GE(verifyRsp.statusCode, IGatekeeper::STATUS_OK);
-            EXPECT_LE(verifyRsp.statusCode, IGatekeeper::STATUS_REENROLL);
 
-            verifyAuthToken(verifyRsp);
-            EXPECT_EQ(challenge, verifyRsp.hardwareAuthToken.challenge);
-            EXPECT_EQ(expectedSid, verifyRsp.hardwareAuthToken.userId);
-        } else {
-            EXPECT_EQ(IGatekeeper::ERROR_GENERAL_FAILURE, getReturnStatusCode(ret));
-        }
+        EXPECT_TRUE(ret.isOk());
+        // Check that the inner status code is an OK variant (not an ERROR_RETRY_TIMEOUT internal
+        // status code that indicates back-off is required).
+        EXPECT_TRUE(verifyRsp.statusCode == IGatekeeper::STATUS_OK ||
+                    verifyRsp.statusCode == IGatekeeper::STATUS_REENROLL)
+                << "got " << verifyRsp.statusCode;
+
+        verifyAuthToken(verifyRsp);
+        EXPECT_EQ(challenge, verifyRsp.hardwareAuthToken.challenge);
+        EXPECT_EQ(expectedSid, verifyRsp.hardwareAuthToken.userId);
+    }
+
+    void verifyPasswordFails(const std::vector<uint8_t>& password,
+                             const std::vector<uint8_t>& passwordHandle, uint64_t challenge) {
+        GatekeeperRequest verifyReq;
+        verifyReq.newPwd = password;
+        verifyReq.curPwdHandle = passwordHandle;
+        verifyReq.challenge = challenge;
+
+        GatekeeperVerifyResponse verifyRsp;
+        Status ret = doVerify(verifyReq, verifyRsp);
+
+        // Check for an immediate failure code (not an ERROR_RETRY_TIMEOUT internal status code that
+        // would indicate password-not-checked rather than password-wrong).
+        EXPECT_EQ(IGatekeeper::ERROR_GENERAL_FAILURE, getReturnStatusCode(ret));
     }
 
     int32_t getReturnStatusCode(const Status& result) {
-        if (!result.isOk()) {
+        if (result.isOk()) {
+            return IGatekeeper::STATUS_OK;
+        } else {
             if (result.getExceptionCode() == EX_SERVICE_SPECIFIC) {
                 return result.getServiceSpecificError();
             }
             return IGatekeeper::ERROR_GENERAL_FAILURE;
         }
-        return IGatekeeper::STATUS_OK;
     }
 
-    // Check that a verification attempt fails, and return any retry interval in milliseconds.
+    // Check that a verification attempt either fails or isn't attempted due to back-off, and return
+    // any retry interval in milliseconds.
     int32_t verifyPasswordFailDelay(const std::vector<uint8_t>& password,
                                     const std::vector<uint8_t>& passwordHandle,
                                     uint64_t challenge) {

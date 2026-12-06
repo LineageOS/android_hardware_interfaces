@@ -104,7 +104,7 @@ ndk::ScopedAStatus InvalidDevice::getSupportedExtensions(std::vector<Extension>*
 
 ndk::ScopedAStatus InvalidDevice::getSupportedOperations(const Model& model,
                                                          std::vector<bool>* supportedOperations) {
-    if (const auto result = utils::validate(model); !result.ok()) {
+    if (const auto result = utils::validate(model); !result.has_value()) {
         return toAStatus(ErrorStatus::INVALID_ARGUMENT, result.error());
     }
     *supportedOperations = std::vector<bool>(model.main.operations.size(), false);
@@ -130,15 +130,15 @@ ndk::ScopedAStatus InvalidDevice::prepareModel(
         return toAStatus(ErrorStatus::INVALID_ARGUMENT,
                          "invalid callback passed to InvalidDevice::prepareModel");
     }
-    if (const auto result = utils::validate(model); !result.ok()) {
+    if (const auto result = utils::validate(model); !result.has_value()) {
         callback->notify(ErrorStatus::INVALID_ARGUMENT, nullptr);
         return toAStatus(ErrorStatus::INVALID_ARGUMENT, result.error());
     }
-    if (const auto result = utils::validate(preference); !result.ok()) {
+    if (const auto result = utils::validate(preference); !result.has_value()) {
         callback->notify(ErrorStatus::INVALID_ARGUMENT, nullptr);
         return toAStatus(ErrorStatus::INVALID_ARGUMENT, result.error());
     }
-    if (const auto result = utils::validate(priority); !result.ok()) {
+    if (const auto result = utils::validate(priority); !result.has_value()) {
         callback->notify(ErrorStatus::INVALID_ARGUMENT, nullptr);
         return toAStatus(ErrorStatus::INVALID_ARGUMENT, result.error());
     }

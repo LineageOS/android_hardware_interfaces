@@ -19,6 +19,8 @@
 #include <aidl/android/hardware/bluetooth/audio/CodecCapabilities.h>
 #include <aidl/android/hardware/bluetooth/audio/CodecConfiguration.h>
 #include <aidl/android/hardware/bluetooth/audio/CodecInfo.h>
+#include <aidl/android/hardware/bluetooth/audio/CodecSpecificCapabilitiesLtv.h>
+#include <aidl/android/hardware/bluetooth/audio/CodecSpecificConfigurationLtv.h>
 #include <aidl/android/hardware/bluetooth/audio/IBluetoothAudioProvider.h>
 #include <aidl/android/hardware/bluetooth/audio/LeAudioCodecCapabilitiesSetting.h>
 #include <aidl/android/hardware/bluetooth/audio/LeAudioConfiguration.h>
@@ -27,6 +29,8 @@
 #include <aidl/android/hardware/bluetooth/audio/PcmConfiguration.h>
 #include <aidl/android/hardware/bluetooth/audio/SessionType.h>
 
+#include <map>
+#include <optional>
 #include <vector>
 
 namespace aidl {
@@ -36,6 +40,13 @@ namespace bluetooth {
 namespace audio {
 
 using LeAudioAseConfigurationSetting = IBluetoothAudioProvider::LeAudioAseConfigurationSetting;
+
+struct GoogleOpusCapabilities {
+    uint16_t supportedSamplingFrequencies = 0;
+    uint8_t supportedChannelCounts = 0;
+    uint16_t minOctets = 0;
+    uint16_t maxOctets = 0;
+};
 
 class BluetoothAudioCodecs {
   public:
@@ -53,6 +64,16 @@ class BluetoothAudioCodecs {
 
     static std::vector<std::pair<std::string, LeAudioAseConfigurationSetting>>
     GetLeAudioAseConfigurationSettings();
+
+    static bool ParseOpusCapabilities(const std::vector<uint8_t>& rawCapabilities,
+                                      GoogleOpusCapabilities& outCapabilities);
+    static bool ValidateGoogleOpusCapabilities(
+            const std::vector<CodecSpecificConfigurationLtv>& codec_cfg,
+            const std::optional<std::vector<uint8_t>>& vendor_capabilities);
+
+    static const std::map<CodecSpecificConfigurationLtv::SamplingFrequency, uint32_t>
+            freq_to_support_bitmask_map;
+
 
   private:
     template <typename T>

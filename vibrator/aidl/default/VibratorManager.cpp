@@ -33,6 +33,7 @@ using ::aidl::android::media::audio::common::AudioConfigBase;
 using ::aidl::android::media::audio::common::AudioFormatDescription;
 using ::aidl::android::media::audio::common::AudioFormatType;
 using ::aidl::android::media::audio::common::PcmType;
+using ::aidl::android::hardware::vibrator::VibrationUsage;
 
 namespace aidl {
 namespace android {
@@ -94,6 +95,9 @@ ndk::ScopedAStatus VibratorManager::getCapabilities(int32_t* _aidl_return) {
         if (version >= 4) {
             mCapabilities |= IVibratorManager::CAP_HAPTIC_GENERATOR;
         }
+        if (version >= 5) {
+            mCapabilities |= IVibratorManager::CAP_CONTEXT_AWARE_VIBRATION;
+        }
     }
 
     *_aidl_return = mCapabilities;
@@ -154,6 +158,46 @@ ndk::ScopedAStatus VibratorManager::cancelSynced() {
     LOG(VERBOSE) << "Vibrator Manager cancel synced";
     std::lock_guard lock(mMutex);
     mIsPreparing = false;
+    return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus VibratorManager::setVibrationMetadata(
+        const std::vector<VibrationMetadata>& metadata) {
+    LOG(VERBOSE) << "Vibrator Manager set vibration metadata";
+
+    if (metadata.empty()) {
+        LOG(ERROR) << "Metadata list is empty";
+        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+    }
+
+    std::vector<int32_t> supportedIds;
+    getVibratorIds(&supportedIds);
+    uint32_t validVibratorsMask = 0;
+    for (int32_t id : supportedIds) {
+        if (id >= 0 && id < 32) {
+            validVibratorsMask |= (1 << id);
+        }
+    }
+
+    for (const auto& entry : metadata) {
+        if (entry.vibratorMask != 0 && (entry.vibratorMask & ~validVibratorsMask) != 0) {
+            LOG(ERROR) << "Invalid vibratorMask in metadata: " << entry.vibratorMask;
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+
+        bool isValidUsage = false;
+        for (auto usage : ndk::enum_range<VibrationUsage>()) {
+            if (entry.usage == usage) {
+                isValidUsage = true;
+                break;
+            }
+        }
+        if (!isValidUsage) {
+            LOG(ERROR) << "Invalid usage in metadata";
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+    }
+
     return ndk::ScopedAStatus::ok();
 }
 

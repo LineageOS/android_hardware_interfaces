@@ -136,7 +136,7 @@ DeathHandler::~DeathHandler() {
                 AIBinder_unlinkToDeath(kObject->asBinder().get(), kDeathRecipient.get(),
                                        reinterpret_cast<void*>(kDeathMonitor->getCookieKey())));
         const auto maybeSuccess = handleTransportError(ret);
-        if (!maybeSuccess.ok()) {
+        if (!maybeSuccess.has_value()) {
             LOG(ERROR) << maybeSuccess.error().message;
         }
     }

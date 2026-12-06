@@ -1,0 +1,81 @@
+//
+// Copyright (C) 2021 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package {
+    default_applicable_licenses: ["hardware_interfaces_license"],
+}
+
+rust_binary {
+    name: "android.hardware.nfc-service",
+    relative_install_path: "hw",
+    vendor: true,
+    prefer_rlib: true,
+    rustlibs: [
+        "android.hardware.nfc-V2-rust",
+        "libandroid_logger",
+        "libanyhow",
+        "libbinder_rs",
+        "libbinder_tokio_rs",
+        "libbytes",
+        "libclap",
+        "liblibc",
+        "liblog_rust",
+        "libnix",
+        "libpdl_runtime",
+        "libthiserror",
+        "libtokio",
+    ],
+    proc_macros: [
+        "libasync_trait",
+    ],
+    features: ["rt"],
+    srcs: [
+        "src/main.rs",
+        // src/main.rs must come first but bpfmt breaks this order without this comment.
+        ":casimir_nci_packets_rust_gen",
+    ],
+}
+
+prebuilt_etc {
+    name: "nfc-service.rc",
+    src: "nfc-service.rc",
+    installable: false,
+}
+
+prebuilt_etc {
+    name: "nfc-service.xml",
+    src: "nfc-service.xml",
+    sub_dir: "vintf",
+    installable: false,
+}
+
+apex {
+    name: "com.android.hardware.nfc",
+    manifest: "manifest.json",
+    file_contexts: "file_contexts",
+    key: "com.android.hardware.key",
+    certificate: ":com.android.hardware.certificate",
+    updatable: false,
+    vendor: true,
+
+    binaries: ["android.hardware.nfc-service"],
+    prebuilts: [
+        "android.hardware.nfc.hce.prebuilt.xml", // permission
+        "android.hardware.nfc.prebuilt.xml", // permission
+        "libnfc-hal.conf-default", // conf
+        "nfc-service.rc", // init_rc
+        "nfc-service.xml", // vintf_fragments
+    ],
+}

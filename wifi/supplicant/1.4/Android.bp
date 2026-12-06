@@ -40,5 +40,6 @@ hidl_interface {
     visibility: [
         "//packages/modules/Wifi:__subpackages__",
         "//system/tools/hidl/build",
+        "//vendor:__subpackages__",
     ],
 }

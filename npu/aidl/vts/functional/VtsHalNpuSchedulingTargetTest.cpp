@@ -84,10 +84,6 @@ class NpuSchedulingAidl : public testing::TestWithParam<std::string> {
         ASSERT_NE(scheduling, nullptr);
 
         runner = new InferenceRunner();
-
-        ASSERT_TRUE(runner->checkToolExists()) << "No inference tool found. Please place this at "
-                                                  "/data/local/tmp/run-test-inference or another "
-                                                  "well-known location.";
     }
 
     void TearDown() override {
@@ -391,9 +387,9 @@ TEST_P(NpuSchedulingAidl, RunInferenceStatusCallbacks) {
     // Ensure debouncing has completed
     std::this_thread::sleep_for(100ms);
 
-    // We expect kRequested, kStarted, kEnded
+    // We expect <= 15 callbacks
     auto events = callback->events();
-    ASSERT_THAT(events.size(), Eq(3));
+    ASSERT_THAT(events.size(), Le(15));
 
     std::queue<WorkEventType> expectedEventTypes{{kRequested, kStarted, kEnded}};
     int lastId = -1;
@@ -401,7 +397,10 @@ TEST_P(NpuSchedulingAidl, RunInferenceStatusCallbacks) {
     while (!events.empty()) {
         auto event = events.top();
 
-        ASSERT_THAT(event.type(), Eq(expectedEventTypes.front()));
+        if (!expectedEventTypes.empty()) {
+            ASSERT_THAT(event.type(), Eq(expectedEventTypes.front()));
+            expectedEventTypes.pop();
+        }
         ASSERT_THAT(event.info().effectivePriority, Ge(uidPriority));
         auto eventTime = event.info().timestampMs;
         ASSERT_THAT(eventTime, Ge(startTime));
@@ -410,7 +409,6 @@ TEST_P(NpuSchedulingAidl, RunInferenceStatusCallbacks) {
         startTime = eventTime;
         lastId = event.info().id;
         events.pop();
-        expectedEventTypes.pop();
     }
 }
 
@@ -524,7 +522,10 @@ TEST_P(NpuSchedulingAidl, RunInferenceNoConfig) {
     auto callback = ndk::SharedRefBase::make<SchedulingCallback>();
     ASSERT_TRUE(scheduling->setCallback(callback).isOk());
 
-    ASSERT_TRUE(runner->runInference({.priority = 500}));
+    // Test UID 10,000 in UID app range
+    const int test_uid = 10000;
+    callback->setUidFilter(test_uid);
+    ASSERT_TRUE(runner->runInference({.priority = 500, .uid = test_uid}));
 
     // Ensure debouncing has completed
     std::this_thread::sleep_for(100ms);

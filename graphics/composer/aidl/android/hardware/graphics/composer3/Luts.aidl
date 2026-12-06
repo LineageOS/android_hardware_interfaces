@@ -40,18 +40,21 @@ parcelable Luts {
      * For data precision, 32-bit float is used to specify a Lut by both the HWC and
      * the platform.
      *
-     * For 1D LUTs:
-     * -   Values should also be normalized for fixed-point pixel formats.
-     * -   Floating-point pixel formats and extended-range buffers are currently unsupported.
+     * LUTs define a function operating on the range [0, 1] and outputting
+     * values on the range [0, 1].
+     *
+     * All 1D LUTs are gain LUTs. That is, output = LUT[input] * input.
+     * All 3D LUTs are color LUTs. That is, output = LUT[input.r][input.g][input.b].
      *
      * For 3D LUT buffers:
      * -   Values must be normalized to the range [0.0, 1.0], inclusive. 1.0 is the maximum panel luminance.
-     * -   If N is the size of each dimension, the data is arranged in RGB order:
+     * -   If N is the size of each dimension, the data is swizzled in RGB order:
      *     R(0, 0, 0), R(0, 0, 1), ..., R(0, 0, N - 1),
      *     R(0, 1, 0), ..., R(0, 1, N - 1), ..., R(0, N - 1, N - 1),
      *     R(1, 0, 0), ..., R(1, 0, N - 1), ..., R(1, N - 1, N - 1), ..., R(N - 1, N - 1, N - 1),
      *     G(0, 0, 0), ..., G(N - 1, N - 1, N - 1),
      *     B(0, 0, 0), ..., B(N - 1, N - 1, N - 1)
+     * -   Note that the first N elements for each channel are interpolating along the *blue* channel.
      * -   When a GPU shader samples 3D Lut data, it's accessed in a flat, one-dimensional arrangement.
      *     Assuming that we have a 3D array ORIGINAL[N][N][N],
      *     then ORIGINAL[x][y][z] is mapped to FLAT[z + N * (y + N * x)].

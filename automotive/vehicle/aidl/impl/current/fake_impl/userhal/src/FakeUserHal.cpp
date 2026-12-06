@@ -65,7 +65,7 @@ VhalResult<SwitchUserMessageType> getSwitchUserMessageType(const VehiclePropValu
                << "missing switch user message type on property: " << value.toString();
     }
     auto result = user_hal_helper::verifyAndCast<SwitchUserMessageType>(value.value.int32Values[1]);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return StatusError(StatusCode::INVALID_ARG) << result.error().message();
     }
     return result.value();
@@ -135,7 +135,7 @@ FakeUserHal::ValueResultType FakeUserHal::onGetUserIdentificationAssociation(
           mSetUserIdentificationAssociationResponseFromCmd->toString().c_str());
     auto newValue = mValuePool->obtain(*mSetUserIdentificationAssociationResponseFromCmd);
     auto requestId = getRequestId(value);
-    if (requestId.ok()) {
+    if (requestId.has_value()) {
         // Must use the same requestId
         newValue->value.int32Values[0] = *requestId;
     } else {
@@ -150,7 +150,7 @@ FakeUserHal::ValueResultType FakeUserHal::onSetInitialUserInfoResponse(
     std::scoped_lock<std::mutex> lockGuard(mLock);
 
     auto requestId = getRequestId(value);
-    if (!requestId.ok()) {
+    if (!requestId.has_value()) {
         ALOGE("Failed to get requestId on set(INITIAL_USER_INFO): %s",
               requestId.error().message().c_str());
         return requestId.error();
@@ -184,14 +184,14 @@ FakeUserHal::ValueResultType FakeUserHal::onSetSwitchUserResponse(const VehicleP
     std::scoped_lock<std::mutex> lockGuard(mLock);
 
     auto requestId = getRequestId(value);
-    if (!requestId.ok()) {
+    if (!requestId.has_value()) {
         ALOGE("Failed to get requestId on set(SWITCH_USER): %s",
               requestId.error().message().c_str());
         return requestId.error();
     }
 
     auto messageType = getSwitchUserMessageType(value);
-    if (!messageType.ok()) {
+    if (!messageType.has_value()) {
         ALOGE("Failed to get messageType on set(SWITCH_USER): %s",
               messageType.error().message().c_str());
         return messageType.error();
@@ -239,7 +239,7 @@ FakeUserHal::ValueResultType FakeUserHal::onSetCreateUserResponse(const VehicleP
     std::scoped_lock<std::mutex> lockGuard(mLock);
 
     auto requestId = getRequestId(value);
-    if (!requestId.ok()) {
+    if (!requestId.has_value()) {
         ALOGE("Failed to get requestId on set(CREATE_USER): %s",
               requestId.error().message().c_str());
         return requestId.error();
@@ -273,7 +273,7 @@ FakeUserHal::ValueResultType FakeUserHal::onSetUserIdentificationAssociation(
     std::scoped_lock<std::mutex> lockGuard(mLock);
 
     auto requestId = getRequestId(value);
-    if (!requestId.ok()) {
+    if (!requestId.has_value()) {
         ALOGE("Failed to get requestId on set(USER_IDENTIFICATION_ASSOCIATION): %s",
               requestId.error().message().c_str());
         return requestId.error();

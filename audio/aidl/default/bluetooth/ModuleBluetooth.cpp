@@ -17,6 +17,8 @@
 #define LOG_TAG "AHAL_ModuleBluetooth"
 
 #include <Log.h>
+#include <android-base/properties.h>
+#include <android_media_audio.h>
 
 #include "BluetoothAudioSession.h"
 #include "core-impl/DevicePortProxy.h"
@@ -33,7 +35,10 @@ extern "C" binder_status_t createIBluetoothAudioProviderFactory();
 namespace aidl::android::hardware::audio::core {
 
 ModuleBluetooth::ModuleBluetooth(std::unique_ptr<Module::Configuration>&& config)
-    : ModuleBluetoothBase(std::move(config)) {
+    : ModuleBluetoothBase(
+              std::move(config),
+              ::android::base::GetBoolProperty("bluetooth.sco.managed_by_audio", false) &&
+                      ::android::media::audio::sco_managed_by_audio()) {
     // TODO(b/312265159) bluetooth audio should be in its own process
     // Remove this and the shared_libs when that happens
     binder_status_t status = createIBluetoothAudioProviderFactory();

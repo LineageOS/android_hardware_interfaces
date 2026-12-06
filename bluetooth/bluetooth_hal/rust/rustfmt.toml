@@ -1,0 +1,4 @@
+edition = "2024"
+use_small_heuristics = "Max"
+newline_style = "Unix"
+imports_granularity = "Module"

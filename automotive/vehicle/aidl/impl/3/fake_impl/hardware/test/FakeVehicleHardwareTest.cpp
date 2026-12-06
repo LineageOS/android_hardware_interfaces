@@ -2739,6 +2739,18 @@ TEST_F(FakeVehicleHardwareTest, testDumpInjectEvent) {
     ASSERT_EQ(event.value.int32Values, std::vector<int32_t>({1234}));
 }
 
+TEST_F(FakeVehicleHardwareTest, testObd2FreezeFrame_MaxCapacityEviction) {
+    std::string propIdStr = std::to_string(OBD2_FREEZE_FRAME);
+    for (int i = 0; i < 60; i++) {
+        int64_t timestamp = 1000 + i;
+        getHardware()->dump({"--inject-event", propIdStr, "-t", std::to_string(timestamp)});
+    }
+
+    auto result = getValue(VehiclePropValue{.prop = OBD2_FREEZE_FRAME_INFO});
+    ASSERT_TRUE(result.ok());
+    EXPECT_LE(result.value().value.int64Values.size(), 50u);
+}
+
 TEST_F(FakeVehicleHardwareTest, testDumpInvalidOptions) {
     std::vector<std::string> options;
     options.push_back("--invalid");
@@ -3424,6 +3436,41 @@ TEST_F(FakeVehicleHardwareTest, testDebugGenFakeDataMotionInput) {
     ASSERT_EQ(1u, events[0].value.int64Values.size());
 }
 
+TEST_F(FakeVehicleHardwareTest, testDebugGenFakeDataMotionInputLarge) {
+    int32_t propHwMotionInput = toInt(VehicleProperty::HW_MOTION_INPUT);
+    std::vector<std::string> options = {
+            "--genfakedata",
+            "--motioninput",
+            "1",  // area
+            "2",  // display
+            "3",  // inputType
+            "4",  // action
+            "5"   // buttonState
+    };
+    for (int i = 0; i < 1000; ++i) {
+        options.push_back("--pointer");
+        options.push_back(std::to_string(i));  // pointerId
+        options.push_back("1");                // toolType
+        options.push_back("1.0");              // x
+        options.push_back("1.0");              // y
+        options.push_back("1.0");              // pressure
+        options.push_back("1.0");              // size
+    }
+
+    subscribe(propHwMotionInput, /*areaId*/ 1, /*sampleRateHz*/ 0);
+
+    DumpResult result = getHardware()->dump(options);
+
+    ASSERT_FALSE(result.callerShouldDumpState);
+    ASSERT_THAT(result.buffer, HasSubstr("successfully"));
+
+    auto events = getChangedProperties();
+    ASSERT_EQ(1u, events.size());
+    EXPECT_EQ(propHwMotionInput, events[0].prop);
+    ASSERT_EQ(2005u, events[0].value.int32Values.size());
+    ASSERT_EQ(4000u, events[0].value.floatValues.size());
+}
+
 TEST_F(FakeVehicleHardwareTest, testGetEchoReverseBytes) {
     ASSERT_EQ(setValue(VehiclePropValue{
                       .prop = toInt(TestVendorProperty::ECHO_REVERSE_BYTES),
@@ -3884,6 +3931,13 @@ TEST_F(FakeVehicleHardwareTest, testOverrideApPowerStateReqConfig) {
         ASSERT_EQ(config.configArray[0], 0x5);
         break;
     }
+}
+
+TEST_F(FakeVehicleHardwareTest, testSetObd2FreezeFrame_AccessDenied) {
+    VehiclePropValue obd2FreezeFrame = {.prop = OBD2_FREEZE_FRAME};
+    StatusCode status = setValue(obd2FreezeFrame);
+
+    ASSERT_EQ(status, StatusCode::ACCESS_DENIED);
 }
 
 }  // namespace fake

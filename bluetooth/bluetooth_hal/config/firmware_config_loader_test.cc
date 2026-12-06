@@ -115,7 +115,7 @@ class FirmwareConfigLoaderTestBase : public Test {
         MockTransportInstance::SetMockTransport(&mock_transport_instance_);
         MockTransportFactory::SetMockFactory(&mock_transport_factory_);
 
-        ON_CALL(mock_transport_factory_, GetTransportType())
+        ON_CALL(mock_transport_factory_, GetMainTransportType())
                 .WillByDefault(Return(TransportType::kUnknown));
 
         FirmwareConfigLoader::ResetLoader();
@@ -164,7 +164,7 @@ TEST_F(FirmwareConfigLoaderTestBase, GetFirmwareFileCountAfterLoadingConfig) {
 
 TEST_F(FirmwareConfigLoaderTestBase, LoadConfigWithActiveTransport) {
     std::vector<TransportType> priority_list = {TransportType::kUartH4};
-    EXPECT_CALL(mock_transport_factory_, GetTransportType())
+    EXPECT_CALL(mock_transport_factory_, GetMainTransportType())
             .WillOnce(Return(TransportType::kVendorStart));
     EXPECT_TRUE(
             FirmwareConfigLoader::GetLoader().LoadConfigFromString(kMultiTransportValidContent));

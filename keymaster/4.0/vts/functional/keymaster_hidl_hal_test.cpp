@@ -19,6 +19,7 @@
 
 #include <signal.h>
 
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <string>
@@ -387,9 +388,8 @@ int get_vsr_api_level() {
 }
 
 bool is_gsi() {
-    char property_value[PROPERTY_VALUE_MAX] = {};
-    EXPECT_NE(property_get("ro.product.system.name", property_value, ""), 0);
-    return "mainline"s == property_value;
+    std::ifstream ifs("/system/system_ext/etc/init/init.gsi.rc");
+    return ifs.good();
 }
 
 }  // namespace

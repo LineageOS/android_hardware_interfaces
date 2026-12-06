@@ -150,6 +150,22 @@ std::shared_ptr<IWifiChip> getWifiChip(const char* instance_name) {
     return chips[0];
 }
 
+std::shared_ptr<IWifiChip> getWifiChipForApIface(const char* instance_name,
+                                                 const char* ap_iface_name) {
+    std::vector<std::shared_ptr<IWifiChip>> chips = getWifiChips(instance_name);
+    if (chips.empty()) {
+        return nullptr;
+    }
+    for (auto chip : chips) {
+        if (chip == nullptr) continue;
+        std::shared_ptr<IWifiApIface> ap_iface = nullptr;
+        if (chip->getApIface(ap_iface_name, &ap_iface).isOk() && ap_iface != nullptr) {
+            return chip;
+        }
+    }
+    return nullptr;
+}
+
 void setupStaIface(const std::shared_ptr<IWifiStaIface>& iface) {
     std::string iface_name;
     auto status = iface->getName(&iface_name);
@@ -223,7 +239,7 @@ std::shared_ptr<IWifiApIface> getWifiApIface(const char* instance_name) {
     return getWifiApIface(wifi_chip);
 }
 
-std::shared_ptr<IWifiApIface> getBridgedWifiApIface(std::shared_ptr<IWifiChip> wifi_chip) {
+std::shared_ptr<IWifiApIface> getBridgedWifiApIfaceFromChip(std::shared_ptr<IWifiChip> wifi_chip) {
     if (!wifi_chip.get()) {
         return nullptr;
     }
@@ -242,7 +258,7 @@ std::shared_ptr<IWifiApIface> getBridgedWifiApIface(const char* instance_name) {
     std::vector<std::shared_ptr<IWifiChip>> wifi_chips = getWifiChips(instance_name);
     for (const auto& wifi_chip : wifi_chips) {
         if (wifi_chip != nullptr) {
-            auto iface = getBridgedWifiApIface(wifi_chip);
+            auto iface = getBridgedWifiApIfaceFromChip(wifi_chip);
             if (iface.get() != nullptr) {
                 return iface;
             }

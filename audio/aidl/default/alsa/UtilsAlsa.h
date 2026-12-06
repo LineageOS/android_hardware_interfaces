@@ -40,6 +40,7 @@ struct DeviceProfile {
     int card;
     int device;
     int direction; /* PCM_OUT or PCM_IN */
+    int flags;
     bool isExternal;
 };
 std::ostream& operator<<(std::ostream& os, const DeviceProfile& device);

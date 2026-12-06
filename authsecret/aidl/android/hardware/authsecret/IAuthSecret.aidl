@@ -17,31 +17,62 @@
 package android.hardware.authsecret;
 
 /**
- * This security HAL allows vendor components to be cryptographically tied to
- * the primary user's credential. For example, security hardware can require
- * proof that the credential is known before applying updates.
- *
+ * This security HAL supports Insider Attacker Resistance (IAR) by allowing the
+ * vendor secure firmware containing the Weaver implementation to require user
+ * authorization before accepting updates to itself.
  */
 @VintfStability
 interface IAuthSecret {
     /**
-     * When the primary user is unlocked, this method is passed a secret to
-     * prove that is has been successfully unlocked. The primary user can either
-     * be unlocked by a person entering their credential or by another party
-     * using an escrow token e.g. a device administrator.
+     * This method is called with a high-entropy secret value when a user (that
+     * is permitted to authorize secure firmware updates) is unlocked using a
+     * "strong" mechanism, i.e. a mechanism that also unlocks Credential
+     * Encrypted storage. This includes:
      *
-     * The first time this is called, the secret must be used to provision state
-     * that depends on the primary user's secret. The same secret must be passed
-     * on each call until the next factory reset.
+     * - Authentication with Lock Screen Knowledge Factor (LSKF)
+     * - Use of a secure passcode reset token, when previously set up
+     * - Automatically at boot by resume-on-reboot, when previously set up
+     * - Automatically at boot if the user has no screen lock
      *
-     * Upon factory reset, any dependence on the secret must be removed as that
-     * secret is now lost and must never be derived again. A new secret must be
-     * created for the new primary user which must be used to newly provision
-     * state the first time this method is called after factory reset.
+     * Android cryptographically protects this secret such that it cannot be
+     * recovered until one of the above events occurs, unless the secure
+     * firmware is compromised.
      *
-     * The secret must be at least 16 bytes, or the secret must be dropped.
+     * Secure firmware updates can be authorized either by user 0 only (on
+     * devices that don't use headless system user mode), or by each full user
+     * (on devices that use headless system user mode). The first case came
+     * first historically, which is why this method has "PrimaryUserCredential"
+     * in its name. However, it's now used in the second case too, with a shared
+     * secret that's unlockable by each full user independently.
      *
-     * @param secret blob derived from the primary user's credential.
+     * On the first call to this method after a factory reset, a newly generated
+     * secret is passed. The HAL must send this secret (or a value
+     * cryptographically derived from it) to the secure firmware to cause it to
+     * persistently enter a secure state. In this secure state, on subsequent
+     * boots, the secure firmware rejects firmware updates until it receives the
+     * same secret again.
+     *
+     * On later calls to this method, the HAL must send the secret (or a value
+     * cryptographically derived from it) to the secure firmware, which
+     * authorizes updates only if the secret is correct. All legitimate later
+     * calls to this method pass the original secret.
+     *
+     * Upon factory reset, the secure firmware forgets the secret and any Weaver
+     * values, and it starts accepting firmware updates again.
+     *
+     * Validation of the secret must occur in the secure firmware itself, not in
+     * the HAL service process. To achieve this, the secret (or a value
+     * cryptographically derived from it) must be stored in an area to which
+     * only the secure firmware has access. The secure firmware must consider
+     * the given secret to be correct only when it matches the original secret
+     * both in length and contents. The secure firmware must not leak the
+     * contents of the original secret via timing information.
+     *
+     * Legitimate calls to this method use a secret length of at least 16 bytes
+     * and at most 64 bytes. The implementation should raise EX_ILLEGAL_ARGUMENT
+     * for other lengths. Malicious calls may pass an arbitrary argument.
+     *
+     * @param secret the claimed firmware update authorization secret
      */
     oneway void setPrimaryUserCredential(in byte[] secret);
 }

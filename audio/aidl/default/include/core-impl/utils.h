@@ -18,10 +18,26 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <set>
 #include <vector>
 
+#include <aidl/android/hardware/audio/core/VendorParameter.h>
+#include <android/binder_auto_utils.h>
+
 namespace aidl::android::hardware::audio::core {
+
+template <typename W>
+bool extractParameter(const VendorParameter& p, decltype(W::value)* v) {
+    if (v == nullptr) return false;
+    std::optional<W> value;
+    binder_status_t result = p.ext.getParcelable(&value);
+    if (result == STATUS_OK && value.has_value()) {
+        *v = value.value().value;
+        return true;
+    }
+    return false;
+}
 
 // Return whether all the elements in the vector are unique.
 template <typename T>

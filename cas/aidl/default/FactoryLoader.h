@@ -34,9 +34,14 @@ using namespace ::android;
 template <class T>
 class FactoryLoader {
   public:
-    FactoryLoader(const char* name) : mFactory(NULL), mCreateFactoryFuncName(name) {}
+    FactoryLoader(const char* name) : mCreateFactoryFuncName(name) {}
 
-    virtual ~FactoryLoader() { closeFactory(); }
+    virtual ~FactoryLoader() {
+        for (size_t i = 0; i < mLibraryPathToFactoryMap.size(); i++) {
+            delete mLibraryPathToFactoryMap.valueAt(i).factory;
+        }
+        mLibraryPathToFactoryMap.clear();
+    }
 
     bool findFactoryForScheme(int32_t CA_system_id, shared_ptr<SharedLibrary>* library = NULL,
                               T** factory = NULL);
@@ -46,20 +51,22 @@ class FactoryLoader {
   private:
     typedef T* (*CreateFactoryFunc)();
 
+    struct FactoryInfo {
+        shared_ptr<SharedLibrary> library;
+        T* factory = nullptr;
+    };
+
     Mutex mMapLock;
-    T* mFactory;
     const char* mCreateFactoryFuncName;
-    shared_ptr<SharedLibrary> mLibrary;
     KeyedVector<int32_t, String8> mCASystemIdToLibraryPathMap;
-    KeyedVector<String8, shared_ptr<SharedLibrary>> mLibraryPathToOpenLibraryMap;
+    KeyedVector<String8, FactoryInfo> mLibraryPathToFactoryMap;
+
+    bool getFactoryInfo(const String8& path, FactoryInfo* info);
 
     bool loadFactoryForSchemeFromPath(const String8& path, int32_t CA_system_id,
                                       shared_ptr<SharedLibrary>* library, T** factory);
 
     bool queryPluginsFromPath(const String8& path, vector<AidlCasPluginDescriptor>* results);
-
-    bool openFactory(const String8& path);
-    void closeFactory();
 };
 
 template <class T>
@@ -145,21 +152,50 @@ bool FactoryLoader<T>::enumeratePlugins(vector<AidlCasPluginDescriptor>* results
 }
 
 template <class T>
+bool FactoryLoader<T>::getFactoryInfo(const String8& path, FactoryInfo* info) {
+    ssize_t index = mLibraryPathToFactoryMap.indexOfKey(path);
+    if (index >= 0) {
+        *info = mLibraryPathToFactoryMap[index];
+        return true;
+    }
+
+    shared_ptr<SharedLibrary> library = ::ndk::SharedRefBase::make<SharedLibrary>(path);
+    if (!library || !*library) {
+        return false;
+    }
+
+    CreateFactoryFunc createFactory = (CreateFactoryFunc)library->lookup(mCreateFactoryFuncName);
+    if (createFactory == NULL) {
+        return false;
+    }
+
+    T* factory = createFactory();
+    if (factory == NULL) {
+        return false;
+    }
+
+    FactoryInfo newInfo;
+    newInfo.library = library;
+    newInfo.factory = factory;
+    mLibraryPathToFactoryMap.add(path, newInfo);
+    *info = newInfo;
+    return true;
+}
+
+template <class T>
 bool FactoryLoader<T>::loadFactoryForSchemeFromPath(const String8& path, int32_t CA_system_id,
                                                     shared_ptr<SharedLibrary>* library,
                                                     T** factory) {
-    closeFactory();
-
-    if (!openFactory(path) || !mFactory->isSystemIdSupported(CA_system_id)) {
-        closeFactory();
+    FactoryInfo info;
+    if (!getFactoryInfo(path, &info) || !info.factory->isSystemIdSupported(CA_system_id)) {
         return false;
     }
 
     if (library != NULL) {
-        *library = mLibrary;
+        *library = info.library;
     }
     if (factory != NULL) {
-        *factory = mFactory;
+        *factory = info.factory;
     }
     return true;
 }
@@ -167,11 +203,9 @@ bool FactoryLoader<T>::loadFactoryForSchemeFromPath(const String8& path, int32_t
 template <class T>
 bool FactoryLoader<T>::queryPluginsFromPath(const String8& path,
                                             vector<AidlCasPluginDescriptor>* results) {
-    closeFactory();
-
+    FactoryInfo info;
     vector<CasPluginDescriptor> descriptors;
-    if (!openFactory(path) || mFactory->queryPlugins(&descriptors) != OK) {
-        closeFactory();
+    if (!getFactoryInfo(path, &info) || info.factory->queryPlugins(&descriptors) != OK) {
         return false;
     }
 
@@ -180,39 +214,6 @@ bool FactoryLoader<T>::queryPluginsFromPath(const String8& path,
                 AidlCasPluginDescriptor{.caSystemId = it->CA_system_id, .name = it->name.c_str()});
     }
     return true;
-}
-
-template <class T>
-bool FactoryLoader<T>::openFactory(const String8& path) {
-    // get strong pointer to open shared library
-    ssize_t index = mLibraryPathToOpenLibraryMap.indexOfKey(path);
-    if (index >= 0) {
-        mLibrary = mLibraryPathToOpenLibraryMap[index];
-    } else {
-        index = mLibraryPathToOpenLibraryMap.add(path, NULL);
-    }
-
-    if (!mLibrary.get()) {
-        mLibrary = ::ndk::SharedRefBase::make<SharedLibrary>(path);
-        if (!*mLibrary) {
-            return false;
-        }
-
-        mLibraryPathToOpenLibraryMap.replaceValueAt(index, mLibrary);
-    }
-
-    CreateFactoryFunc createFactory = (CreateFactoryFunc)mLibrary->lookup(mCreateFactoryFuncName);
-    if (createFactory == NULL || (mFactory = createFactory()) == NULL) {
-        return false;
-    }
-    return true;
-}
-
-template <class T>
-void FactoryLoader<T>::closeFactory() {
-    delete mFactory;
-    mFactory = NULL;
-    mLibrary.reset();
 }
 
 }  // namespace cas

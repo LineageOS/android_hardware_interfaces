@@ -128,7 +128,8 @@ RemoteAccessService::RemoteAccessService(WakeupClient::StubInterface* grpcStub)
 
     mInjectDebugTaskThread = std::thread([this, clientId, taskData, latencyInSec] {
         std::this_thread::sleep_for(std::chrono::seconds(latencyInSec));
-        if (auto result = deliverRemoteTaskThroughCallback(clientId, taskData); !result.ok()) {
+        if (auto result = deliverRemoteTaskThroughCallback(clientId, taskData);
+            !result.has_value()) {
             ALOGE("Failed to inject debug task, clientID: %s, taskData: %s, error: %s",
                   clientId.c_str(), taskData.c_str(), result.error().message().c_str());
             return;
@@ -224,7 +225,7 @@ void RemoteAccessService::runTaskLoop() {
 
             if (auto result =
                         deliverRemoteTaskThroughCallback(response.clientid(), response.data());
-                !result.ok()) {
+                !result.has_value()) {
                 ALOGE("%s", result.error().message().c_str());
                 continue;
             }
@@ -269,7 +270,7 @@ ScopedAStatus RemoteAccessService::getVehicleIdWithClient(IVhalClient& vhalClien
                                                           std::string* vehicleId) {
     auto result = vhalClient.getValueSync(
             *vhalClient.createHalPropValue(toInt(VehicleProperty::INFO_VIN)));
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return ScopedAStatus::fromServiceSpecificErrorWithMessage(
                 /*errorCode=*/0,
                 ("failed to get INFO_VIN from VHAL: " + result.error().message()).c_str());
@@ -626,7 +627,8 @@ void RemoteAccessService::printCurrentStatus(int fd) {
 void RemoteAccessService::debugInjectTask(int fd, std::string_view clientId,
                                           std::string_view taskData) {
     std::string clientIdCopy = std::string(clientId);
-    if (auto result = deliverRemoteTaskThroughCallback(clientIdCopy, taskData); !result.ok()) {
+    if (auto result = deliverRemoteTaskThroughCallback(clientIdCopy, taskData);
+        !result.has_value()) {
         dprintf(fd, "Failed to inject task: %s\n", result.error().message().c_str());
         return;
     }

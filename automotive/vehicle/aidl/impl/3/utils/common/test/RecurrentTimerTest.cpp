@@ -91,6 +91,17 @@ TEST_F(RecurrentTimerTest, testRegisterCallback) {
     timer.unregisterTimerCallback(action);
 }
 
+TEST_F(RecurrentTimerTest, testRegisterInvalidInterval) {
+    RecurrentTimer timer;
+    auto action = getCallback(0);
+
+    timer.registerTimerCallback(0, action);
+    timer.registerTimerCallback(-1, action);
+
+    ASSERT_EQ(countCallbackInfoById(&timer), 0u);
+    ASSERT_EQ(countIdByCallback(&timer), 0u);
+}
+
 TEST_F(RecurrentTimerTest, testRegisterUnregisterRegister) {
     RecurrentTimer timer;
     // 0.1s

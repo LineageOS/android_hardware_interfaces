@@ -90,8 +90,7 @@ filegroup {
     srcs: [
         "bluetooth_hal.cc",
         "bluetooth_hci.cc",
-        "hci_router.cc",
-        "hci_router_interface.cc",
+        "hci_router_impl.cc",
         "hci_router_async.cc",
         "hci_router_client.cc",
         "hci_router_client_agent.cc",
@@ -134,6 +133,7 @@ filegroup {
         "bqr/bqr_link_quality_event_v6.cc",
         "bqr/bqr_link_quality_event_v7.cc",
         "bqr/bqr_root_inflammation_event.cc",
+        "bqr/bqr_offload_event.cc",
         "bqr/bqr_advance_rf_stats_event.cc",
         "bqr/bqr_advance_rf_stats_event_v7.cc",
         "bqr/bqr_energy_monitoring_event.cc",
@@ -220,6 +220,11 @@ filegroup {
         "transport/uart_h4/hci_packetizer.cc",
         "transport/uart_h4/transport_uart_h4.cc",
     ],
+}
+
+filegroup {
+    name: "hal_hci_router_client_srcs",
+    srcs: ["hci_router_client.cc"],
 }
 
 // ################################################################################
@@ -370,6 +375,9 @@ cc_defaults {
         "libaconfig_storage_read_api_cc",
         "libbluetooth_hal_flags_c_lib_for_test",
     ],
+    shared_libs: [
+        "liblog",
+    ],
     host_supported: true,
 }
 
@@ -385,12 +393,14 @@ cc_test {
         "util/worker_test.cc",
         "util/time_queue_test.cc",
         ":test_mock_router_srcs",
+        ":test_mock_util_srcs",
     ],
     static_libs: [
         "libgmock",
     ],
     shared_libs: [
         "libbase",
+        "liblog",
     ],
 }
 
@@ -414,20 +424,20 @@ cc_test {
     name: "bluetooth_hal_hci_router_test",
     defaults: ["bluetooth_hal_test_defaults"],
     srcs: [
-        "hci_router.cc",
-        "hci_router_test.cc",
-        "hci_router_interface.cc",
-        "hci_router_interface_test.cc",
+        "hci_router_impl.cc",
+        "hci_router_impl_test.cc",
         "hci_router_async.cc",
         "hci_router_async_test.cc",
         "hci_router_client.cc",
         "extensions/thread/socket_processor.cc",
         "extensions/thread/thread_daemon.cc",
         "extensions/thread/thread_handler.cc",
+        "util/timer_manager.cc",
         ":test_mock_transport_srcs",
         ":test_mock_util_srcs",
         ":test_mock_debug_srcs",
         ":test_mock_hal_config_srcs",
+        ":test_mock_chip_srcs",
         ":test_mock_router_client_agent_srcs",
     ],
     static_libs: [
@@ -589,6 +599,7 @@ cc_test {
         "extensions/ccc/bluetooth_ccc_timesync_command_test.cc",
         "extensions/ccc/bluetooth_ccc_handler_test.cc",
         ":test_mock_util_srcs",
+        ":test_mock_hal_config_srcs",
     ],
     static_libs: [
         "libgmock",
@@ -630,6 +641,7 @@ cc_test {
     ],
     shared_libs: [
         "libbase",
+        "liblog",
         "libprotobuf-cpp-full",
     ],
 }
@@ -683,6 +695,7 @@ cc_test {
         "transport/uart_h4/hci_packetizer.cc",
         "transport/uart_h4/hci_packetizer_test.cc",
         ":test_mock_debug_srcs",
+        ":test_mock_router_srcs",
         ":test_mock_hal_config_srcs",
     ],
     static_libs: [
@@ -730,6 +743,7 @@ cc_test {
         "util/fd_watcher.cc",
         "util/timer_manager.cc",
         ":test_mock_util_srcs",
+        ":test_mock_router_srcs",
         ":test_mock_debug_srcs",
         ":test_mock_hal_config_srcs",
     ],
@@ -763,6 +777,7 @@ cc_test {
         "util/fd_watcher.cc",
         "util/timer_manager.cc",
         ":test_mock_util_srcs",
+        ":test_mock_router_srcs",
         ":test_mock_debug_srcs",
     ],
     static_libs: [
@@ -790,7 +805,28 @@ cc_test {
         "util/fd_watcher.cc",
         ":test_mock_debug_srcs",
         ":test_mock_hal_config_srcs",
+        ":test_mock_router_srcs",
         ":test_mock_util_srcs",
+    ],
+    static_libs: [
+        "libgmock",
+    ],
+    shared_libs: [
+        "libbase",
+        "liblog",
+    ],
+}
+
+cc_test {
+    name: "bluetooth_hal_wakelock_watchdog_test",
+    defaults: ["bluetooth_hal_test_defaults"],
+    srcs: [
+        "util/power/wakelock_watchdog.cc",
+        "util/power/wakelock_watchdog_test.cc",
+        "util/timer_manager.cc",
+        "util/logging.cc",
+        ":test_mock_util_srcs",
+        ":test_mock_debug_srcs",
     ],
     static_libs: [
         "libgmock",
@@ -830,6 +866,8 @@ cc_test {
         "bqr/bqr_link_quality_event_test.cc",
         "bqr/bqr_root_inflammation_event.cc",
         "bqr/bqr_root_inflammation_event_test.cc",
+        "bqr/bqr_offload_event.cc",
+        "bqr/bqr_offload_event_test.cc",
         "bqr/bqr_advance_rf_stats_event.cc",
         "bqr/bqr_advance_rf_stats_event_v7.cc",
         "bqr/bqr_advance_rf_stats_event_test.cc",

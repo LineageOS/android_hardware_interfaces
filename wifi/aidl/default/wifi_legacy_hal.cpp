@@ -586,12 +586,17 @@ wifi_error WifiLegacyHal::start() {
     if (is_primary_) {
         property_set(kDriverPropName, "ok");
 
+        // When WIFI_HAL_INIT_SKIP_PRIMARY_WLAN0_IFACE_UP is enabled, skip bringing wlan0 UP
+        // here at HAL init time. Interface bring-up for wlan0 is deferred until createStaIface
+        // (WifiChip::createStaIfaceInternal) to avoid interface capacity exhaustion in non-STA
+        // concurrency modes (e.g. Dual SoftAP or standalone D2D).
+#ifndef WIFI_HAL_INIT_SKIP_PRIMARY_WLAN0_IFACE_UP
         if (!iface_tool_.lock()->SetWifiUpState(true)) {
             LOG(ERROR) << "Failed to set WiFi interface up";
             return WIFI_ERROR_UNKNOWN;
         }
+#endif
     }
-
     LOG(DEBUG) << "Starting legacy HAL";
     status = global_func_table_.wifi_initialize(&global_handle_);
     if (status != WIFI_SUCCESS || !global_handle_) {
@@ -847,15 +852,23 @@ wifi_error WifiLegacyHal::enableLinkLayerStats(const std::string& iface_name, bo
     wifi_link_layer_params params;
     params.mpdu_size_threshold = kLinkLayerStatsDataMpduSizeThreshold;
     params.aggressive_statistics_gathering = debug;
-    return global_func_table_.wifi_set_link_stats(getIfaceHandle(iface_name), params);
+    wifi_interface_handle iface_handle = getIfaceHandle(iface_name);
+    if (iface_handle == nullptr) {
+        return WIFI_ERROR_UNKNOWN;
+    }
+    return global_func_table_.wifi_set_link_stats(iface_handle, params);
 }
 
 wifi_error WifiLegacyHal::disableLinkLayerStats(const std::string& iface_name) {
     // TODO: Do we care about these responses?
     uint32_t clear_mask_rsp;
     uint8_t stop_rsp;
-    return global_func_table_.wifi_clear_link_stats(getIfaceHandle(iface_name), 0xFFFFFFFF,
-                                                    &clear_mask_rsp, 1, &stop_rsp);
+    wifi_interface_handle iface_handle = getIfaceHandle(iface_name);
+    if (iface_handle == nullptr) {
+        return WIFI_ERROR_UNKNOWN;
+    }
+    return global_func_table_.wifi_clear_link_stats(iface_handle, 0xFFFFFFFF, &clear_mask_rsp, 1,
+                                                    &stop_rsp);
 }
 
 // Copies wifi_peer_info* to vector<WifiPeerInfo> and returns poiner to next element.
@@ -1116,6 +1129,26 @@ wifi_error WifiLegacyHal::stopSendingOffloadedPacket(const std::string& iface_na
 wifi_error WifiLegacyHal::selectTxPowerScenario(const std::string& iface_name,
                                                 wifi_power_scenario scenario) {
     return global_func_table_.wifi_select_tx_power_scenario(getIfaceHandle(iface_name), scenario);
+}
+
+wifi_error WifiLegacyHal::setSarBoostMode(const std::string& iface_name,
+                                                wifi_sar_boostmode boostmode) {
+    return global_func_table_.wifi_set_sar_boost_mode(getIfaceHandle(iface_name), boostmode);
+}
+
+std::pair<wifi_error, wifi_sar_metrics> WifiLegacyHal::getSarMetrics(const std::string& iface_name) {
+    wifi_sar_metrics metrics{};
+    wifi_error status = global_func_table_.wifi_get_sar_metrics(getIfaceHandle(iface_name),
+                                                                               &metrics);
+    return {status, metrics};
+}
+
+std::pair<wifi_error, wifi_sar_power_limit> WifiLegacyHal::getSarPowerLimit(
+        const std::string& iface_name, wifi_power_scenario scenario) {
+    wifi_sar_power_limit current_power_limit{};
+    wifi_error status = global_func_table_.wifi_get_current_power_limit(
+            getIfaceHandle(iface_name), scenario, &current_power_limit);
+    return {status, current_power_limit};
 }
 
 wifi_error WifiLegacyHal::resetTxPowerScenario(const std::string& iface_name) {

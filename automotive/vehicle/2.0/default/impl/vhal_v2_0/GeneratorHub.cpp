@@ -47,6 +47,10 @@ GeneratorHub::~GeneratorHub() {
 }
 
 void GeneratorHub::registerGenerator(int32_t cookie, FakeValueGeneratorPtr generator) {
+    if (generator == nullptr) {
+        ALOGE("%s: generator is null", __func__);
+        return;
+    }
     {
         std::lock_guard<std::mutex> g(mLock);
         // Register only if the generator can produce event

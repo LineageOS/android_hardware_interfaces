@@ -15,6 +15,7 @@
 //
 
 package {
+    default_team: "trendy_team_android_hardware_backed_security",
     // See: http://go/android-license-faq
     // A large-scale-change added 'default_applicable_licenses' to import
     // all of the 'license_kinds' from "hardware_interfaces_license"
@@ -62,6 +63,7 @@ cc_library {
     cflags: [
         "-DKEYMINT_HAL_V4",
         "-DKEYMINT_HAL_V5",
+        "-DKEYMINT_HAL_V6",
     ],
     defaults: [
         "keymint_use_latest_hal_aidl_ndk_shared",
@@ -123,7 +125,6 @@ cc_library {
 
 cc_test {
     name: "libkeymint_remote_prov_support_test",
-    cpp_std: "c++20",
     srcs: ["remote_prov_utils_test.cpp"],
     static_libs: [
         "android.hardware.security.rkp-V3-ndk",

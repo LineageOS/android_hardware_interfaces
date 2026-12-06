@@ -53,6 +53,12 @@ aidl_interface {
 
 }
 
+dirgroup {
+    name: "trusty_dirgroup_hardware_interfaces_security_authgraph_aidl",
+    dirs: ["."],
+    visibility: ["//trusty/vendor/google/aosp/scripts"],
+}
+
 // cc_defaults that includes the latest Authgraph AIDL library.
 // Modules that depend on Authgraph directly can include this cc_defaults to avoid
 // managing dependency versions explicitly.

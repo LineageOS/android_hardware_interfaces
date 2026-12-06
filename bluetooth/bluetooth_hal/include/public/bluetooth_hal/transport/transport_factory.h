@@ -20,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -48,12 +49,20 @@ class TransportFactory {
      *
      * @return A reference to the active TransportInstance.
      */
-    static TransportInstance& GetTransport();
+    static TransportInstance& GetMainTransport();
 
     /**
-     * @brief Cleans up the current transport and releases resources.
+     * @brief Retrieves the transport instance based on the type.
+     *
+     * @param type The TransportType of the transport to retrieve.
+     * @return A reference to the TransportInstance.
      */
-    static void CleanupTransport();
+    static TransportInstance& GetTransport(TransportType type);
+
+    /**
+     * @brief Cleans up all alive transports and releases resources.
+     */
+    static void CleanupTransports();
 
     /**
      * @brief Updates the current transport type.
@@ -65,14 +74,14 @@ class TransportFactory {
      * @return `true` if the transport was successfully updated, `false`
      * otherwise.
      */
-    static bool UpdateTransportType(TransportType requested_type);
+    static bool UpdateMainTransport(TransportType requested_type);
 
     /**
      * @brief Retrieves the current transport type.
      *
      * @return The current TransportType.
      */
-    static TransportType GetTransportType();
+    static TransportType GetMainTransportType();
 
     /**
      * @brief Registers a vendor-specific transport implementation.
@@ -116,12 +125,17 @@ class TransportFactory {
     static std::pair<std::unique_ptr<TransportInstance>, TransportType> CreateOrAcquireTransport(
             TransportType requested_type);
 
-    static inline TransportType current_transport_type_{TransportType::kUnknown};
+    static inline TransportType main_transport_type_{TransportType::kUnknown};
     static inline std::recursive_mutex transport_mutex_;
-    static std::unique_ptr<TransportInstance> current_transport_;
+    static inline std::unordered_map<TransportType, std::unique_ptr<TransportInstance>> transports_;
+
     static inline std::atomic<::bluetooth_hal::HalState> hal_state_{
             ::bluetooth_hal::HalState::kInit};
     static inline std::vector<std::reference_wrapper<Subscriber>> subscribers_;
+
+    // The following member is only used when bluetooth_hal_multi_transport flag is false.
+    // They will be deprecated when the flag is removed.
+    static std::unique_ptr<TransportInstance> main_transport_;
 };
 
 }  // namespace bluetooth_hal::transport

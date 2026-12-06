@@ -23,11 +23,17 @@
 #include <aidl/android/hardware/audio/core/IBluetoothA2dp.h>
 #include <aidl/android/hardware/audio/core/IBluetoothLe.h>
 
-#include "core-impl/DevicePortProxy.h"
 #include "core-impl/ModuleBluetooth.h"
 #include "core-impl/Stream.h"
 
 namespace aidl::android::hardware::audio::core {
+
+constexpr int32_t kSamplingFrequency8000 = 8000;
+constexpr int32_t kSamplingFrequency16000 = 16000;
+constexpr int32_t kSamplingFrequency24000 = 24000;
+constexpr int32_t kSamplingFrequency32000 = 32000;
+constexpr int32_t kSamplingFrequency44100 = 44100;
+constexpr int32_t kSamplingFrequency48000 = 48000;
 
 class PortCallbacksHandler : public ::android::bluetooth::audio::aidl::BluetoothAudioPortCallbacks {
   public:
@@ -52,7 +58,8 @@ class StreamBluetooth : public StreamCommonImpl {
                     ModuleBluetooth::BtProfileHandles&& btHandles,
                     const std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort>&
                             btDeviceProxy,
-                    const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& pcmConfig);
+                    const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& pcmConfig,
+                    bool isScoManagedByAudio);
     ~StreamBluetooth();
 
     // Methods of 'DriverInterface'.
@@ -74,6 +81,8 @@ class StreamBluetooth : public StreamCommonImpl {
             override;
     ndk::ScopedAStatus updateMetadataCommon(const Metadata& metadata) override;
 
+    size_t getPreferredDataIntervalUs() const { return mPreferredDataIntervalUs; }
+
   protected:
     ndk::ScopedAStatus getRecommendedLatencyModes(
             std::vector<::aidl::android::media::audio::common::AudioLatencyMode>* _aidl_return);
@@ -89,6 +98,7 @@ class StreamBluetooth : public StreamCommonImpl {
     const std::weak_ptr<IBluetoothLe> mBluetoothLe;
     const std::weak_ptr<IBluetooth> mBluetoothHfp;
     const size_t mPreferredDataIntervalUs;
+    const bool mIsScoManagedByAudio;
     std::shared_ptr<PortCallbacksHandler> mCallbacksHandler;
     std::string mSessionTypeName;
     mutable std::mutex mLock;
@@ -113,7 +123,8 @@ class StreamInBluetooth final : public StreamIn, public StreamBluetooth {
             ModuleBluetooth::BtProfileHandles&& btHandles,
             const std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort>&
                     btDeviceProxy,
-            const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& pcmConfig);
+            const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& pcmConfig,
+            bool isScoManagedByAudio);
 
   private:
     void onClose(StreamDescriptor::State) override { defaultOnClose(); }
@@ -138,7 +149,8 @@ class StreamOutBluetooth final : public StreamOut, public StreamBluetooth {
             ModuleBluetooth::BtProfileHandles&& btHandles,
             const std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort>&
                     btDeviceProxy,
-            const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& pcmConfig);
+            const ::aidl::android::hardware::bluetooth::audio::PcmConfiguration& pcmConfig,
+            bool isScoManagedByAudio);
 
   private:
     void onClose(StreamDescriptor::State) override { defaultOnClose(); }

@@ -51,6 +51,11 @@ aidl_interface {
         },
         rust: {
             enabled: true,
+            apex_available: [
+                "//apex_available:platform",
+                "com.android.nfcservices",
+            ],
+            min_sdk_version: "35",
         },
     },
     versions_with_info: [
@@ -64,5 +69,5 @@ aidl_interface {
         },
 
     ],
-
+    host_supported: true,
 }

@@ -25,8 +25,6 @@ using ::aidl::android::hardware::motioncontext::impl::MotionContext;
 int main() {
     ABinderProcess_setThreadPoolMaxThreadCount(0);
 
-    printf("crsabotta: constructing MotionContext default service ");
-
     // Make a default motion context service
     std::shared_ptr<MotionContext> service = ndk::SharedRefBase::make<MotionContext>();
     const std::string instance = std::string() + MotionContext::descriptor + "/default";

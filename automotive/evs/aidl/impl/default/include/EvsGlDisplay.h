@@ -52,8 +52,8 @@ class EvsGlDisplay final : public BnEvsDisplay {
     // will be protected by semaphores.
     struct BufferRecord {
         ::aidl::android::hardware::graphics::common::HardwareBufferDescription description;
-        buffer_handle_t handle;
-        int fingerprint;
+        buffer_handle_t handle = nullptr;
+        int fingerprint = 0;
     } mBuffer;
 
     // State of a rendering thread

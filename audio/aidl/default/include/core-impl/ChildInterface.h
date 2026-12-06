@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <sched.h>
 #include <memory>
 #include <utility>
 
@@ -35,6 +36,14 @@ struct ChildInterface : private std::pair<std::shared_ptr<C>, ndk::SpAIBinder> {
     }
     ChildInterface& operator=(std::shared_ptr<C>&& c) {
         this->first = std::move(c);
+        if (this->first) {
+            this->second = this->first->asBinder();
+            AIBinder_setMinSchedulerPolicy(this->second.get(), SCHED_NORMAL,
+                                           ANDROID_PRIORITY_AUDIO);
+            AIBinder_setInheritRt(this->second.get(), true);
+        } else {
+            this->second = nullptr;
+        }
         return *this;
     }
     explicit operator bool() const { return !!this->first; }
@@ -46,14 +55,7 @@ struct ChildInterface : private std::pair<std::shared_ptr<C>, ndk::SpAIBinder> {
         (void)getBinder();
         return this->first;
     }
-    AIBinder* getBinder() {
-        if (this->second.get() == nullptr) {
-            const auto binder = this->second = this->first->asBinder();
-            AIBinder_setMinSchedulerPolicy(binder.get(), SCHED_NORMAL, ANDROID_PRIORITY_AUDIO);
-            AIBinder_setInheritRt(binder.get(), true);
-        }
-        return this->second.get();
-    }
+    AIBinder* getBinder() { return this->second.get(); }
 };
 
 }  // namespace aidl::android::hardware::audio::core

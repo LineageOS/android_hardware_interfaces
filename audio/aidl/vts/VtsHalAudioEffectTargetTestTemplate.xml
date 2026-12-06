@@ -34,5 +34,6 @@
         <option name="native-test-device-path" value="/data/local/tmp" />
         <option name="module-name" value="{MODULE}" />
         <option name="native-test-timeout" value="10m" />
+        <option name="test-case-timeout" value="1m" />
     </test>
 </configuration>

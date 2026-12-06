@@ -16,22 +16,37 @@
 
 #include <GRPCVehicleHardware.h>
 
+// Workaround for AIDL enum conflicting with a macro in system header.
+// See b/427539387 for more information.
+#include <netdb.h>
+#undef TRY_AGAIN
+
 #include "ProtoMessageConverter.h"
 
 #include <android-base/logging.h>
 #include <grpc++/grpc++.h>
 #include <utils/SystemClock.h>
 
+#include <chrono>
+#include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace android::hardware::automotive::vehicle::virtualization {
 
+using ::grpc::ChannelArguments;
 using ::grpc::ChannelCredentials;
 using ::grpc::ClientContext;
 using ::grpc::CreateChannel;
+using ::grpc::CreateCustomChannel;
 using ::grpc::InsecureChannelCredentials;
 using ::grpc::Status;
 
@@ -39,9 +54,23 @@ namespace {
 
 constexpr size_t MAX_RETRY_COUNT = 5;
 constexpr int32_t RECONNECT_SLEEP_MS = 100;
+constexpr int32_t kGrpcKeepaliveTimeMs = 1500;
+constexpr int32_t kGrpcKeepaliveTimeoutMs = 500;
+constexpr int32_t kGrpcMinReconnectBackoffMs = 100;
+constexpr int32_t kCheckHealthDeadlineMs = 1000;
 
 std::shared_ptr<ChannelCredentials> getChannelCredentials() {
     return InsecureChannelCredentials();
+}
+
+std::shared_ptr<::grpc::Channel> createCustomGrpcChannel(const std::string& addr) {
+    ChannelArguments args;
+    args.SetInt(GRPC_ARG_KEEPALIVE_TIME_MS, kGrpcKeepaliveTimeMs);
+    args.SetInt(GRPC_ARG_KEEPALIVE_TIMEOUT_MS, kGrpcKeepaliveTimeoutMs);
+    args.SetInt(GRPC_ARG_KEEPALIVE_PERMIT_WITHOUT_CALLS, 1);
+    args.SetInt(GRPC_ARG_HTTP2_MAX_PINGS_WITHOUT_DATA, 0);
+    args.SetInt(GRPC_ARG_MIN_RECONNECT_BACKOFF_MS, kGrpcMinReconnectBackoffMs);
+    return CreateCustomChannel(addr, getChannelCredentials(), args);
 }
 
 template <class ProtoRequestType>
@@ -68,7 +97,7 @@ std::vector<AidlResultType> convertSupportedValueProtoResultToAidlResults(
 
 GRPCVehicleHardware::GRPCVehicleHardware(std::string service_addr)
     : mServiceAddr(std::move(service_addr)),
-      mGrpcChannel(CreateChannel(mServiceAddr, getChannelCredentials())),
+      mGrpcChannel(createCustomGrpcChannel(mServiceAddr)),
       mGrpcStub(proto::VehicleServer::NewStub(mGrpcChannel)) {
     // Do not init the thread using initialization list because the thread might use some local
     // variables that are declared after the thread, which might not be initialized yet when the
@@ -215,8 +244,15 @@ aidlvhal::StatusCode GRPCVehicleHardware::getValuesWithRetry(
     }
 
     std::vector<aidlvhal::GetValueRequest> retryRequests;
+    std::unordered_set<int64_t> processedRequestIds;
     for (const auto& protoResult : protoResults.results()) {
         int64_t requestId = protoResult.request_id();
+        if (!processedRequestIds.insert(requestId).second) {
+            LOG(ERROR) << __func__ << ": Duplicate response received for request ID: " << requestId;
+            results->clear();
+            return aidlvhal::StatusCode::INTERNAL_ERROR;
+        }
+
         auto it = requestById.find(requestId);
         if (it == requestById.end()) {
             LOG(ERROR) << __func__
@@ -255,7 +291,7 @@ aidlvhal::StatusCode GRPCVehicleHardware::getValuesWithRetry(
     }
 
     if (retryRequests.size() != 0) {
-        return getValuesWithRetry(retryRequests, results, retryCount++);
+        return getValuesWithRetry(retryRequests, results, retryCount + 1);
     }
 
     return aidlvhal::StatusCode::OK;
@@ -338,6 +374,8 @@ DumpResult GRPCVehicleHardware::dump(const std::vector<std::string>& options) {
 
 aidlvhal::StatusCode GRPCVehicleHardware::checkHealth() {
     ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() +
+                         std::chrono::milliseconds(kCheckHealthDeadlineMs));
     proto::VehicleHalCallStatus protoStatus;
     auto grpc_status = mGrpcStub->CheckHealth(&context, ::google::protobuf::Empty(), &protoStatus);
     if (!grpc_status.ok()) {

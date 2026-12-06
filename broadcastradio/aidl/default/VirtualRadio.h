@@ -38,6 +38,10 @@ class VirtualRadio final {
     bool getProgram(const ProgramSelector& selector, VirtualProgram* program) const;
     std::vector<IdentifierType> getSupportedIdentifierTypes() const;
 
+    void updateProgram(const VirtualProgram& program);
+    void addProgram(const VirtualProgram& program);
+    bool removeProgram(const ProgramSelector& selector);
+
     static const VirtualRadio& getAmFmRadio();
     static const VirtualRadio& getDabRadio();
 

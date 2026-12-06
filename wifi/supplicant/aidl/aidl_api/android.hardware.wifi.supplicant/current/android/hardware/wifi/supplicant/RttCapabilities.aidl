@@ -35,4 +35,10 @@ package android.hardware.wifi.supplicant;
 @VintfStability
 parcelable RttCapabilities {
   @nullable android.hardware.wifi.supplicant.ProximityRangingDeviceInfo prDeviceInfo;
+  int supportedRangingTypes;
+  @VintfStability
+  parcelable SupportedRangingTypeMask {
+    const int PROXIMITY_RANGING = (1 << 0) /* 1 */;
+    const int AWARE_RANGING = (1 << 1) /* 2 */;
+  }
 }

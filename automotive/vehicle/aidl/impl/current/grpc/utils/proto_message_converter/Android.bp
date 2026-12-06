@@ -48,7 +48,6 @@ cc_test_host {
     srcs: [
         "test/*.cpp",
     ],
-    vendor: true,
     defaults: ["VehicleHalDefaults"],
     static_libs: [
         "VehicleHalJsonConfigLoaderEnableTestProperties",

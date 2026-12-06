@@ -125,6 +125,26 @@ BqrEvent CreateEnergyMonitoringEvent() {
     return BqrEvent(HalPacket(data));
 }
 
+BqrEvent CreateOffloadEvent() {
+    return BqrEvent(HalPacket({
+            0x04,  // H4 Type: HCI Event
+            0xff,  // Event Code: Vendor Specific Event (0xFF)
+            0x0c,  // Parameter Total Length
+            0x58,  // Sub Event: BQR event (0x58)
+            0xf0,  // Report ID: Offload Timestamp (0xF0)
+            0x00,  // Sub ID: Synchronization (0x00)
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,  // Timestamp
+            0x00,  // Target Sub Event
+    }));
+}
+
 BqrEvent CreateUnknownBqrEvent() {
     return BqrEvent(HalPacket({
             0x04,
@@ -142,6 +162,7 @@ class TestBqrHandler : public BqrHandler {
     MOCK_METHOD(void, HandleLinkQualityEvent, (const BqrEvent& bqr_event), (override));
     MOCK_METHOD(void, HandleAdvancedRfStatEvent, (const BqrEvent& bqr_event), (override));
     MOCK_METHOD(void, HandleEnergyMonitoringEvent, (const BqrEvent& bqr_event), (override));
+    MOCK_METHOD(void, HandleOffloadEvent, (const BqrEvent& bqr_event), (override));
     MOCK_METHOD(void, HandleUnspecifiedVendorEvent, (const BqrEvent& bqr_event), (override));
 
     BqrVersion GetLocalSupportedBqrVersion() { return BqrHandler::GetLocalSupportedBqrVersion(); }
@@ -237,6 +258,18 @@ TEST_F(BqrHandlerTest, HandleAdvancedRfStatEvent) {
 TEST_F(BqrHandlerTest, HandleEnergyMonitoringEvent) {
     auto event = CreateEnergyMonitoringEvent();
     EXPECT_CALL(*test_bqr_handler_, HandleEnergyMonitoringEvent(event)).Times(1);
+
+    // Events before setting BQR version are ignored by the handler.
+    test_bqr_handler_callack_->OnPacketCallback(event);
+
+    // Events after setting BQR version are processed by the handler.
+    test_bqr_handler_callack_->OnPacketCallback(CreateVendorCapabilityEvent(BqrVersion::kV7));
+    test_bqr_handler_callack_->OnPacketCallback(event);
+}
+
+TEST_F(BqrHandlerTest, HandleOffloadEvent) {
+    auto event = CreateOffloadEvent();
+    EXPECT_CALL(*test_bqr_handler_, HandleOffloadEvent(event)).Times(1);
 
     // Events before setting BQR version are ignored by the handler.
     test_bqr_handler_callack_->OnPacketCallback(event);

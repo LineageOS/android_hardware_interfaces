@@ -238,4 +238,84 @@ TEST(GRPCVehicleProxyServerUnitTest, Unsubscribe) {
     EXPECT_EQ(returnStatus.status_code(), proto::StatusCode::OK);
 }
 
+TEST(GRPCVehicleProxyServerUnitTest, SetValues_AsyncCallbackAfterTimeout) {
+    auto mockHardware = std::make_unique<MockVehicleHardware>();
+    MockVehicleHardware* mockHardwarePtr = mockHardware.get();
+    GrpcVehicleProxyServer server = GrpcVehicleProxyServer("", std::move(mockHardware));
+
+    ::grpc::ServerContext context;
+    proto::VehiclePropValueRequests requests;
+    proto::SetValueResults results;
+
+    auto* request = requests.add_requests();
+    request->set_request_id(12345);
+    request->mutable_value()->set_prop(1);
+
+    std::shared_ptr<const IVehicleHardware::SetValuesCallback> capturedCallback;
+
+    EXPECT_CALL(*mockHardwarePtr, setValues(_, _))
+            .WillOnce([&capturedCallback](
+                              std::shared_ptr<const IVehicleHardware::SetValuesCallback> callback,
+                              const std::vector<aidlvhal::SetValueRequest>& requests) {
+                capturedCallback = callback;
+                return aidlvhal::StatusCode::OK;
+            });
+
+    // This call will timeout because capturedCallback is not invoked.
+    auto grpcStatus = server.SetValues(&context, &requests, &results);
+
+    EXPECT_FALSE(grpcStatus.ok());
+    EXPECT_EQ(grpcStatus.error_code(), ::grpc::StatusCode::INTERNAL);
+    EXPECT_EQ(grpcStatus.error_message(), "The underlying hardware set values timeout.");
+
+    // Now the SetValues stack frame is gone.
+    // Invoke the callback. If it was capturing by reference, this would be a UAF.
+    ASSERT_NE(capturedCallback, nullptr);
+    std::vector<aidlvhal::SetValueResult> aidlResults = {
+            {.requestId = 12345, .status = aidlvhal::StatusCode::OK}};
+
+    // This should not crash or trigger ASAN.
+    (*capturedCallback)(aidlResults);
+}
+
+TEST(GRPCVehicleProxyServerUnitTest, GetValues_AsyncCallbackAfterTimeout) {
+    auto mockHardware = std::make_unique<MockVehicleHardware>();
+    MockVehicleHardware* mockHardwarePtr = mockHardware.get();
+    GrpcVehicleProxyServer server = GrpcVehicleProxyServer("", std::move(mockHardware));
+
+    ::grpc::ServerContext context;
+    proto::VehiclePropValueRequests requests;
+    proto::GetValueResults results;
+
+    auto* request = requests.add_requests();
+    request->set_request_id(12345);
+    request->mutable_value()->set_prop(1);
+
+    std::shared_ptr<const IVehicleHardware::GetValuesCallback> capturedCallback;
+
+    EXPECT_CALL(*mockHardwarePtr, getValues(_, _))
+            .WillOnce([&capturedCallback](
+                              std::shared_ptr<const IVehicleHardware::GetValuesCallback> callback,
+                              const std::vector<aidlvhal::GetValueRequest>& requests) {
+                capturedCallback = callback;
+                return aidlvhal::StatusCode::OK;
+            });
+
+    // This call will timeout because capturedCallback is not invoked.
+    auto grpcStatus = server.GetValues(&context, &requests, &results);
+
+    EXPECT_FALSE(grpcStatus.ok());
+    EXPECT_EQ(grpcStatus.error_code(), ::grpc::StatusCode::INTERNAL);
+    EXPECT_EQ(grpcStatus.error_message(), "The underlying hardware get values timeout.");
+
+    // Now the GetValues stack frame is gone.
+    // Invoke the callback. If it was capturing by reference, this would be a UAF.
+    ASSERT_NE(capturedCallback, nullptr);
+    std::vector<aidlvhal::GetValueResult> aidlResults = {
+            {.requestId = 12345, .status = aidlvhal::StatusCode::OK}};
+
+    // This should not crash or trigger ASAN.
+    (*capturedCallback)(aidlResults);
+}
+
 }  // namespace android::hardware::automotive::vehicle::virtualization

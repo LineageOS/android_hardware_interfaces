@@ -1,0 +1,11 @@
+package {
+    default_applicable_licenses: ["hardware_interfaces_license"],
+}
+
+prebuilt_etc {
+    name: "libnfc-hal.conf-default",
+    src: "libnfc-hal.conf",
+    proprietary: true,
+    vendor: true,
+    filename: "libnfc-hal.conf",
+}

@@ -55,15 +55,15 @@ pub fn send_attestation_id_info<T: SerializedChannel>(
     // and populate the TA with this information. On a real device, a factory provisioning
     // process would populate this information.
     let attest_ids = attestation_id_info();
-    if let Err(e) = kmr_hal::send_attest_ids(channel.lock().unwrap().deref_mut(), attest_ids) {
+    match kmr_hal::send_attest_ids(channel.lock().unwrap().deref_mut(), attest_ids) { Err(e) => {
         error!(
             "Failed to send attestation ID info: {e:?}. \
                Core functionality will be available, but attestation functionality will likely \
                to be affected"
         );
-    } else {
+    } _ => {
         info!("Successfully sent non-secure attestation ID info to TA.");
-    }
+    }}
     Ok(())
 }
 

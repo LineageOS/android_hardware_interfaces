@@ -1527,32 +1527,6 @@ TEST_P(GraphicsComposerAidlV4Test, StartHdcpNegotiation) {
     }
 }
 
-TEST_P(GraphicsComposerAidlV4Test, StartHdcpNegotiation_CallbackReceived) {
-    if (::android::base::GetIntProperty("ro.vendor.api_level", 0) < 202604) {
-        GTEST_SKIP() << "HDCP requirements not enforced until API level 202604";
-        return;
-    }
-    for (const auto& display : mDisplays) {
-        const auto& [connectionTypeStatus, connectionType] =
-                mComposerClient->getDisplayConnectionType(display.getDisplayId());
-        EXPECT_TRUE(connectionTypeStatus.isOk());
-        if (connectionType == DisplayConnectionType::EXTERNAL) {
-            mComposerClient->clearHdcpLevelsChanged();
-            constexpr HdcpLevels kHdcpLevels = {.connectedLevel = HdcpLevel::HDCP_V2_1,
-                                                .maxLevel = HdcpLevel::HDCP_V2_3};
-            auto displayId = display.getDisplayId();
-            const auto& status = mComposerClient->startHdcpNegotiation(displayId, kHdcpLevels);
-            if (!status.isOk() && status.getExceptionCode() == EX_SERVICE_SPECIFIC &&
-                status.getServiceSpecificError() == IComposerClient::EX_UNSUPPORTED) {
-                GTEST_FAIL() << "startHdcpNegotiation is not supported: " << displayId;
-                continue;
-            }
-            ASSERT_TRUE(status.isOk());
-            EXPECT_TRUE(mComposerClient->waitForHdcpLevelsChanged(display.getDisplayId(), 10s));
-        }
-    }
-}
-
 TEST_P(GraphicsComposerAidlV4Test, StartHdcpNegotiation_BadDisplay) {
     if (::android::base::GetIntProperty("ro.vendor.api_level", 0) < 202604) {
         GTEST_SKIP() << "HDCP requirements not enforced until API level 202604";
@@ -1624,14 +1598,15 @@ class GraphicsComposerAidlV5Test : public GraphicsComposerAidlTest {
 
 TEST_P(GraphicsComposerAidlV5Test, GetDisplayKnownVsyncSample) {
     for (const auto& display : mDisplays) {
-        const auto& [status, vsyncSample] =
-                mComposerClient->getDisplayKnownVsyncSample(display.getDisplayId());
+        const int64_t displayId = display.getDisplayId();
+        const auto& [status, vsyncSample] = mComposerClient->getDisplayKnownVsyncSample(displayId);
 
         // Handle case where the API is not supported by the hardware composer.
         // This is an optional API.
         if (!status.isOk() && status.getExceptionCode() == EX_SERVICE_SPECIFIC &&
             status.getServiceSpecificError() == IComposerClient::EX_UNSUPPORTED) {
-            GTEST_SUCCEED() << "getDisplayKnownVsyncSample is not supported on this display.";
+            GTEST_SUCCEED() << "getDisplayKnownVsyncSample is not supported on display "
+                            << displayId;
             continue;
         }
 
@@ -1642,6 +1617,33 @@ TEST_P(GraphicsComposerAidlV5Test, GetDisplayKnownVsyncSample) {
         EXPECT_GE(vsyncSample.timestampNs, 0) << "Timestamp should be non-negative.";
         EXPECT_GT(vsyncSample.vsyncPeriodNs, 0)
                 << "Vsync period should be positive. Got: " << vsyncSample.vsyncPeriodNs;
+
+        // The period in the sample should match the display's current vsync period.
+        const auto& [vsyncStatus, vsyncPeriodNanos] =
+                mComposerClient->getDisplayVsyncPeriod(displayId);
+        if (vsyncStatus.isOk()) {
+            EXPECT_EQ(vsyncSample.vsyncPeriodNs, vsyncPeriodNanos)
+                    << "Vsync period in sample does not match getDisplayVsyncPeriod";
+        }
+
+        // Verify that the vsync timestamp eventually changes over time.
+        EXPECT_TRUE(mComposerClient->setPowerMode(displayId, PowerMode::ON).isOk());
+
+        bool refreshed = false;
+        const int64_t initialTimestampNs = vsyncSample.timestampNs;
+        for (int i = 0; i < 10; ++i) {
+            std::this_thread::sleep_for(500ms);
+            const auto& [pollStatus, pollSample] =
+                    mComposerClient->getDisplayKnownVsyncSample(displayId);
+            ASSERT_TRUE(pollStatus.isOk()) << "Failed to poll vsync sample";
+
+            if (pollSample.timestampNs > initialTimestampNs) {
+                refreshed = true;
+                break;
+            }
+        }
+
+        EXPECT_TRUE(refreshed) << "Vsync timestamp did not refresh after 5 seconds";
     }
 }
 
@@ -1762,7 +1764,7 @@ class GraphicsComposerAidlCommandTest : public GraphicsComposerAidlTest {
             writer.setLayerDataspace(display.getDisplayId(), layer, common::Dataspace::UNKNOWN);
 
             writer.validateDisplay(display.getDisplayId(), ComposerClientWriter::kNoTimestamp,
-                                   ComposerClientWrapper::kNoFrameIntervalNs);
+                                   ComposerClientWrapper::kNoFrameIntervalNs, std::nullopt);
             execute();
             ASSERT_TRUE(getReader(display.getDisplayId()).takeErrors().empty());
 
@@ -1781,7 +1783,7 @@ class GraphicsComposerAidlCommandTest : public GraphicsComposerAidlTest {
             writer.setLayerSurfaceDamage(display.getDisplayId(), layer,
                                          std::vector<Rect>(1, {0, 0, 10, 10}));
             writer.validateDisplay(display.getDisplayId(), ComposerClientWriter::kNoTimestamp,
-                                   ComposerClientWrapper::kNoFrameIntervalNs);
+                                   ComposerClientWrapper::kNoFrameIntervalNs, std::nullopt);
             execute();
             ASSERT_TRUE(getReader(display.getDisplayId()).takeErrors().empty());
 
@@ -1796,7 +1798,7 @@ class GraphicsComposerAidlCommandTest : public GraphicsComposerAidlTest {
             std::optional<ClockMonotonicTimestamp> expectedPresentTime, int64_t displayId,
             int32_t frameIntervalNs = ComposerClientWrapper::kNoFrameIntervalNs) {
         auto& writer = getWriter(displayId);
-        writer.validateDisplay(displayId, expectedPresentTime, frameIntervalNs);
+        writer.validateDisplay(displayId, expectedPresentTime, frameIntervalNs, std::nullopt);
         execute();
         EXPECT_TRUE(getReader(displayId).takeErrors().empty());
 
@@ -2086,6 +2088,47 @@ class GraphicsComposerAidlCommandTest : public GraphicsComposerAidlTest {
     std::unordered_map<int64_t, ComposerClientReader> mReaders GUARDED_BY(mReadersWritersMutex);
 };
 
+TEST_P(GraphicsComposerAidlCommandTest, StartHdcpNegotiation_CallbackReceived) {
+    if (::android::base::GetIntProperty("ro.vendor.api_level", 0) < 202604) {
+        GTEST_SKIP() << "HDCP requirements not enforced until API level 202604";
+        return;
+    }
+    for (const auto& display : mDisplays) {
+        auto& writer = getWriter(display.getDisplayId());
+        const auto& [connectionTypeStatus, connectionType] =
+                mComposerClient->getDisplayConnectionType(display.getDisplayId());
+        EXPECT_TRUE(connectionTypeStatus.isOk());
+        if (connectionType == DisplayConnectionType::EXTERNAL) {
+            mComposerClient->clearHdcpLevelsChanged();
+            constexpr HdcpLevels kHdcpLevels = {.connectedLevel = HdcpLevel::HDCP_V2_1,
+                                                .maxLevel = HdcpLevel::HDCP_V2_3};
+            auto displayId = display.getDisplayId();
+            const auto& status = mComposerClient->startHdcpNegotiation(displayId, kHdcpLevels);
+            if (!status.isOk() && status.getExceptionCode() == EX_SERVICE_SPECIFIC &&
+                status.getServiceSpecificError() == IComposerClient::EX_UNSUPPORTED) {
+                GTEST_FAIL() << "startHdcpNegotiation is not supported: " << displayId;
+                continue;
+            }
+            ASSERT_TRUE(status.isOk());
+
+            // Send frames periodically until we receive the callback,
+            // which indicates the HDCP levels have changed.
+            constexpr auto kFrameInterval = 1s;
+            constexpr auto kTotalTimeout = 10s;
+            auto startTime = std::chrono::steady_clock::now();
+            bool callbackReceived = false;
+            while (!callbackReceived &&
+                   std::chrono::steady_clock::now() - startTime < kTotalTimeout) {
+                sendRefreshFrame(display, nullptr);
+                callbackReceived = mComposerClient->waitForHdcpLevelsChanged(display.getDisplayId(),
+                                                                             kFrameInterval);
+            }
+            EXPECT_TRUE(callbackReceived) << "Did not receive HDCP levels changed callback within timeout for display "
+                              << display.getDisplayId();
+        }
+    }
+}
+
 TEST_P(GraphicsComposerAidlCommandTest, SetColorTransform) {
     for (const auto& display : mDisplays) {
         auto& writer = getWriter(display.getDisplayId());
@@ -2208,7 +2251,7 @@ TEST_P(GraphicsComposerAidlCommandTest, ValidDisplay) {
     for (const auto& display : mDisplays) {
         auto& writer = getWriter(display.getDisplayId());
         writer.validateDisplay(display.getDisplayId(), ComposerClientWriter::kNoTimestamp,
-                               ComposerClientWrapper::kNoFrameIntervalNs);
+                               ComposerClientWrapper::kNoFrameIntervalNs, std::nullopt);
         execute();
     }
 }
@@ -2217,7 +2260,7 @@ TEST_P(GraphicsComposerAidlCommandTest, AcceptDisplayChanges) {
     for (const auto& display : mDisplays) {
         auto& writer = getWriter(display.getDisplayId());
         writer.validateDisplay(display.getDisplayId(), ComposerClientWriter::kNoTimestamp,
-                               ComposerClientWrapper::kNoFrameIntervalNs);
+                               ComposerClientWrapper::kNoFrameIntervalNs, std::nullopt);
         writer.acceptDisplayChanges(display.getDisplayId());
         execute();
     }
@@ -2227,7 +2270,7 @@ TEST_P(GraphicsComposerAidlCommandTest, PresentDisplay) {
     for (const auto& display : mDisplays) {
         auto& writer = getWriter(display.getDisplayId());
         writer.validateDisplay(display.getDisplayId(), ComposerClientWriter::kNoTimestamp,
-                               ComposerClientWrapper::kNoFrameIntervalNs);
+                               ComposerClientWrapper::kNoFrameIntervalNs, std::nullopt);
         writer.presentDisplay(display.getDisplayId());
         execute();
     }
@@ -2270,7 +2313,7 @@ TEST_P(GraphicsComposerAidlCommandTest, PresentDisplayNoLayerStateChanges) {
                                   /*acquireFence*/ -1);
             writer.setLayerDataspace(display.getDisplayId(), layer, Dataspace::UNKNOWN);
             writer.validateDisplay(display.getDisplayId(), ComposerClientWriter::kNoTimestamp,
-                                   ComposerClientWrapper::kNoFrameIntervalNs);
+                                   ComposerClientWrapper::kNoFrameIntervalNs, std::nullopt);
             execute();
             if (!getReader(display.getDisplayId())
                          .takeChangedCompositionTypes(display.getDisplayId())
@@ -2318,7 +2361,7 @@ TEST_P(GraphicsComposerAidlCommandTest, SetLayerCursorPosition) {
         configureLayer(display, layer, Composition::CURSOR, displayFrame, cropRect);
         writer.setLayerDataspace(display.getDisplayId(), layer, Dataspace::UNKNOWN);
         writer.validateDisplay(display.getDisplayId(), ComposerClientWriter::kNoTimestamp,
-                               ComposerClientWrapper::kNoFrameIntervalNs);
+                               ComposerClientWrapper::kNoFrameIntervalNs, std::nullopt);
 
         execute();
 
@@ -2335,7 +2378,7 @@ TEST_P(GraphicsComposerAidlCommandTest, SetLayerCursorPosition) {
 
         writer.setLayerCursorPosition(display.getDisplayId(), layer, /*x*/ 0, /*y*/ 0);
         writer.validateDisplay(display.getDisplayId(), ComposerClientWriter::kNoTimestamp,
-                               ComposerClientWrapper::kNoFrameIntervalNs);
+                               ComposerClientWrapper::kNoFrameIntervalNs, std::nullopt);
         execute();
     }
 }
@@ -2558,7 +2601,7 @@ TEST_P(GraphicsComposerAidlCommandTest, DisplayDecoration) {
         writer.setLayerBuffer(displayId, layer, /*slot*/ 0, decorBuffer->handle,
                               /*acquireFence*/ -1);
         writer.validateDisplay(displayId, ComposerClientWriter::kNoTimestamp,
-                               ComposerClientWrapper::kNoFrameIntervalNs);
+                               ComposerClientWrapper::kNoFrameIntervalNs, std::nullopt);
         execute();
         if (support) {
             ASSERT_TRUE(getReader(display.getDisplayId()).takeErrors().empty());
@@ -3347,7 +3390,7 @@ TEST_P(GraphicsComposerAidlCommandTest, MultiThreadedPresent) {
         lock.unlock();
 
         writer.validateDisplay(displayId, ComposerClientWriter::kNoTimestamp,
-                               ComposerClientWrapper::kNoFrameIntervalNs);
+                               ComposerClientWrapper::kNoFrameIntervalNs, std::nullopt);
         execute(writer, reader);
 
         threads.emplace_back([this, displayId, &readers, &readersMutex]() {
@@ -3797,7 +3840,7 @@ TEST_P(GraphicsComposerAidlCommandV4Test, SetUnsupportedLayerLuts) {
                                   /*acquireFence*/ -1);
             writer.setLayerLuts(display.getDisplayId(), layer, luts);
             writer.validateDisplay(display.getDisplayId(), ComposerClientWriter::kNoTimestamp,
-                                   ComposerClientWrapper::kNoFrameIntervalNs);
+                                   ComposerClientWrapper::kNoFrameIntervalNs, std::nullopt);
             execute();
             const auto errors = getReader(display.getDisplayId()).takeErrors();
             if (errors.size() == 1 && errors[0].errorCode == IComposerClient::EX_UNSUPPORTED) {
@@ -3874,6 +3917,38 @@ TEST_P(GraphicsComposerAidlCommandV5Test, SetActiveConfigDisplayCommand_BadConfi
     }
 }
 
+class GraphicsComposerAidlCommandV6Test : public GraphicsComposerAidlCommandTest {
+  protected:
+    void SetUp() override {
+        GraphicsComposerAidlTest::SetUp();
+        if (getInterfaceVersion() < 6) {
+            GTEST_SKIP() << "Device interface version is expected to be >= 6";
+        }
+    }
+};
+
+TEST_P(GraphicsComposerAidlCommandV6Test, SetVsyncId) {
+    for (const auto& display : mDisplays) {
+        const int64_t displayId = display.getDisplayId();
+        auto& writer = getWriter(displayId);
+        auto& reader = getReader(displayId);
+
+        writer.validateDisplay(displayId, ComposerClientWriter::kNoTimestamp,
+                               ComposerClientWrapper::kNoFrameIntervalNs, 42);
+        execute();
+        EXPECT_TRUE(reader.takeErrors().empty());
+
+        writer.presentDisplay(displayId);
+        execute();
+        EXPECT_TRUE(reader.takeErrors().empty());
+
+        writer.presentOrvalidateDisplay(displayId, ComposerClientWriter::kNoTimestamp,
+                                        ComposerClientWrapper::kNoFrameIntervalNs, std::nullopt);
+        execute();
+        EXPECT_TRUE(reader.takeErrors().empty());
+    }
+}
+
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(GraphicsComposerAidlCommandTest);
 INSTANTIATE_TEST_SUITE_P(
         PerInstance, GraphicsComposerAidlCommandTest,
@@ -3922,6 +3997,12 @@ INSTANTIATE_TEST_SUITE_P(
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(GraphicsComposerAidlCommandV5Test);
 INSTANTIATE_TEST_SUITE_P(
         PerInstance, GraphicsComposerAidlCommandV5Test,
+        testing::ValuesIn(::android::getAidlHalInstanceNames(IComposer::descriptor)),
+        ::android::PrintInstanceNameToString);
+
+GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(GraphicsComposerAidlCommandV6Test);
+INSTANTIATE_TEST_SUITE_P(
+        PerInstance, GraphicsComposerAidlCommandV6Test,
         testing::ValuesIn(::android::getAidlHalInstanceNames(IComposer::descriptor)),
         ::android::PrintInstanceNameToString);
 }  // namespace aidl::android::hardware::graphics::composer3::vts

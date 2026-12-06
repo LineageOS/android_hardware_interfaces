@@ -29,10 +29,11 @@ namespace bluetooth_hal::transport {
  */
 class MockTransportFactory {
   public:
-    MOCK_METHOD(TransportInstance&, GetTransport, (), ());
-    MOCK_METHOD(bool, UpdateTransportType, (TransportType requested_type), ());
-    MOCK_METHOD(TransportType, GetTransportType, (), ());
-    MOCK_METHOD(void, CleanupTransport, (), ());
+    MOCK_METHOD(TransportInstance&, GetMainTransport, (), ());
+    MOCK_METHOD(TransportInstance&, GetTransport, (TransportType type), ());
+    MOCK_METHOD(bool, UpdateMainTransport, (TransportType requested_type), ());
+    MOCK_METHOD(TransportType, GetMainTransportType, (), ());
+    MOCK_METHOD(void, CleanupTransports, (), ());
     MOCK_METHOD(bool, RegisterVendorTransport,
                 (TransportType type, TransportFactory::FactoryFn factory), ());
     MOCK_METHOD(bool, UnregisterVendorTransport, (TransportType type), ());

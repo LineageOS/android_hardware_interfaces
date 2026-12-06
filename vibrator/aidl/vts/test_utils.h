@@ -16,6 +16,7 @@
 #ifndef VIBRATOR_HAL_TEST_UTILS_H
 #define VIBRATOR_HAL_TEST_UTILS_H
 
+#include <android-base/properties.h>
 #include <android/binder_auto_utils.h>
 #include <gtest/gtest.h>
 
@@ -25,7 +26,19 @@ using namespace ::std::chrono_literals;
 
 // Timeout to wait for vibration callback completion.
 // This matches the timeout used by the platform, after which it will be assumed to have failed.
-static const std::chrono::milliseconds VIBRATION_CALLBACK_TIMEOUT = 1000ms;
+// On virtual devices (Cuttlefish/emulators), thread scheduling delays in host cloud presubmit
+// containers can cause callbacks to drift. We relax the timeout to 3000ms for virtual devices.
+static const std::chrono::milliseconds VIBRATION_CALLBACK_TIMEOUT = []() {
+    auto hardware = ::android::base::GetProperty("ro.hardware", "");
+    if (::android::base::GetBoolProperty("ro.boot.qemu", false) ||
+        ::android::base::GetBoolProperty("ro.hardware.virtual_device", false) ||
+        hardware.find("cutf") != std::string::npos ||
+        hardware.find("goldfish") != std::string::npos ||
+        hardware.find("ranchu") != std::string::npos) {
+        return 3000ms;
+    }
+    return 1000ms;
+}();
 
 static const int64_t FMQ_TIMEOUT_NANOS =
         std::chrono::duration_cast<std::chrono::nanoseconds>(VIBRATION_CALLBACK_TIMEOUT).count();

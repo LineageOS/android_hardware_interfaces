@@ -44,6 +44,8 @@
 #include "bluetooth_hal/hal_packet.h"
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/util/files.h"
+#include "bluetooth_hal/util/flags.h"
+#include "bluetooth_hal/util/power/wakelock.h"
 #include "bluetooth_hal/util/worker.h"
 
 namespace bluetooth_hal::debug {
@@ -52,7 +54,10 @@ namespace {
 using ::bluetooth_hal::config::HalConfigLoader;
 using ::bluetooth_hal::hci::HalPacket;
 using ::bluetooth_hal::hci::HciPacketType;
+using ::bluetooth_hal::util::QueueMode;
 using ::bluetooth_hal::util::Worker;
+using ::bluetooth_hal::util::power::ScopedWakelock;
+using ::bluetooth_hal::util::power::WakeSource;
 
 using ::bluetooth_hal::util::CloseLogFileStream;
 using ::bluetooth_hal::util::DeleteOldestFiles;
@@ -100,6 +105,7 @@ constexpr std::string_view kLogDirectory = "/data/vendor/bluetooth";
 constexpr std::string_view kLogFilePrefix = "btsnoop_hci_vnd";
 constexpr std::string_view kBtLogPathPrefix = "/data/vendor/bluetooth/btsnoop_hci_vnd";
 constexpr int kMaxLogFileCount = 10;
+constexpr size_t kVndSnoopMaxQueueSize = 100;
 
 constexpr std::string kBtLogModeFiltered = "filtered";
 constexpr std::string kBtLogModeDisabled = "disabled";
@@ -193,8 +199,14 @@ class LoggerTask {
 class LoggerHandler {
   public:
     LoggerHandler() {
-        logger_thread_ = std::make_unique<Worker<LoggerTask>>(
-                std::bind_front(&LoggerHandler::TaskHandler, this));
+        if (IS_FLAG_ENABLED(vnd_snoop_logger_evict_mode)) {
+            logger_thread_ = std::make_unique<Worker<LoggerTask>>(
+                    std::bind_front(&LoggerHandler::TaskHandler, this), kVndSnoopMaxQueueSize,
+                    QueueMode::kEvict);
+        } else {
+            logger_thread_ = std::make_unique<Worker<LoggerTask>>(
+                    std::bind_front(&LoggerHandler::TaskHandler, this));
+        }
     }
 
     ~LoggerHandler() {
@@ -262,6 +274,7 @@ class LoggerHandler {
             return;
         }
 
+        ScopedWakelock wakelock(WakeSource::kSnoopLogger, packet.GetType());
         const HciPacketType type = packet.GetType();
         const std::vector<uint8_t> payload = packet.GetBody();
 

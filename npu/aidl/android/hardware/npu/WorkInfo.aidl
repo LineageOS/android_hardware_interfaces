@@ -91,8 +91,7 @@ parcelable WorkInfo {
     long timestampMs;
 
     /**
-     * An identifier for the NPU that is involved with the work. The first device must be 0,
-     * and subsequent NPUs (if any) increase serially from there (0, 1, 2, etc.).
+     * An identifier for the NPU that is involved with the work. Must be non-negative.
      */
     int deviceNumber;
 }

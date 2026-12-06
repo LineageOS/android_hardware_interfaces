@@ -308,6 +308,12 @@ bool maybeOverrideAllowAnyMode(bool allowAnyMode) {
     if (!build_type.empty() && build_type != "user") {
         return true;
     }
+    // If the device is unlocked the dice chain cannot be expected to be in
+    // normal mode even on user images.
+    if (::android::base::GetProperty("ro.boot.vbmeta.device_state", "") == "unlocked" ||
+        ::android::base::GetProperty("ro.boot.verifiedbootstate", "green") != "green") {
+        return true;
+    }
     return allowAnyMode;
 }
 
@@ -321,7 +327,7 @@ ErrMsgOr<std::vector<BccEntryData>> validateBcc(const cppbor::Array* bcc,
 
     auto chain =
             hwtrust::DiceChain::Verify(encodedBcc, kind, allowAnyMode, deviceSuffix(instanceName));
-    if (!chain.ok()) {
+    if (!chain.has_value()) {
         return chain.error().message();
     }
     if (!allowDegenerate && !chain->IsProper()) {
@@ -329,7 +335,7 @@ ErrMsgOr<std::vector<BccEntryData>> validateBcc(const cppbor::Array* bcc,
     }
 
     auto keys = chain->CosePublicKeys();
-    if (!keys.ok()) {
+    if (!keys.has_value()) {
         return keys.error().message();
     }
     std::vector<BccEntryData> result;
@@ -763,8 +769,10 @@ ErrMsgOr<hwtrust::DiceChain::Kind> getDiceChainKind() {
         return hwtrust::DiceChain::Kind::kVsr14;
     } else if (vendor_api_level == 202404) {
         return hwtrust::DiceChain::Kind::kVsr15;
-    } else if (vendor_api_level > 202404) {
+    } else if (vendor_api_level == 202504 || vendor_api_level == 202604) {
         return hwtrust::DiceChain::Kind::kVsr16;
+    } else if (vendor_api_level >= 202704) {
+        return hwtrust::DiceChain::Kind::kVsr18;
     } else {
         return "Unsupported vendor API level: " + std::to_string(vendor_api_level);
     }
@@ -774,7 +782,8 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyCsr(
         const cppbor::Array& keysToSign, const std::vector<uint8_t>& encodedCsr,
         const RpcHardwareInfo& rpcHardwareInfo, const std::string& instanceName,
         const std::vector<uint8_t>& challenge, bool isFactory, bool allowAnyMode = false,
-        bool allowDegenerate = true, bool requireUdsCerts = false) {
+        bool allowDegenerate = true, bool requireUdsCerts = false,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors = {}) {
     if (rpcHardwareInfo.versionNumber != 3) {
         return "Remotely provisioned component version (" +
                std::to_string(rpcHardwareInfo.versionNumber) +
@@ -789,15 +798,15 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyCsr(
     allowAnyMode = maybeOverrideAllowAnyMode(allowAnyMode);
 
     auto csr = hwtrust::Csr::validate(encodedCsr, *diceChainKind, isFactory, allowAnyMode,
-                                      deviceSuffix(instanceName));
+                                      deviceSuffix(instanceName), udsTrustAnchors);
 
-    if (!csr.ok()) {
+    if (!csr.has_value()) {
         return csr.error().message();
     }
 
     if (!allowDegenerate) {
         auto diceChain = csr->getDiceChain();
-        if (!diceChain.ok()) {
+        if (!diceChain.has_value()) {
             return diceChain.error().message();
         }
 
@@ -811,7 +820,7 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyCsr(
     }
 
     auto equalChallenges = csr->compareChallenge(challenge);
-    if (!equalChallenges.ok()) {
+    if (!equalChallenges.has_value()) {
         return equalChallenges.error().message();
     }
 
@@ -820,7 +829,7 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyCsr(
     }
 
     auto equalKeysToSign = csr->compareKeysToSign(keysToSign.encode());
-    if (!equalKeysToSign.ok()) {
+    if (!equalKeysToSign.has_value()) {
         return equalKeysToSign.error().message();
     }
 
@@ -845,43 +854,42 @@ ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyCsr(
     return std::unique_ptr<cppbor::Array>(csrPayloadDecoded.release()->asArray());
 }
 
-ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyFactoryCsr(const cppbor::Array& keysToSign,
-                                                          const std::vector<uint8_t>& csr,
-                                                          const RpcHardwareInfo& rpcHardwareInfo,
-                                                          const std::string& instanceName,
-                                                          const std::vector<uint8_t>& challenge,
-                                                          bool strict, bool allowDegenerate,
-                                                          bool requireUdsCerts) {
+ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyFactoryCsr(
+        const cppbor::Array& keysToSign, const std::vector<uint8_t>& csr,
+        const RpcHardwareInfo& rpcHardwareInfo, const std::string& instanceName,
+        const std::vector<uint8_t>& challenge, bool strict, bool allowDegenerate,
+        bool requireUdsCerts, const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
     bool isFactory = !strict;
     return verifyCsr(keysToSign, csr, rpcHardwareInfo, instanceName, challenge, isFactory,
-                     /*allowAnyMode=*/false, allowDegenerate, requireUdsCerts);
+                     /*allowAnyMode=*/false, allowDegenerate, requireUdsCerts, udsTrustAnchors);
 }
 
-ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyProductionCsr(const cppbor::Array& keysToSign,
-                                                             const std::vector<uint8_t>& csr,
-                                                             const RpcHardwareInfo& rpcHardwareInfo,
-                                                             const std::string& instanceName,
-                                                             const std::vector<uint8_t>& challenge,
-                                                             bool allowAnyMode) {
+ErrMsgOr<std::unique_ptr<cppbor::Array>> verifyProductionCsr(
+        const cppbor::Array& keysToSign, const std::vector<uint8_t>& csr,
+        const RpcHardwareInfo& rpcHardwareInfo, const std::string& instanceName,
+        const std::vector<uint8_t>& challenge, bool allowAnyMode,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
     return verifyCsr(keysToSign, csr, rpcHardwareInfo, instanceName, challenge, /*isFactory=*/false,
-                     allowAnyMode);
+                     allowAnyMode, /*allowDegenerate=*/true, /*requireUdsCerts=*/false,
+                     udsTrustAnchors);
 }
 
-ErrMsgOr<hwtrust::DiceChain> getDiceChain(const std::vector<uint8_t>& encodedCsr, bool isFactory,
-                                          bool allowAnyMode, std::string_view instanceName) {
+ErrMsgOr<hwtrust::DiceChain> getDiceChain(
+        const std::vector<uint8_t>& encodedCsr, bool isFactory, bool allowAnyMode,
+        std::string_view instanceName, const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
     auto diceChainKind = getDiceChainKind();
     if (!diceChainKind) {
         return diceChainKind.message();
     }
 
     auto csr = hwtrust::Csr::validate(encodedCsr, *diceChainKind, isFactory, allowAnyMode,
-                                      deviceSuffix(instanceName));
-    if (!csr.ok()) {
+                                      deviceSuffix(instanceName), udsTrustAnchors);
+    if (!csr.has_value()) {
         return csr.error().message();
     }
 
     auto diceChain = csr->getDiceChain();
-    if (!diceChain.ok()) {
+    if (!diceChain.has_value()) {
         return diceChain.error().message();
     }
 
@@ -889,9 +897,10 @@ ErrMsgOr<hwtrust::DiceChain> getDiceChain(const std::vector<uint8_t>& encodedCsr
 }
 
 ErrMsgOr<bool> isCsrWithProperDiceChain(const std::vector<uint8_t>& encodedCsr,
-                                        const std::string& instanceName) {
-    auto diceChain =
-            getDiceChain(encodedCsr, /*isFactory=*/false, /*allowAnyMode=*/true, instanceName);
+                                        const std::string& instanceName,
+                                        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
+    auto diceChain = getDiceChain(encodedCsr, /*isFactory=*/false, /*allowAnyMode=*/true,
+                                  instanceName, udsTrustAnchors);
     if (!diceChain) {
         return diceChain.message();
     }
@@ -909,102 +918,101 @@ std::string hexlify(const std::vector<uint8_t>& bytes) {
     return ss.str();
 }
 
-ErrMsgOr<bool> compareRootPublicKeysInDiceChains(const std::vector<uint8_t>& encodedCsr1,
-                                                 std::string_view instanceName1,
-                                                 const std::vector<uint8_t>& encodedCsr2,
-                                                 std::string_view instanceName2) {
-    auto diceChain1 =
-            getDiceChain(encodedCsr1, /*isFactory=*/false, /*allowAnyMode=*/true, instanceName1);
+ErrMsgOr<bool> compareRootPublicKeysInDiceChains(
+        const std::vector<uint8_t>& encodedCsr1, std::string_view instanceName1,
+        const std::vector<uint8_t>& encodedCsr2, std::string_view instanceName2,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
+    auto diceChain1 = getDiceChain(encodedCsr1, /*isFactory=*/false, /*allowAnyMode=*/true,
+                                   instanceName1, udsTrustAnchors);
     if (!diceChain1) {
         return diceChain1.message();
     }
 
-    auto proper1 = diceChain1->IsProper();
-    if (!proper1) {
-        return std::string(instanceName1) + " has a degenerate DICE chain:\n" +
-               hexlify(encodedCsr1);
-    }
-
-    auto diceChain2 =
-            getDiceChain(encodedCsr2, /*isFactory=*/false, /*allowAnyMode=*/true, instanceName2);
+    auto diceChain2 = getDiceChain(encodedCsr2, /*isFactory=*/false, /*allowAnyMode=*/true,
+                                   instanceName2, udsTrustAnchors);
     if (!diceChain2) {
         return diceChain2.message();
     }
 
-    auto proper2 = diceChain2->IsProper();
-    if (!proper2) {
-        return std::string(instanceName2) + " has a degenerate DICE chain:\n" +
-               hexlify(encodedCsr2);
+    if (!diceChain1->IsProper() && !diceChain2->IsProper()) {
+        return "Both DICE chains are degenerate; at least one must be proper.";
     }
 
     auto result = diceChain1->compareRootPublicKey(*diceChain2);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return result.error().message();
     }
 
     return *result;
 }
 
-ErrMsgOr<std::string> getLeafComponentNameFromDiceChain(const std::vector<uint8_t>& encodedCsr,
-                                                        std::string_view instanceName) {
-    auto diceChain =
-            getDiceChain(encodedCsr, /*isFactory=*/false, /*allowAnyMode=*/true, instanceName);
+ErrMsgOr<std::string> getLeafComponentNameFromDiceChain(
+        const std::vector<uint8_t>& encodedCsr, std::string_view instanceName,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
+    auto diceChain = getDiceChain(encodedCsr, /*isFactory=*/false, /*allowAnyMode=*/true,
+                                  instanceName, udsTrustAnchors);
     if (!diceChain) {
         return ErrMsgOr<std::string>::Err(diceChain.message());
     }
 
     auto leafComponentName = diceChain->leafComponentName();
-    if (!leafComponentName.ok()) {
+    if (!leafComponentName.has_value()) {
         return ErrMsgOr<std::string>::Err(leafComponentName.error().message());
     }
 
     return ErrMsgOr<std::string>::Ok(std::move(*leafComponentName));
 }
 
-ErrMsgOr<bool> verifyComponentNameInKeyMintDiceChain(const std::vector<uint8_t>& encodedCsr) {
-    auto componentName = getLeafComponentNameFromDiceChain(encodedCsr, DEFAULT_INSTANCE_NAME);
+ErrMsgOr<bool> verifyComponentNameInKeyMintDiceChain(
+        const std::vector<uint8_t>& encodedCsr,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
+    auto componentName =
+            getLeafComponentNameFromDiceChain(encodedCsr, DEFAULT_INSTANCE_NAME, udsTrustAnchors);
     if (!componentName) {
         return componentName.message();
     }
     return componentName->find(kKeyMintComponentName) != std::string::npos;
 }
 
-ErrMsgOr<bool> hasNonNormalModeInDiceChain(const std::vector<uint8_t>& encodedCsr,
-                                           std::string_view instanceName) {
-    auto diceChain =
-            getDiceChain(encodedCsr, /*isFactory=*/false, /*allowAnyMode=*/true, instanceName);
+ErrMsgOr<bool> hasNonNormalModeInDiceChain(
+        const std::vector<uint8_t>& encodedCsr, std::string_view instanceName,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
+    auto diceChain = getDiceChain(encodedCsr, /*isFactory=*/false, /*allowAnyMode=*/true,
+                                  instanceName, udsTrustAnchors);
     if (!diceChain) {
         return diceChain.message();
     }
 
     auto hasNonNormalModeInDiceChain = diceChain->hasNonNormalMode();
-    if (!hasNonNormalModeInDiceChain.ok()) {
+    if (!hasNonNormalModeInDiceChain.has_value()) {
         return hasNonNormalModeInDiceChain.error().message();
     }
 
     return *hasNonNormalModeInDiceChain;
 }
 
-ErrMsgOr<int> countTrailingRkpVmMarkersInCsr(const std::vector<uint8_t>& encodedCsr,
-                                             std::string_view instanceName) {
+ErrMsgOr<int> countTrailingRkpVmMarkersInCsr(
+        const std::vector<uint8_t>& encodedCsr, std::string_view instanceName,
+        const std::vector<std::vector<uint8_t>>& udsTrustAnchors) {
     auto diceChainKind = getDiceChainKind();
     if (!diceChainKind) {
         return diceChainKind.message();
     }
 
     auto csr = hwtrust::Csr::validate(encodedCsr, *diceChainKind, /*isFactory=*/false,
-                                      /*allowAnyMode=*/true, deviceSuffix(instanceName));
-    if (!csr.ok()) {
+                                      /*allowAnyMode=*/true, deviceSuffix(instanceName),
+                                      udsTrustAnchors);
+    if (!csr.has_value()) {
         return csr.error().message();
     }
 
     auto diceChain = csr->getDiceChain();
-    if (!diceChain.ok()) {
+    if (!diceChain.has_value()) {
         return diceChain.error().message();
     }
 
     auto result = diceChain->countTrailingRkpVmMarkers(deviceSuffix(instanceName));
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return result.error().message();
     }
 

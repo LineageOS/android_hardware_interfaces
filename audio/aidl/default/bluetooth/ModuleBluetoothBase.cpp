@@ -72,8 +72,9 @@ AudioChannelLayout channelLayoutFromChannelMode(ChannelMode mode) {
 
 }  // namespace
 
-ModuleBluetoothBase::ModuleBluetoothBase(std::unique_ptr<Module::Configuration>&& config)
-    : Module(Type::BLUETOOTH, std::move(config)) {}
+ModuleBluetoothBase::ModuleBluetoothBase(std::unique_ptr<Module::Configuration>&& config,
+                                         bool isScoManagedByAudio)
+    : Module(Type::BLUETOOTH, std::move(config)), mIsScoManagedByAudio(isScoManagedByAudio) {}
 
 ndk::ScopedAStatus ModuleBluetoothBase::getBluetoothA2dp(
         std::shared_ptr<IBluetoothA2dp>* _aidl_return) {
@@ -170,7 +171,8 @@ ndk::ScopedAStatus ModuleBluetoothBase::setAudioPortConfig(const AudioPortConfig
     }
 
     auto fillConfig = [this](const AudioPort& port, AudioPortConfig* config) {
-        if (port.ext.getTag() == AudioPortExt::device) {
+        if (!getModuleDebug().simulateDeviceConnections &&
+            port.ext.getTag() == AudioPortExt::device) {
             CachedProxy proxy;
             auto status = findOrCreateProxy(port, proxy);
             if (status.isOk()) {
@@ -194,7 +196,7 @@ ndk::ScopedAStatus ModuleBluetoothBase::setAudioPortConfig(const AudioPortConfig
     };
     RETURN_STATUS_IF_ERROR(
             Module::setAudioPortConfigImpl(in_requested, fillConfig, out_suggested, _aidl_return));
-    if (portId != 0) {
+    if (!getModuleDebug().simulateDeviceConnections && portId != 0) {
         auto& ports = getConfig().ports;
         auto portIt = findById<AudioPort>(ports, portId);
         if (portIt != ports.end() && portIt->ext.getTag() == AudioPortExt::Tag::device) {
@@ -243,20 +245,24 @@ ndk::ScopedAStatus ModuleBluetoothBase::createInputStream(
         StreamContext&& context, const SinkMetadata& sinkMetadata,
         const std::vector<MicrophoneInfo>& microphones, std::shared_ptr<StreamIn>* result) {
     CachedProxy proxy;
-    RETURN_STATUS_IF_ERROR(fetchAndCheckProxy(context, proxy));
-    return createStreamInstance<StreamInBluetooth>(result, std::move(context), sinkMetadata,
-                                                   microphones, getBtProfileManagerHandles(),
-                                                   proxy.ptr, proxy.pcmConfig);
+    if (!getModuleDebug().simulateDeviceConnections) {
+        RETURN_STATUS_IF_ERROR(fetchAndCheckProxy(context, proxy));
+    }
+    return createStreamInstance<StreamInBluetooth>(
+            result, std::move(context), sinkMetadata, microphones, getBtProfileManagerHandles(),
+            proxy.ptr, proxy.pcmConfig, mIsScoManagedByAudio);
 }
 
 ndk::ScopedAStatus ModuleBluetoothBase::createOutputStream(
         StreamContext&& context, const SourceMetadata& sourceMetadata,
         const std::optional<AudioOffloadInfo>& offloadInfo, std::shared_ptr<StreamOut>* result) {
     CachedProxy proxy;
-    RETURN_STATUS_IF_ERROR(fetchAndCheckProxy(context, proxy));
-    return createStreamInstance<StreamOutBluetooth>(result, std::move(context), sourceMetadata,
-                                                    offloadInfo, getBtProfileManagerHandles(),
-                                                    proxy.ptr, proxy.pcmConfig);
+    if (!getModuleDebug().simulateDeviceConnections) {
+        RETURN_STATUS_IF_ERROR(fetchAndCheckProxy(context, proxy));
+    }
+    return createStreamInstance<StreamOutBluetooth>(
+            result, std::move(context), sourceMetadata, offloadInfo, getBtProfileManagerHandles(),
+            proxy.ptr, proxy.pcmConfig, mIsScoManagedByAudio);
 }
 
 ndk::ScopedAStatus ModuleBluetoothBase::populateConnectedDevicePort(AudioPort* audioPort,
@@ -283,13 +289,27 @@ ndk::ScopedAStatus ModuleBluetoothBase::populateConnectedDevicePort(AudioPort* a
     // If the device is actually connected, it is configured by the BT stack.
     // Provide the current configuration instead of all possible profiles.
     const auto& pcmConfig = proxy.pcmConfig;
+    std::vector<int> sampleRates = {pcmConfig.sampleRateHz};
+
+    // If bt stack supports only 24k pcm config, audio hal will tell audio framework pcm configs
+    // from stack "supports" 16k and 48k sampling frequency so that when audio framework requests
+    // 16k/48k pcm config, it will not fail. The resampler will handle the 24k -> 16k/48k resampling
+    // process. Same for 8k/16k -> 32k/48k.
+    if (pcmConfig.sampleRateHz == kSamplingFrequency24000) {
+        sampleRates.push_back(kSamplingFrequency16000);
+        sampleRates.push_back(kSamplingFrequency48000);
+    } else if (pcmConfig.sampleRateHz == kSamplingFrequency8000 ||
+               pcmConfig.sampleRateHz == kSamplingFrequency16000) {
+        sampleRates.push_back(kSamplingFrequency32000);
+        sampleRates.push_back(kSamplingFrequency48000);
+    }
     audioPort->profiles.assign(
             {AudioProfile{.format = AudioFormatDescription{.type = AudioFormatType::PCM,
                                                            .pcm = pcmTypeFromBitsPerSample(
                                                                    pcmConfig.bitsPerSample)},
                           .channelMasks = std::vector<AudioChannelLayout>(
                                   {channelLayoutFromChannelMode(pcmConfig.channelMode)}),
-                          .sampleRates = std::vector<int>({pcmConfig.sampleRateHz})}});
+                          .sampleRates = sampleRates}});
     LOG(DEBUG) << __func__ << ": " << audioPort->toString();
     return ndk::ScopedAStatus::ok();
 }
@@ -305,19 +325,47 @@ ndk::ScopedAStatus ModuleBluetoothBase::onMasterVolumeChanged(float) {
 }
 
 int32_t ModuleBluetoothBase::getNominalLatencyMs(const AudioPortConfig& portConfig) {
+    if (portConfig.ext.getTag() != AudioPortExt::mix) {
+        LOG(ERROR) << __func__ << ": not a mix port config: " << portConfig.toString();
+        return Module::getNominalLatencyMs(portConfig);
+    }
+
+    size_t dataIntervalUs = 0;
+    bool foundInterval = false;
+    const bool isInput = portConfig.flags->getTag() == AudioIoFlags::input;
+    // 1. Check staging map (valid before the stream is opened)
     const auto connectionsIt = mConnections.find(portConfig.ext.get<AudioPortExt::mix>().handle);
     if (connectionsIt != mConnections.end()) {
         const auto proxyIt = mProxies.find(connectionsIt->second);
         if (proxyIt != mProxies.end()) {
-            auto proxy = proxyIt->second.ptr;
-            size_t dataIntervalUs = 0;
-            if (!proxy->getPreferredDataIntervalUs(dataIntervalUs)) {
-                LOG(WARNING) << __func__ << ": could not fetch preferred data interval";
-            }
-            const bool isInput = portConfig.flags->getTag() == AudioIoFlags::input;
-            return isInput ? StreamInBluetooth::getNominalLatencyMs(dataIntervalUs)
-                           : StreamOutBluetooth::getNominalLatencyMs(dataIntervalUs);
+            foundInterval = proxyIt->second.ptr->getPreferredDataIntervalUs(dataIntervalUs);
         }
+    }
+    // 2. Check Streams storage (works after the stream is opened)
+    if (!foundInterval) {
+        ndk::SpAIBinder binder = getStreams().getBinder(portConfig.id);
+        if (binder.get() != nullptr) {
+            StreamBluetooth* btStream = nullptr;
+            if (isInput) {
+                if (auto iStream = IStreamIn::fromBinder(binder)) {
+                    btStream = static_cast<StreamInBluetooth*>(
+                            static_cast<BnStreamIn*>(iStream.get()));
+                }
+            } else {
+                if (auto iStream = IStreamOut::fromBinder(binder)) {
+                    btStream = static_cast<StreamOutBluetooth*>(
+                            static_cast<BnStreamOut*>(iStream.get()));
+                }
+            }
+            if (btStream != nullptr) {
+                dataIntervalUs = btStream->getPreferredDataIntervalUs();
+                foundInterval = true;
+            }
+        }
+    }
+    if (foundInterval) {
+        return isInput ? StreamInBluetooth::getNominalLatencyMs(dataIntervalUs)
+                       : StreamOutBluetooth::getNominalLatencyMs(dataIntervalUs);
     }
     LOG(ERROR) << __func__ << ": no connection or proxy found for " << portConfig.toString();
     return Module::getNominalLatencyMs(portConfig);
@@ -338,8 +386,15 @@ binder_status_t ModuleBluetoothBase::dump(int fd, const char** args, uint32_t nu
 ndk::ScopedAStatus ModuleBluetoothBase::createProxy(const AudioPort& audioPort,
                                                     int32_t instancePortId, CachedProxy& proxy) {
     proxy.ptr = createProxyInstance(audioPort.flags.getTag() == AudioIoFlags::input);
-    const auto& devicePort = audioPort.ext.get<AudioPortExt::device>();
-    const auto device = devicePort.device.type;
+    RETURN_STATUS_IF_ERROR(registerAndLoadProxy(audioPort, proxy));
+    mProxies.insert(std::pair(instancePortId, proxy));
+    mProxiesWeak[audioPort.ext.get<AudioPortExt::device>().device.type] = proxy.ptr;
+    return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus ModuleBluetoothBase::registerAndLoadProxy(const AudioPort& audioPort,
+                                                             CachedProxy& proxy) {
+    const auto device = audioPort.ext.get<AudioPortExt::device>().device.type;
     bool registrationSuccess = false;
     for (int i = 0; i < kCreateProxyRetries && !registrationSuccess; ++i) {
         registrationSuccess = proxy.ptr->registerPort(device);
@@ -354,8 +409,6 @@ ndk::ScopedAStatus ModuleBluetoothBase::createProxy(const AudioPort& audioPort,
                    << ", failed to load audio config";
         return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
     }
-    mProxies.insert(std::pair(instancePortId, proxy));
-    mProxiesWeak[device] = proxy.ptr;
     return ndk::ScopedAStatus::ok();
 }
 

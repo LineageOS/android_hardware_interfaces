@@ -37,6 +37,12 @@ std::string getP2pIfaceName() {
     return std::string(buffer.data());
 }
 
+std::string getNanIfaceName() {
+    std::array<char, PROPERTY_VALUE_MAX> buffer;
+    property_get("wifi.aware.interface", buffer.data(), "aware0");
+    return std::string(buffer.data());
+}
+
 bool keyMgmtSupported(std::shared_ptr<ISupplicantStaIface> iface, KeyMgmtMask expected) {
     KeyMgmtMask caps;
     if (!iface->getKeyMgmtCapabilities(&caps).isOk()) {
@@ -50,6 +56,16 @@ bool isFilsSupported(std::shared_ptr<ISupplicantStaIface> iface) {
         static_cast<uint32_t>(KeyMgmtMask::FILS_SHA256) |
         static_cast<uint32_t>(KeyMgmtMask::FILS_SHA384));
     return keyMgmtSupported(iface, filsMask);
+}
+
+void startSupplicantService() {
+    // Select method based on whether the HIDL or AIDL
+    // Vendor HAL is available.
+    if (SupplicantAidlTestUtils::useAidlService()) {
+        SupplicantAidlTestUtils::startSupplicant();
+    } else {
+        SupplicantLegacyTestUtils::startSupplicant();
+    }
 }
 
 void stopSupplicantService() {

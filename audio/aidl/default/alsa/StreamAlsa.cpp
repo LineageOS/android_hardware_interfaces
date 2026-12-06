@@ -78,7 +78,7 @@ StreamAlsa::~StreamAlsa() {
 }
 
 void StreamAlsa::shutdown() {
-    mAlsaDeviceProxies.clear();
+    (void)standby();
 }
 
 }  // namespace aidl::android::hardware::audio::core

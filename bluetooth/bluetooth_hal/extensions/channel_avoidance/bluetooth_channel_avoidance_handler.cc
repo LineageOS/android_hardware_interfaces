@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstdint>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 #include <vector>
 
@@ -81,7 +82,22 @@ HalPacket BluetoothChannelAvoidanceHandler::BuildSetChannelAvoidanceCommand(
 
 bool BluetoothChannelAvoidanceHandler::SetBluetoothChannelStatus(
         const std::array<uint8_t, 10>& channel_map) {
-    std::scoped_lock<std::mutex> lock(command_mtx_);
+    std::unique_lock<std::mutex> lock(command_mtx_);
+
+    // Wait if another command is currently pending (serialize calls)
+    cv_idle_.wait(lock, [&] { return !command_pending_; });
+    command_pending_ = true;
+    command_success_ = false;
+
+    // RAII scope guard: ensures command_pending_ is reset to false and any waiting
+    // thread is notified via cv_idle_ on all function exit paths (early return,
+    // send failure, timeout, or success). Because local variables are destroyed in
+    // reverse order of declaration, this runs while lock is still held.
+    auto deleter = [this](bool* pending) {
+        *pending = false;
+        cv_idle_.notify_one();
+    };
+    std::unique_ptr<bool, decltype(deleter)> pending_guard(&command_pending_, deleter);
 
     if (!IsBluetoothEnabled()) {
         LOG(WARNING) << __func__ << ": BT off, unable to set channel map <"
@@ -93,34 +109,40 @@ bool BluetoothChannelAvoidanceHandler::SetBluetoothChannelStatus(
 
     HalPacket command_packet = BuildSetChannelAvoidanceCommand(channel_map);
 
-    command_promise_ = std::promise<void>();
     if (!SendCommand(command_packet)) {
         LOG(ERROR) << __func__ << ": Failed to send HCI command.";
         return false;
     }
 
-    std::future<void> future = command_promise_.get_future();
-    if (future.wait_for(std::chrono::milliseconds(kMaxCommandWaitTimeMs)) !=
-        std::future_status::ready) {
+    // Wait for response (releases lock while waiting)
+    if (cv_response_.wait_for(lock, std::chrono::milliseconds(kMaxCommandWaitTimeMs),
+                              [&] { return !command_pending_; })) {
+        return command_success_;
+    } else {
         LOG(ERROR) << __func__ << ": Command timed out.";
-        command_success_ = false;
         return false;
     }
-
-    return command_success_.load();
 }
 
 void BluetoothChannelAvoidanceHandler::OnCommandCallback(const HalPacket& event_packet) {
     bool success = (event_packet.GetCommandCompleteEventResult() ==
                     static_cast<uint8_t>(EventResultCode::kSuccess));
+
+    std::unique_lock<std::mutex> lock(command_mtx_);
+    if (!command_pending_) {
+        // Late response, ignore it
+        return;
+    }
+
     command_success_ = success;
+    command_pending_ = false;
 
     LOG(success ? INFO : WARNING) << __func__ << ": Set Channel Avoidance VSE "
                                   << (success ? "succeeded" : "failed") << ". Status: 0x"
                                   << std::hex
                                   << static_cast<int>(event_packet.GetCommandCompleteEventResult());
 
-    command_promise_.set_value();
+    cv_response_.notify_one();
 }
 
 void BluetoothChannelAvoidanceHandler::OnMonitorPacketCallback(

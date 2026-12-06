@@ -14,10 +14,10 @@ vibrator_example_impl_libs = [
     "libfmq",
     "libutils",
     "libcutils",
-    "android.hardware.vibrator-V4-ndk",
+    "android.hardware.vibrator-V5-ndk",
     "android.hardware.common-V2-ndk",
     "android.hardware.common.fmq-V1-ndk",
-    "android.media.audio.common.types-V5-ndk",
+    "android.media.audio.common.types-V6-ndk",
 ]
 
 cc_library_static {
@@ -40,6 +40,8 @@ cc_library_static {
             enabled: false,
         },
     },
+    // Bulk-suppressed; see b/477268523 for details
+    cflags: ["-Wno-nontrivial-memcall"],
 }
 
 prebuilt_etc {

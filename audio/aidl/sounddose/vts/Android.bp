@@ -11,9 +11,9 @@ package {
 cc_test {
     name: "VtsHalSoundDoseFactoryTargetTest",
     defaults: [
-        "latest_android_hardware_audio_core_sounddose_ndk_static",
-        "latest_android_hardware_audio_sounddose_ndk_static",
-        "latest_android_media_audio_common_types_ndk_static",
+        "system_android_hardware_audio_core_sounddose_ndk_static",
+        "system_android_hardware_audio_sounddose_ndk_static",
+        "system_android_media_audio_common_types_ndk_static",
         "use_libaidlvintf_gtest_helper_static",
         "VtsHalTargetTestDefaults",
     ],

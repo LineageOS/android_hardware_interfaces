@@ -402,7 +402,7 @@ void validateAttestationCertificate(const vector<Certificate>& credentialKeyCert
     EXPECT_TRUE(attRec.software_enforced.Contains(keymaster::V4_0::TAG_ATTESTATION_APPLICATION_ID,
                                                   expectedAppId));
 
-    //  - The teeEnforced field in the attestation extension must include
+    //  - The hardwareEnforced field in the attestation extension must include:
     //
     //    - Tag::IDENTITY_CREDENTIAL_KEY which indicates that the key is an Identity
     //      Credential key (which can only sign/MAC very specific messages) and not an Android

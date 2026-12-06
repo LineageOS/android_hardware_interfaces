@@ -34,6 +34,7 @@
 
 #define KEYMINT_HAL_V4
 #define KEYMINT_HAL_V5
+#define KEYMINT_HAL_V6
 #include <keymint_support/attestation_record.h>
 #include <keymint_support/authorization_set.h>
 #include <keymint_support/key_param_output.h>
@@ -132,6 +133,8 @@ class KeyMintAidlTestBase : public ::testing::TestWithParam<string> {
     bool Curve25519Supported(SecurityLevel sec_level, int32_t aidl_version);
     bool MlDsaSupported() { return MlDsaSupported(SecLevel(), AidlVersion()); }
     bool MlDsaSupported(SecurityLevel sec_level, int32_t aidl_version);
+    bool MlKemSupported() { return MlKemSupported(SecLevel(), AidlVersion()); }
+    bool MlKemSupported(SecurityLevel sec_level, int32_t aidl_version);
 
     ErrorCode GenerateKey(const AuthorizationSet& key_desc);
 
@@ -279,6 +282,8 @@ class KeyMintAidlTestBase : public ::testing::TestWithParam<string> {
                             const string& signature, const AuthorizationSet& params);
     void LocalVerifyMessage(const string& message, const string& signature,
                             const AuthorizationSet& params);
+    void LocalEncapsulate(const vector<uint8_t>& der_cert, vector<uint8_t>& ciphertext,
+                          vector<uint8_t>& shared_secret);
 
     string LocalRsaEncryptMessage(const string& message, const AuthorizationSet& params);
     string EncryptMessage(const vector<uint8_t>& key_blob, const string& message,
@@ -301,6 +306,10 @@ class KeyMintAidlTestBase : public ::testing::TestWithParam<string> {
     string DecryptMessage(const string& ciphertext, const AuthorizationSet& params);
     string DecryptMessage(const string& ciphertext, BlockMode block_mode, PaddingMode padding_mode,
                           const vector<uint8_t>& iv);
+
+    string DecapsulateMessage(const vector<uint8_t>& key_blob, const string& ciphertext,
+                              const AuthorizationSet& params);
+    string DecapsulateMessage(const string& ciphertext, const AuthorizationSet& params);
 
     std::pair<ErrorCode, vector<uint8_t>> UpgradeKey(const vector<uint8_t>& key_blob);
 
@@ -416,6 +425,7 @@ class KeyMintAidlTestBase : public ::testing::TestWithParam<string> {
 
     void CheckBaseParams(const vector<KeyCharacteristics>& keyCharacteristics);
     void CheckSymmetricParams(const vector<KeyCharacteristics>& keyCharacteristics);
+    void CheckKemParams(const vector<KeyCharacteristics>& keyCharacteristics);
     AuthorizationSet CheckCommonParams(const vector<KeyCharacteristics>& keyCharacteristics,
                                        const KeyOrigin expectedKeyOrigin);
 
@@ -467,8 +477,30 @@ void add_tag_from_prop(AuthorizationSetBuilder* tags, TypedTag<TagType::BYTES, t
     add_tag(tags, ttag, ::android::base::GetProperty(prop, /* default= */ ""));
 }
 
-// Return the vendor API level for this device.
+// Returns the vendor API level.
+//
+// Uses the "ro.vendor.api_level" property if available, otherwise uses other properties to
+// determine the vendor API level. The format of the returned value depends on which properties were
+// used, so the caller should use AVendorSupport_getVendorApiLevel() to convert the returned value
+// to the ...33, 34, 202404, 202504, etc. numbering scheme before performing any comparisons.
 int get_vendor_api_level();
+
+// Returns the value of "ro.product.first_api_level", or fails the test if the property is not
+// available.
+//
+// The returned value has the format ...33, 34, 35, 36, etc.
+int get_product_first_api_level_or_fail();
+
+// Returns the value of "ro.board.api_level", or fails the test if the property is not available.
+//
+// The returned value has the format ...33, 34, 202404, 202504, etc.
+int get_board_api_level_or_fail();
+
+// Returns the value of "ro.board.first_api_level" if available, otherwise returns -1.
+//
+// The value is available only on devices with GRF chipsets, in which case the returned value has
+// the format ...33, 34, 202404, 202504, etc.
+int get_board_first_api_level_if_available();
 
 // Indicate whether the test is running on a GSI image.
 bool is_gsi_image();

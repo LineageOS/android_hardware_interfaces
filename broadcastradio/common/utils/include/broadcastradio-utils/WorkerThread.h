@@ -22,6 +22,7 @@
 #include <mutex>
 #include <queue>
 #include <thread>
+#include <vector>
 
 #include <android-base/thread_annotations.h>
 
@@ -36,8 +37,9 @@ class WorkerThread {
     void schedule(std::function<void()> task, std::function<void()> cancelTask,
                   std::chrono::milliseconds delay);
     void cancelAll();
+    [[nodiscard]] std::vector<std::function<void()>> cancelAndReturnAll();
 
-   private:
+  private:
     struct Task {
         std::chrono::time_point<std::chrono::steady_clock> when;
         std::function<void()> what;

@@ -178,6 +178,8 @@ class BluetoothAudioPort {
 
     virtual void setCallbacks(const std::shared_ptr<BluetoothAudioPortCallbacks>&) = 0;
 
+    virtual void setStreamSampleRate(uint32_t /*rate*/) = 0;
+
     virtual std::string getSessionNameForDebug() const = 0;
 };
 

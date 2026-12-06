@@ -22,18 +22,46 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <string>
+#include <thread>
+
+#include "android-base/file.h"
+
 #include <cstddef>
 #include <cstdint>
+
+#ifdef __ANDROID__
+extern "C" void android_set_abort_message(const char* msg);
+#endif
 
 namespace bluetooth_hal::util {
 
 class SystemCallWrapperImpl : public SystemCallWrapper {
   public:
+    pid_t Getpid() override { return getpid(); }
+
+    uid_t Getuid() override { return getuid(); }
+
+    pid_t Gettid() override { return syscall(SYS_gettid); }
+
+    int RtTgsigqueueinfo(pid_t tgid, pid_t tid, int sig, siginfo_t* info) override {
+        return syscall(SYS_rt_tgsigqueueinfo, tgid, tid, sig, info);
+    }
+
+    void SetAbortMessage(const char* message) override {
+#ifdef __ANDROID__
+        android_set_abort_message(message);
+#else
+        (void)message;
+#endif
+    }
+
     int Select(int nfds, fd_set* readfds, fd_set* writefds, fd_set* errorfds,
                struct timeval* timeout) override {
         return select(nfds, readfds, writefds, errorfds, timeout);
@@ -64,6 +92,8 @@ class SystemCallWrapperImpl : public SystemCallWrapper {
     int Open(const char* pathname, int flags) override { return open(pathname, flags); }
 
     void Close(int fd) override { close(fd); }
+
+    off_t Lseek(int fd, off_t offset, int whence) override { return lseek(fd, offset, whence); }
 
     void Unlink(const char* path) override { unlink(path); }
 
@@ -96,6 +126,15 @@ class SystemCallWrapperImpl : public SystemCallWrapper {
     void FdZero(fd_set* set) override { FD_ZERO(set); }
 
     int Kill(pid_t pid, int signal) override { return kill(pid, signal); }
+
+    int PthreadSetschedparam(pthread_t thread, int policy,
+                             const struct sched_param* _Nonnull param) override {
+        return pthread_setschedparam(thread, policy, param);
+    }
+
+    bool WriteStringToFile(const std::string& content, const std::string& path) override {
+        return android::base::WriteStringToFile(content, path);
+    }
 };
 
 SystemCallWrapper& SystemCallWrapper::GetWrapper() {

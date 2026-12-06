@@ -16,7 +16,14 @@
 
 #define LOG_TAG "AHAL_BluetoothAudioPort"
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
 #include <Log.h>
+#include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 #include <audio_utils/primitives.h>
 #include <log/log.h>
@@ -126,6 +133,7 @@ class BluetoothSession {
                mSessionType == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH ||
                mSessionType == SessionType::LE_AUDIO_HARDWARE_OFFLOAD_DECODING_DATAPATH ||
                mSessionType == SessionType::LE_AUDIO_BROADCAST_SOFTWARE_ENCODING_DATAPATH ||
+               mSessionType == SessionType::LE_AUDIO_BROADCAST_SOFTWARE_DECODING_DATAPATH ||
                mSessionType == SessionType::LE_AUDIO_BROADCAST_HARDWARE_OFFLOAD_ENCODING_DATAPATH;
     }
 
@@ -137,7 +145,14 @@ namespace {
 
 // The maximum time to wait in std::condition_variable::wait_for()
 constexpr unsigned int kMaxWaitingTimeMs = 4500;
-constexpr unsigned int kScoMixPortFixedSampleRate = 32000;
+
+constexpr char kPropertySwOffload[] = "persist.vendor.audio.sw_offload";
+constexpr char kEnableA2dpCodecExtensibility[] = "persist.vendor.audio.a2dp_codec_extensibility";
+
+bool isA2dpSwOffloadAvailable() {
+    return ::android::base::GetBoolProperty(kEnableA2dpCodecExtensibility, false) &&
+           ::android::base::GetBoolProperty(kPropertySwOffload, false);
+}
 
 }  // namespace
 
@@ -196,7 +211,9 @@ bool BluetoothAudioPortAidl::initSession(const AudioDeviceDescription& descripti
                      << ": device=AUDIO_DEVICE_OUT_BLUETOOTH_A2DP (HEADPHONES/SPEAKER) ("
                      << description.toString() << ")";
         sessionType = SessionType::A2DP_SOFTWARE_ENCODING_DATAPATH;
-        fallbackSessionType = SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH;
+        if (isA2dpSwOffloadAvailable()) {
+            fallbackSessionType = SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH;
+        }
     } else if (description.connection == AudioDeviceDescription::CONNECTION_WIRELESS &&
                description.type == AudioDeviceType::OUT_HEARING_AID) {
         LOG(VERBOSE) << __func__ << ": device=AUDIO_DEVICE_OUT_HEARING_AID (MEDIA/VOICE) ("
@@ -219,6 +236,7 @@ bool BluetoothAudioPortAidl::initSession(const AudioDeviceDescription& descripti
         LOG(VERBOSE) << __func__ << ": device=AUDIO_DEVICE_IN_BLE_HEADSET (VOICE) ("
                      << description.toString() << ")";
         sessionType = SessionType::LE_AUDIO_SOFTWARE_DECODING_DATAPATH;
+        fallbackSessionType = SessionType::LE_AUDIO_HARDWARE_OFFLOAD_DECODING_DATAPATH;
     } else if (description.connection == AudioDeviceDescription::CONNECTION_BT_LE &&
                description.type == AudioDeviceType::OUT_BROADCAST) {
         LOG(VERBOSE) << __func__ << ": device=AUDIO_DEVICE_OUT_BLE_BROADCAST (MEDIA) ("
@@ -236,6 +254,11 @@ bool BluetoothAudioPortAidl::initSession(const AudioDeviceDescription& descripti
         LOG(VERBOSE) << __func__ << ": device=AUDIO_DEVICE_OUT_SCO (HEADSET/OUT_CARKIT) ("
                      << description.toString() << ")";
         sessionType = SessionType::HFP_SOFTWARE_ENCODING_DATAPATH;
+    } else if (description.connection == AudioDeviceDescription::CONNECTION_BT_LE &&
+               description.type == AudioDeviceType::IN_CENTRAL_BROADCAST_DEVICE) {
+        LOG(INFO) << __func__ << ": device=AUDIO_DEVICE_IN_BLE_BROADCAST (MEDIA) ("
+                  << description.toString() << ")";
+        sessionType = SessionType::LE_AUDIO_BROADCAST_SOFTWARE_DECODING_DATAPATH;
     } else {
         LOG(ERROR) << __func__ << ": unknown device=" << description.toString();
         return false;
@@ -443,60 +466,48 @@ bool BluetoothAudioPortAidl::loadAudioConfig(PcmConfiguration& audio_cfg) {
         return false;
     }
 
-    if (mSession->isHfp()) {
-        if (audio_cfg.sampleRateHz == kScoMixPortFixedSampleRate) {
-            mResampler = {nullptr, nullptr};
-            mResampleRatio = 0;
+    uint32_t halRate = audio_cfg.sampleRateHz;
+    uint32_t upperRate = mStreamSampleRate;
+    mChannelCount = (audio_cfg.channelMode == ChannelMode::STEREO) ? 2 : 1;
+
+    if (upperRate != 0 && upperRate != halRate) {
+        mResampleRatio = static_cast<double>(halRate) / static_cast<double>(upperRate);
+
+        int in_rate, out_rate;
+        if (mSession->getSessionType() == SessionType::HFP_SOFTWARE_ENCODING_DATAPATH ||
+            mSession->getSessionType() == SessionType::LE_AUDIO_SOFTWARE_ENCODING_DATAPATH ||
+            mSession->getSessionType() == SessionType::A2DP_SOFTWARE_ENCODING_DATAPATH ||
+            mSession->getSessionType() ==
+                    SessionType::LE_AUDIO_BROADCAST_SOFTWARE_ENCODING_DATAPATH ||
+            mSession->getSessionType() ==
+                    SessionType::LE_AUDIO_HARDWARE_OFFLOAD_ENCODING_DATAPATH) {
+            in_rate = upperRate;
+            out_rate = halRate;
         } else {
-            uint32_t resampleTargetRate = audio_cfg.sampleRateHz;
-            switch (audio_cfg.sampleRateHz) {
-                case 8000:
-                case 16000:
-                case 32000:
-                    break;
-                default:
-                    LOG(FATAL) << __func__ << debugMessage()
-                               << ": Resample target rate must be a divisor of "
-                               << kScoMixPortFixedSampleRate << ", but is "
-                               << audio_cfg.sampleRateHz;
-            }
-            mResampleRatio = kScoMixPortFixedSampleRate / resampleTargetRate;
-            audio_cfg.sampleRateHz = kScoMixPortFixedSampleRate;
-
-            int in_rate, out_rate;
-            switch (mSession->getSessionType()) {
-                case SessionType::HFP_SOFTWARE_ENCODING_DATAPATH:
-                    in_rate = kScoMixPortFixedSampleRate;
-                    out_rate = resampleTargetRate;
-                    break;
-                case SessionType::HFP_SOFTWARE_DECODING_DATAPATH:
-                    in_rate = resampleTargetRate;
-                    out_rate = kScoMixPortFixedSampleRate;
-                    break;
-                default:
-                    LOG(ERROR) << __func__
-                               << ": cannot create resampler for unsupported session type "
-                               << toString(mSession->getSessionType());
-                    return false;
-            }
-            struct resampler_itfe* resampler = nullptr;
-
-            if (int rc = create_resampler(/* in_sample_rate= */ in_rate,
-                                          /* outSampleRate= */ out_rate,
-                                          /* channelCount= */ 1,
-                                          /* quality= */ RESAMPLER_QUALITY_VOIP,
-                                          /* provider= */ nullptr,
-                                          /* resampler= */ &resampler);
-                rc != 0) {
-                LOG(ERROR) << __func__ << ": failed to create resampler, rc=" << rc;
-                return false;
-            }
-            mResampler = {resampler, release_resampler};
-
-            LOG(DEBUG) << __func__ << ": created resampler with in_rate=" << in_rate
-                       << ", out_rate=" << out_rate << ", for session type "
-                       << toString(mSession->getSessionType());
+            in_rate = halRate;
+            out_rate = upperRate;
         }
+        struct resampler_itfe* resampler = nullptr;
+
+        int failure = create_resampler(/* in_sample_rate= */ in_rate,
+                                       /* outSampleRate= */ out_rate,
+                                       /* channelCount= */ mChannelCount,
+                                       /* quality= */ RESAMPLER_QUALITY_VOIP,
+                                       /* provider= */ nullptr,
+                                       /* resampler= */ &resampler);
+
+        if (failure) {
+            LOG(ERROR) << __func__ << ": failed to create resampler, failure=" << failure;
+            return false;
+        }
+        mResampler = {resampler, release_resampler};
+
+        LOG(DEBUG) << __func__ << ": created resampler with in_rate=" << in_rate
+                   << ", out_rate=" << out_rate << ", for session type "
+                   << toString(mSession->getSessionType());
+    } else {
+        mResampler = {nullptr, nullptr};
+        mResampleRatio = 0;
     }
     return true;
 }
@@ -526,6 +537,8 @@ bool BluetoothAudioPortAidl::standby() {
     if (mState == BluetoothStreamState::DISABLED) {
         mState = BluetoothStreamState::STANDBY;
         LOG(INFO) << __func__ << debugMessage() << ", " << previous_state << " -> " << mState;
+        return true;
+    } else if (mState == BluetoothStreamState::STANDBY) {
         return true;
     }
     return false;
@@ -558,60 +571,85 @@ bool BluetoothAudioPortAidl::start() {
         return false;
     }
 
-    bool retval = false;
+    std::optional<bool> supports_low_latency;
+    bool already_started = false;
+    // 1. Check current state and wait for transient states to settle
     {
         std::unique_lock lock(mCvMutex);
         base::ScopedLockAssertion lock_assertion(mCvMutex);
         LOG(VERBOSE) << __func__ << debugMessage() << ", state=" << mState
                      << ", mono=" << (mIsStereoToMono ? "true" : "false") << " request";
-        if (mState == BluetoothStreamState::STARTED) {
-            return true;  // nop, return
-        } else if (mState == BluetoothStreamState::DISABLED) {
-            return false; // avoid logspam when called from `transfer`
-        } else if (mState == BluetoothStreamState::SUSPENDING ||
-                   mState == BluetoothStreamState::STARTING) {
-            /* If port is in transient state, give some time to respond */
-            if (!condWaitState(&lock)) {
-                LOG(ERROR) << __func__ << debugMessage() << ", state=" << mState << " failure";
-                return false;
+        if (mState == BluetoothStreamState::DISABLED) return false;
+        if (mState == BluetoothStreamState::STARTED) return true;
+        if (mState == BluetoothStreamState::SUSPENDING ||
+            mState == BluetoothStreamState::STARTING) {
+            if (!condWaitState(&lock)) return false;
+            if (mState == BluetoothStreamState::STARTED) {
+                already_started = true;
             }
         }
-        if (mState == BluetoothStreamState::STARTED) {
-            retval = true;
-        } else if (mState == BluetoothStreamState::STANDBY) {
-            if (!mSupportsLowLatency.has_value()) {
-                std::vector<LatencyMode> latency_modes;
-                getRecommendedLatencyModes(&latency_modes, &mSupportsLowLatency);
-            }
-            const bool low_latency = mSupportsLowLatency.value_or(false);
-            mState = BluetoothStreamState::STARTING;
-            lock.unlock();
-            const bool startSuccess = mSession->startStream(low_latency);
-            lock.lock();
-            if (startSuccess && mState == BluetoothStreamState::STARTING) {
-                retval = condWaitState(&lock);
-            } else if (startSuccess && mState == BluetoothStreamState::STARTED) {
-                retval = true;
-            } else {
-                // !startSuccess => no session instance
-                const BluetoothStreamState newState = startSuccess ? BluetoothStreamState::STANDBY
-                                                                   : BluetoothStreamState::DISABLED;
-                LOG(ERROR) << __func__ << debugMessage() << ", startSuccess=" << startSuccess
-                           << ", state=" << mState << " -> " << newState;
-                mState = newState;
-            }
-        }
-        if (retval) {
-            LOG(INFO) << __func__ << debugMessage() << ", state=" << mState
-                      << ", mono=" << (mIsStereoToMono ? "true" : "false") << " done";
-            // Reload audio config.
-            PcmConfiguration pcm_config;
-            loadAudioConfig(pcm_config);
-        } else {
-            LOG(ERROR) << __func__ << debugMessage() << ", state=" << mState << " failure";
+        if (!already_started) {
+            if (mState != BluetoothStreamState::STANDBY) return false;
+            supports_low_latency = mSupportsLowLatency;
         }
     }
-    return retval;  // false if any failure like timeout
+    // If waiting for transient state resulted in STARTED, reload config and exit.
+    if (already_started) {
+        LOG(INFO) << __func__ << debugMessage() << ", state=" << getState()
+                  << ", mono=" << (mIsStereoToMono ? "true" : "false") << " done";
+        PcmConfiguration pcm_config;
+        loadAudioConfig(pcm_config);
+        return true;
+    }
+    // 2. Fetch latency modes (IPC, requires lock to be dropped)
+    if (!supports_low_latency.has_value()) {
+        std::vector<LatencyMode> dummy_modes;
+        getRecommendedLatencyModes(&dummy_modes, &supports_low_latency);
+    }
+    // 3. Commit to STARTING state
+    {
+        std::unique_lock lock(mCvMutex);
+        base::ScopedLockAssertion lock_assertion(mCvMutex);
+        if (mState != BluetoothStreamState::STANDBY) {
+            LOG(ERROR) << __func__ << " state changed from STANDBY to " << mState
+                       << " during latency query";
+            return false;
+        }
+        mSupportsLowLatency = supports_low_latency;
+        mState = BluetoothStreamState::STARTING;
+    }
+    // 4. Send start command (IPC, requires lock to be dropped)
+    if (!getSession()->startStream(supports_low_latency.value_or(false))) {
+        std::unique_lock lock(mCvMutex);
+        base::ScopedLockAssertion lock_assertion(mCvMutex);
+        mState = BluetoothStreamState::DISABLED;
+        LOG(ERROR) << __func__ << debugMessage() << " session->startStream() failed";
+        return false;
+    }
+    // 5. Await acknowledgment and finalize
+    bool started = false;
+    {
+        std::unique_lock lock(mCvMutex);
+        base::ScopedLockAssertion lock_assertion(mCvMutex);
+        if (mState == BluetoothStreamState::STARTING) {
+            started = condWaitState(&lock);
+        } else if (mState == BluetoothStreamState::STARTED) {
+            started = true;
+        } else {
+            // Callback arrived concurrently and reset state
+            mState = BluetoothStreamState::STANDBY;
+        }
+    }
+    // 6. Reload configuration upon success
+    if (started) {
+        LOG(INFO) << __func__ << debugMessage() << ", state=" << getState()
+                  << ", mono=" << (mIsStereoToMono ? "true" : "false") << " done";
+        PcmConfiguration pcm_config;
+        loadAudioConfig(pcm_config);
+    } else {
+        LOG(ERROR) << __func__ << debugMessage() << ", state=" << getState() << " failure";
+    }
+    return started;
 }
 
 bool BluetoothAudioPortAidl::suspend() {
@@ -625,7 +663,8 @@ bool BluetoothAudioPortAidl::suspend() {
         std::unique_lock lock(mCvMutex);
         base::ScopedLockAssertion lock_assertion(mCvMutex);
         LOG(VERBOSE) << __func__ << debugMessage() << ", state=" << mState << " request";
-        if (mState == BluetoothStreamState::STANDBY) {
+        if (mState == BluetoothStreamState::STANDBY ||
+            mState == BluetoothStreamState::DISABLED) {
             return true;  // nop, return
         } else if (mState == BluetoothStreamState::SUSPENDING ||
                    mState == BluetoothStreamState::STARTING) {
@@ -670,12 +709,14 @@ void BluetoothAudioPortAidl::stop() {
     base::ScopedLockAssertion lock_assertion(mCvMutex);
     BluetoothStreamState previous_state = mState;
     LOG(VERBOSE) << __func__ << debugMessage() << ", state=" << mState << " request";
-    if (mState != BluetoothStreamState::DISABLED) {
+    if (mState != BluetoothStreamState::DISABLED && mState != BluetoothStreamState::STANDBY) {
         lock.unlock();
         mSession->stopStream();
         lock.lock();
-        mState = BluetoothStreamState::DISABLED;
+        mState = BluetoothStreamState::STANDBY;
         LOG(INFO) << __func__ << debugMessage() << ", " << previous_state << " -> " << mState;
+    } else {
+        LOG(INFO) << __func__ << debugMessage() << ": already in " << mState;
     }
 }
 
@@ -690,7 +731,6 @@ size_t BluetoothAudioPortAidlOut::writeData(const void* buffer, size_t bytes) co
         return 0;
     }
 
-    size_t multiplier = 1;
     std::vector<int16_t> src(static_cast<const int16_t*>(buffer),
                              static_cast<const int16_t*>(buffer) + bytes / 2);
 
@@ -703,32 +743,37 @@ size_t BluetoothAudioPortAidlOut::writeData(const void* buffer, size_t bytes) co
         }
         downmix_to_mono_i16_from_stereo_i16(dst.data(), src.data(), dst.size());
         src = std::move(dst);
-
-        multiplier *= 2;
     }
 
     if (mResampler) {
         // WAR to resample audio data from BT HAL to expected rate in mix port
-        size_t in_frames = src.size();
+        size_t in_frames = src.size() / mChannelCount;
         if (in_frames == 0) {
             LOG(ERROR) << __func__ << debugMessage() << ": No frame to write";
             return 0;
         }
-        size_t out_frames = in_frames / mResampleRatio;
-        std::vector<int16_t> dst(out_frames);
-        int rc = mResampler->resample_from_input(mResampler.get(), src.data(), &in_frames,
-                                                 dst.data(), &out_frames);
-        if (rc) {
-            LOG(ERROR) << __func__ << ": failed to resample, rc=" << rc;
+        auto out_frames =
+                static_cast<size_t>(std::round(static_cast<double>(in_frames) * mResampleRatio));
+        std::vector<int16_t> dst(out_frames * mChannelCount);
+        int failure = mResampler->resample_from_input(mResampler.get(), src.data(), &in_frames,
+                                                      dst.data(), &out_frames);
+        if (failure) {
+            LOG(ERROR) << __func__ << ": failed to resample, failure=" << failure;
+            std::fill(dst.begin(), dst.end(), 0);
         }
-        dst.resize(out_frames);
+        dst.resize(out_frames * mChannelCount);
         src = std::move(dst);
-
-        multiplier *= mResampleRatio;
     }
 
     auto totalWrite = getSession()->outWritePcmData(src.data(), src.size() * 2);
-    return totalWrite * multiplier;
+    size_t result = totalWrite;
+    if (mResampleRatio > 0) {
+        result = static_cast<size_t>(std::round(static_cast<double>(result) / mResampleRatio));
+    }
+    if (mIsStereoToMono) {
+        result *= 2;
+    }
+    return result;
 }
 
 bool BluetoothAudioPortAidlOut::setLatencyMode(
@@ -753,23 +798,51 @@ size_t BluetoothAudioPortAidlIn::readData(void* buffer, size_t bytes) const {
         return 0;
     }
 
-    if (!mResampler) {
+    if (!mResampler && !mIsStereoToMono) {
         return getSession()->inReadPcmData(buffer, bytes);
     } else {
-        std::vector<int16_t> input(bytes / mResampleRatio / 2);
-        auto totalRead = getSession()->inReadPcmData(input.data(), input.size() * 2);
-
-        size_t in_frames = totalRead / 2;
-        if (in_frames == 0) return 0;
-
-        size_t out_frames = in_frames * mResampleRatio;
-
-        int rc = mResampler->resample_from_input(mResampler.get(), input.data(), &in_frames,
-                                                 static_cast<int16_t*>(buffer), &out_frames);
-        if (rc) {
-            LOG(ERROR) << __func__ << ": failed to resample, rc=" << rc;
+        size_t halReadBytes = bytes;
+        if (mResampleRatio > 0) {
+            halReadBytes = static_cast<size_t>(
+                    std::round(static_cast<double>(halReadBytes) * mResampleRatio));
         }
-        return out_frames * 2;
+        if (mIsStereoToMono) {
+            halReadBytes *= 2;
+        }
+
+        std::vector<int16_t> input(halReadBytes / 2);
+        auto totalRead = getSession()->inReadPcmData(input.data(), input.size() * 2);
+        if (totalRead == 0) {
+            return 0;
+        }
+
+        std::vector<int16_t> src(input.data(), input.data() + totalRead / 2);
+
+        if (mIsStereoToMono) {
+            std::vector<int16_t> dst(src.size() / 2);
+            downmix_to_mono_i16_from_stereo_i16(dst.data(), src.data(), dst.size());
+            src = std::move(dst);
+        }
+
+        if (mResampler) {
+            size_t in_frames = src.size() / mChannelCount;
+            size_t out_frames = static_cast<size_t>(
+                    std::round(static_cast<double>(in_frames) / mResampleRatio));
+            std::vector<int16_t> dst(out_frames * mChannelCount);
+
+            int failure = mResampler->resample_from_input(mResampler.get(), src.data(), &in_frames,
+                                                          dst.data(), &out_frames);
+            if (failure) {
+                LOG(ERROR) << __func__ << ": failed to resample, failure=" << failure;
+                std::fill(dst.begin(), dst.end(), 0);
+            }
+            dst.resize(out_frames * mChannelCount);
+            src = std::move(dst);
+        }
+
+        size_t copyBytes = std::min(bytes, src.size() * 2);
+        memcpy(buffer, src.data(), copyBytes);
+        return copyBytes;
     }
 }
 

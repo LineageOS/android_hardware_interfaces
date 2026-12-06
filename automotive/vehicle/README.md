@@ -6,11 +6,11 @@ implementation.
 
 ## 2.0 (deprecated)
 
-HIDL based VHAL interface and reference implementation. 
+HIDL based VHAL interface and reference implementation.
 
 ## aidl
 
-AIDL based VHAL interfadce and reference implementation.
+AIDL based VHAL interface and reference implementation.
 
 ## proto
 

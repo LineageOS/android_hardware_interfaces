@@ -50,6 +50,9 @@ native_handle_t* dupFromAidl(const NativeHandle& handle) {
 
 static NativeHandle toAidl(const native_handle_t* handle, bool doDup) {
     NativeHandle to;
+    if (!handle) {
+        return to;
+    }
 
     to.fds = std::vector<ndk::ScopedFileDescriptor>(handle->numFds);
     for (size_t i = 0; i < handle->numFds; i++) {

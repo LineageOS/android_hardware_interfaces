@@ -31,6 +31,7 @@
 #include <android/hardware/graphics/mapper/IMapper.h>
 
 #include <cinttypes>
+#include <limits>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -215,7 +216,13 @@ class MetadataReader {
         if (!lengthOpt) {
             return std::string_view{};
         }
-        size_t length = lengthOpt.value();
+        int64_t lengthVal = lengthOpt.value();
+        if (lengthVal < 0 ||
+            static_cast<uint64_t>(lengthVal) > std::numeric_limits<size_t>::max()) {
+            mOk = false;
+            return std::string_view{};
+        }
+        size_t length = static_cast<size_t>(lengthVal);
         if (const void* src = advance(length)) {
             return std::string_view{reinterpret_cast<const char*>(src), length};
         }
@@ -236,7 +243,17 @@ class MetadataReader {
 
     [[nodiscard]] std::vector<uint8_t> readBuffer() {
         std::vector<uint8_t> ret;
-        size_t length = readInt<int64_t>().value_or(0);
+        auto lengthOpt = readInt<int64_t>();
+        if (!lengthOpt) {
+            return ret;
+        }
+        int64_t lengthVal = lengthOpt.value();
+        if (lengthVal < 0 ||
+            static_cast<uint64_t>(lengthVal) > std::numeric_limits<size_t>::max()) {
+            mOk = false;
+            return ret;
+        }
+        size_t length = static_cast<size_t>(lengthVal);
         if (const void* src = advance(length)) {
             ret.resize(length);
             memcpy(ret.data(), src, length);

@@ -584,7 +584,7 @@ TEST_P(AuthTest, AuthPerOperationLargeMessage) {
         AuthorizationSet out_params;
         ASSERT_EQ(ErrorCode::OK, Begin(KeyPurpose::ENCRYPT, keyblob, params, &out_params));
         auto iv = out_params.GetTagValue(TAG_NONCE);
-        EXPECT_TRUE(iv);
+        ASSERT_TRUE(iv);
 
         // Get a HAT with the challenge from an in-progress operation.
         auto hat = doVerify(challenge_, handle_, password_);

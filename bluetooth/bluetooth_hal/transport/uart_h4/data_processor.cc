@@ -30,13 +30,17 @@
 #include "android-base/logging.h"
 #include "bluetooth_hal/debug/debug_central.h"
 #include "bluetooth_hal/debug/debug_types.h"
+#include "bluetooth_hal/hal_types.h"
+#include "bluetooth_hal/hci_router.h"
 #include "bluetooth_hal/util/fd_watcher.h"
 #include "bluetooth_hal/util/system_call_wrapper.h"
 
 namespace bluetooth_hal::transport {
 
+using ::bluetooth_hal::HalState;
 using ::bluetooth_hal::debug::CoredumpErrorCode;
 using ::bluetooth_hal::debug::DebugCentral;
+using ::bluetooth_hal::hci::HciRouter;
 using ::bluetooth_hal::util::SystemCallWrapper;
 
 DataProcessor::~DataProcessor() {
@@ -112,6 +116,10 @@ void DataProcessor::ParseHciPacket(std::span<const uint8_t> buffer) {
         const size_t bytes_handled = hci_packetizer_.ProcessData(buffer);
 
         if (!bytes_handled) {
+            if (HciRouter::GetRouter().GetHalState() == HalState::kShutdown) {
+                HAL_LOG(INFO) << __func__ << ": Ignore unimplemented packet type during shutdown.";
+                break;
+            }
             DebugCentral::Get().GenerateCoredump(
                     CoredumpErrorCode::kControllerUnimplementedPacketType);
             break;

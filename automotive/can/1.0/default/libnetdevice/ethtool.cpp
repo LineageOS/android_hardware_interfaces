@@ -28,7 +28,7 @@ std::optional<uint32_t> getValue(std::string_view ifname, uint32_t command) {
     valueop.cmd = command;
 
     auto ifr = ifreqs::fromName(ifname);
-    ifr.ifr_data = reinterpret_cast<caddr_t>(&valueop);
+    ifr.ifr_data = reinterpret_cast<char*>(&valueop);
 
     if (!ifreqs::send(SIOCETHTOOL, ifr)) return std::nullopt;
     return valueop.data;
@@ -40,7 +40,7 @@ bool setValue(std::string_view ifname, uint32_t command, uint32_t value) {
     valueop.data = value;
 
     auto ifr = ifreqs::fromName(ifname);
-    ifr.ifr_data = reinterpret_cast<caddr_t>(&valueop);
+    ifr.ifr_data = reinterpret_cast<char*>(&valueop);
 
     return ifreqs::send(SIOCETHTOOL, ifr);
 }

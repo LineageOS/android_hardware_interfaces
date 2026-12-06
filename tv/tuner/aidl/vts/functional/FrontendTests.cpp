@@ -494,7 +494,7 @@ AssertionResult FrontendTests::tuneFrontend(FrontendConfig config, bool testWith
         getDvrTests()->startPlaybackInputThread(
                 mDvrConfig.playbackInputFile,
                 mDvrConfig.settings.get<DvrSettings::Tag::playback>());
-        getDvrTests()->startDvrPlayback();
+        EXPECT_TRUE(getDvrTests()->startDvrPlayback());
     }
     mFrontendCallback->tuneTestOnLock(mFrontend, config.settings);
     if (config.type == FrontendType::IPTV) {
@@ -509,7 +509,7 @@ AssertionResult FrontendTests::stopTuneFrontend(bool testWithDemux) {
     status = mFrontend->stopTune();
     if (mIsSoftwareFe && testWithDemux) {
         getDvrTests()->stopPlaybackThread();
-        getDvrTests()->stopDvrPlayback();
+        EXPECT_TRUE(getDvrTests()->stopDvrPlayback());
         getDvrTests()->closeDvrPlayback();
     }
     return AssertionResult(status.isOk());

@@ -18,6 +18,8 @@
 
 #include <string>
 
+#include "android-base/logging.h"
+
 /*
  * Helper mecro for LogHelper to print system log with a specific tag.
  */
@@ -31,12 +33,24 @@ class Logger {
     /**
      * @brief Generates a timestamp string suitable for log messages.
      *
-     * The timestamp is formatted as HH:MM:SS:sss (hours, minutes, seconds,
-     * milliseconds). It represents the current local time with millisecond
-     * precision.
+     * The timestamp is formatted as MM-DD HH:MM:SS.sss L (month, day, hours,
+     * minutes, seconds, milliseconds, log level). It represents the current
+     * local time with millisecond precision.
      *
-     * @return A string representing the current local time in the format
-     * HH:MM:SS:sss.
+     * @param severity The log severity level.
+     * @return A string representing the current local time and log level.
+     *
+     */
+    static std::string GetLogFormatTimestamp(::android::base::LogSeverity severity);
+
+    /**
+     * @brief Generates a timestamp string suitable for log messages without log
+     * level.
+     *
+     * The timestamp is formatted as MM-DD HH:MM:SS.sss. It represents the current
+     * local time with millisecond precision.
+     *
+     * @return A string representing the current local time.
      *
      */
     static std::string GetLogFormatTimestamp();

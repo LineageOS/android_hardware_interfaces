@@ -49,7 +49,4 @@ cc_library {
         "android.hardware.media.bufferpool2-V2-ndk",
     ],
     double_loadable: true,
-    cflags: [
-        "-DBUFFERPOOL_CLONE_HANDLES",
-    ],
 }

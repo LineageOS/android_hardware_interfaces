@@ -2,13 +2,6 @@ package: "com.android.btaudio.hal.flags"
 container: "vendor"
 
 flag {
-    name: "leaudio_sw_offload"
-    namespace: "pixel_bluetooth"
-    description: "Flag for using sw offload path to send premium audio"
-    bug: "398885696"
-}
-
-flag {
     name: "leaudio_broadcast_sink_btaudiohal"
     namespace: "bluetooth"
     description: "Flag for LE Audio broadcast sink feature related Bluetooth Audio HAL changes"
@@ -23,8 +16,22 @@ flag {
 }
 
 flag {
-    name: "extend_thread_poll_time"
+    name: "audio_session_cb_deadlock_guard"
     namespace: "bluetooth"
-    description: "Flag to extend the thread poll time for FMQ reading and writing"
-    bug: "374355215"
+    description: "Flag to avoid deadlocks by calling session callbacks without holding internal mutex"
+    bug: "523896951"
+}
+
+flag {
+    name: "leaudio_bidirectional_sw_offload"
+    namespace: "bluetooth"
+    description: "Flag to guard the LE Audio LC3 software offload support and general software offload refactoring"
+    bug: "523125133"
+}
+
+flag {
+    name: "leaudio_peripheral_capabilities_scenarios"
+    namespace: "bluetooth"
+    description: "Gates the loading and parsing of LE Audio peripheral capabilities and scenarios"
+    bug: "489061427"
 }

@@ -15,6 +15,9 @@
  */
 
 #define LOG_TAG "AHAL_StreamRemoteSubmix"
+#include <cmath>
+#include <vector>
+
 #include <Log.h>
 #include <audio_utils/clock.h>
 #include <error/Result.h>
@@ -44,7 +47,11 @@ StreamRemoteSubmix::StreamRemoteSubmix(StreamContext* context, const Metadata& m
                     .channelLayout = context->getChannelLayout(),
                     .frameSize = context->getFrameSize(),
                     .frameCount = context->getBufferSizeInFrames()},
-      mReadAttemptSleepUs(getDurationInUsForFrameCount(r_submix::kReadAttemptSleepFrames)) {}
+      mIoAttemptSleepUs(getDurationInUsForFrameCount(
+              std::max(size_t{1},
+                       static_cast<size_t>(std::lround(mStreamConfig.frameCount *
+                                                       r_submix::kIoAttemptSleepBufferFraction))))),
+      mStreamReleased(false) {}
 
 StreamRemoteSubmix::~StreamRemoteSubmix() {
     cleanupWorker();
@@ -80,6 +87,7 @@ StreamRemoteSubmix::~StreamRemoteSubmix() {
     }
     mStartTimeNs = ::android::uptimeNanos();
     mFramesSinceStart = 0;
+    mFramesToFlushFromSourceTotal = 0;
     return ::android::OK;
 }
 
@@ -87,15 +95,22 @@ StreamRemoteSubmix::~StreamRemoteSubmix() {
 // references input and output streams destroy the associated pipe.
 void StreamRemoteSubmix::shutdown() {
     std::shared_ptr<r_submix::SubmixRoute> currentRoute;
+    bool needCloseStream = false;
     {
         std::lock_guard guard(mLock);
         mCurrentRoute.swap(currentRoute);
+        if (currentRoute != nullptr && !mStreamReleased) {
+            mStreamReleased = true;
+            needCloseStream = true;
+        }
     }
     if (!currentRoute) {
         LOG(DEBUG) << __func__ << ": no current route";
         return;
     }
-    currentRoute->closeStream(mIsInput);
+    if (needCloseStream) {
+        currentRoute->closeStream(mIsInput);
+    }
     // If all stream instances are closed, we can remove route information for this port.
     if (!currentRoute->hasAtleastOneStreamOpen()) {
         currentRoute->releasePipe();
@@ -140,10 +155,9 @@ void StreamRemoteSubmix::shutdown() {
         *actualFrameCount = frameCount;
     }
     mFramesSinceStart += *actualFrameCount;
-    // If there is no route, always block, otherwise:
-    //  - Input streams always need to block, output streams need to block when there is no sink.
-    //  - When the sink exists, more sophisticated blocking algorithm is implemented by MonoPipe.
-    if (mSkipNextTransfer || (currentRoute && !mIsInput && status != ::android::DEAD_OBJECT)) {
+    // Block according to the sample rate to simulate hardware pacing:
+    //  - Input and output streams are paced using the elapsed duration.
+    if (mSkipNextTransfer) {
         mSkipNextTransfer = false;
         return ::android::OK;
     }
@@ -178,6 +192,9 @@ void StreamRemoteSubmix::shutdown() {
     }
     const ssize_t framesInPipe = source->availableToRead();
     if (framesInPipe <= 0) {
+        if (framesInPipe == (ssize_t)::android::NEGOTIATE) {
+            return ::android::NO_INIT;
+        }
         // No need to update the position frames
         return ::android::OK;
     }
@@ -206,18 +223,15 @@ size_t StreamRemoteSubmix::getStreamPipeSizeInFrames(
         const std::shared_ptr<r_submix::SubmixRoute>& currentRoute, void* buffer, size_t frameCount,
         size_t* actualFrameCount) {
     sp<MonoPipe> sink = currentRoute->getSink();
-    if (sink != nullptr) {
-        if (sink->isShutdown()) {
+    if (sink == nullptr || sink->isShutdown()) {
+        if (sink != nullptr) {
             sink.clear();
-            if (++mWriteShutdownCount < kMaxErrorLogs) {
-                LOG(DEBUG) << __func__ << ": pipe shutdown, ignoring the write. (limited logging)";
-            }
-            *actualFrameCount = frameCount;
-            return ::android::DEAD_OBJECT;  // Induce wait in `transfer`.
         }
-    } else {
-        LOG(FATAL) << __func__ << ": without a pipe!";
-        return ::android::UNKNOWN_ERROR;
+        ++mWriteShutdownCount;
+        LOG_IF(DEBUG, mWriteShutdownCount < kMaxErrorLogs)
+                << __func__ << ": pipe shutdown or without a pipe, ignoring the write.";
+        *actualFrameCount = frameCount;
+        return ::android::DEAD_OBJECT;  // Induce wait in `transfer`.
     }
     mWriteShutdownCount = 0;
 
@@ -228,52 +242,75 @@ size_t StreamRemoteSubmix::getStreamPipeSizeInFrames(
     size_t availableToWrite = sink->availableToWrite();
     // NOTE: sink has been checked above and sink and source life cycles are synchronized
     sp<MonoPipeReader> source = currentRoute->getSource();
-    // If the write to the sink should be blocked, flush enough frames from the pipe to make space
-    // to write the most recent data.
-    if (!shouldBlockWrite && availableToWrite < frameCount) {
-        static uint8_t flushBuffer[64];
-        const size_t flushBufferSizeFrames = sizeof(flushBuffer) / mStreamConfig.frameSize;
+    // If the write to the sink should not be blocked, flush enough frames from the pipe to make
+    // space to write the most recent data.
+    if (!shouldBlockWrite && availableToWrite < frameCount && mStreamConfig.frameSize > 0) {
         size_t framesToFlushFromSource = frameCount - availableToWrite;
+        mFramesToFlushFromSourceTotal += framesToFlushFromSource;
         LOG(DEBUG) << __func__ << ": flushing " << framesToFlushFromSource
-                   << " frames from the pipe to avoid blocking";
+                   << " frames (total: " << mFramesToFlushFromSourceTotal
+                   << ") from the pipe to avoid blocking";
+        const size_t flushBufferSizeFrames = std::min(framesToFlushFromSource, (size_t)64);
+        std::vector<uint8_t> flushBuffer(flushBufferSizeFrames * mStreamConfig.frameSize);
         while (framesToFlushFromSource) {
             const size_t flushSize = std::min(framesToFlushFromSource, flushBufferSizeFrames);
             framesToFlushFromSource -= flushSize;
             // read does not block
-            source->read(flushBuffer, flushSize);
-        }
-    }
-    availableToWrite = sink->availableToWrite();
-
-    if (!shouldBlockWrite && frameCount > availableToWrite) {
-        LOG(WARNING) << __func__ << ": writing " << availableToWrite << " vs. requested "
-                     << frameCount;
-        // Truncate the request to avoid blocking.
-        frameCount = availableToWrite;
-    }
-    ssize_t writtenFrames = sink->write(buffer, frameCount);
-    if (writtenFrames < 0) {
-        if (writtenFrames == (ssize_t)::android::NEGOTIATE) {
-            LOG(ERROR) << __func__ << ": write to pipe returned NEGOTIATE";
-            sink.clear();
-            *actualFrameCount = 0;
-            return ::android::UNKNOWN_ERROR;
-        } else {
-            // write() returned UNDERRUN or WOULD_BLOCK, retry
-            LOG(ERROR) << __func__ << ": write to pipe returned unexpected " << writtenFrames;
-            writtenFrames = sink->write(buffer, frameCount);
+            source->read(flushBuffer.data(), flushSize);
         }
     }
 
-    if (writtenFrames < 0) {
-        LOG(ERROR) << __func__ << ": failed writing to pipe with " << writtenFrames;
-        *actualFrameCount = 0;
-        return ::android::UNKNOWN_ERROR;
+    const int64_t deadlineTimeNs =
+            ::android::uptimeNanos() + r_submix::kMaxWriteTimeoutMs * NANOS_PER_MILLISECOND;
+    char* buff = static_cast<char*>(buffer);
+    size_t actuallyWritten = 0;
+    long remainingFrames = frameCount;
+    while (remainingFrames > 0 && !sink->isShutdown()) {
+        ssize_t writtenFrames = sink->write(buff, remainingFrames);
+        LOG(VERBOSE) << __func__ << ": frames written " << writtenFrames;
+        if (writtenFrames > 0) {
+            actuallyWritten += writtenFrames;
+            remainingFrames -= writtenFrames;
+            buff += writtenFrames * mStreamConfig.frameSize;
+            LOG(VERBOSE) << __func__ << ": wrote " << writtenFrames
+                         << " frames, remaining =" << remainingFrames;
+        }
+        if (remainingFrames <= 0 || sink->isShutdown() ||
+            ::android::uptimeNanos() >= deadlineTimeNs) {
+            break;
+        }
+        if (writtenFrames <= 0) {
+            if (writtenFrames == (ssize_t)::android::NEGOTIATE) {
+                LOG(ERROR) << __func__ << ": write to pipe returned NEGOTIATE";
+                sink.clear();
+                *actualFrameCount = actuallyWritten;
+                return ::android::NO_INIT;
+            }
+            if (!shouldBlockWrite) {
+                break;
+            }
+            LOG(VERBOSE) << __func__ << ": write returned " << writtenFrames
+                         << ", pipe full or write failure, sleeping for " << mIoAttemptSleepUs
+                         << " us";
+            usleep(mIoAttemptSleepUs);
+        }
     }
-    if (writtenFrames > 0 && frameCount > (size_t)writtenFrames) {
-        LOG(WARNING) << __func__ << ": wrote " << writtenFrames << " vs. requested " << frameCount;
+
+    if (sink->isShutdown()) {
+        sink.clear();
+        *actualFrameCount = frameCount;
+        return ::android::DEAD_OBJECT;
     }
-    *actualFrameCount = writtenFrames;
+
+    if (actuallyWritten < frameCount) {
+        ++mWriteFailureCount;
+        LOG_IF(WARNING, mWriteFailureCount < r_submix::kMaxWriteFailureAttempts)
+                << __func__ << ": wrote " << actuallyWritten << " vs. requested " << frameCount
+                << " (failure count: " << mWriteFailureCount << ", not all errors will be logged)";
+    } else {
+        mWriteFailureCount = 0;
+    }
+    *actualFrameCount = frameCount;
     return ::android::OK;
 }
 
@@ -281,10 +318,10 @@ size_t StreamRemoteSubmix::getStreamPipeSizeInFrames(
         const std::shared_ptr<r_submix::SubmixRoute>& currentRoute, void* buffer, size_t frameCount,
         size_t* actualFrameCount) {
     // Try to wait as long as possible for the audio duration, but leave some time for the call to
-    // 'transfer' to complete. 'mReadAttemptSleepUs' is a good constant for this purpose because it
+    // 'transfer' to complete. 'mIoAttemptSleepUs' is a good constant for this purpose because it
     // is by definition "strictly inferior" to the typical buffer duration.
     const long durationUs =
-            std::max(0L, getDurationInUsForFrameCount(frameCount) - mReadAttemptSleepUs * 2);
+            std::max(0L, getDurationInUsForFrameCount(frameCount) - mIoAttemptSleepUs * 2);
     const int64_t deadlineTimeNs = ::android::uptimeNanos() + durationUs * NANOS_PER_MICROSECOND;
 
     // in any case, it is emulated that data for the entire buffer was available
@@ -294,20 +331,18 @@ size_t StreamRemoteSubmix::getStreamPipeSizeInFrames(
     // about to read from audio source
     sp<MonoPipeReader> source = currentRoute->getSource();
     if (source == nullptr) {
-        if (++mReadErrorCount < kMaxErrorLogs) {
-            LOG(ERROR) << __func__
-                       << ": no audio pipe yet we're trying to read! (not all errors will be "
-                          "logged)";
-        }
+        ++mReadErrorCount;
+        LOG_IF(ERROR, mReadErrorCount < kMaxErrorLogs)
+                << __func__
+                << ": no audio pipe yet we're trying to read! (not all errors will be logged)";
         return ::android::OK;
     }
     // get and hold the sink because 'MonoPipeReader' does not hold a strong pointer to it.
     sp<MonoPipe> sink = currentRoute->getSink();
     if (sink == nullptr) {
-        if (++mReadErrorCount < kMaxErrorLogs) {
-            LOG(ERROR) << __func__
-                       << ": the sink has been released! (not all errors will be logged)";
-        }
+        ++mReadErrorCount;
+        LOG_IF(ERROR, mReadErrorCount < kMaxErrorLogs)
+                << __func__ << ": the sink has been released! (not all errors will be logged)";
         return ::android::OK;
     }
     mReadErrorCount = 0;
@@ -329,18 +364,26 @@ size_t StreamRemoteSubmix::getStreamPipeSizeInFrames(
                          << " frames, remaining =" << remainingFrames;
             actuallyRead += framesRead;
         }
-        if (::android::uptimeNanos() >= deadlineTimeNs) break;
+        if (remainingFrames <= 0 || ::android::uptimeNanos() >= deadlineTimeNs) {
+            break;
+        }
         if (framesRead <= 0) {
+            if (framesRead == (ssize_t)::android::NEGOTIATE) {
+                LOG(ERROR) << __func__ << ": read from pipe returned NEGOTIATE";
+                source.clear();
+                return ::android::NO_INIT;
+            }
             LOG(VERBOSE) << __func__ << ": read returned " << framesRead
-                         << ", read failure, sleeping for " << mReadAttemptSleepUs << " us";
-            usleep(mReadAttemptSleepUs);
+                         << ", read failure, sleeping for " << mIoAttemptSleepUs << " us";
+            usleep(mIoAttemptSleepUs);
         }
     }
+
     if (actuallyRead < frameCount) {
-        if (++mReadFailureCount < r_submix::kMaxReadFailureAttempts) {
-            LOG(WARNING) << __func__ << ": read " << actuallyRead << " vs. requested " << frameCount
-                         << " (not all errors will be logged)";
-        }
+        ++mReadFailureCount;
+        LOG_IF(WARNING, mReadFailureCount < r_submix::kMaxReadFailureAttempts)
+                << __func__ << ": read " << actuallyRead << " vs. requested " << frameCount
+                << " (failure count: " << mReadFailureCount << ", not all errors will be logged)";
     } else {
         mReadFailureCount = 0;
     }
@@ -376,19 +419,25 @@ std::shared_ptr<r_submix::SubmixRoute> StreamRemoteSubmix::prepareCurrentRoute(
 }
 
 ndk::ScopedAStatus StreamRemoteSubmix::prepareToClose() {
-    std::shared_ptr<r_submix::SubmixRoute> currentRoute;
-    {
-        std::lock_guard guard(mLock);
-        currentRoute = mCurrentRoute;
-    }
-    if (currentRoute != nullptr) {
-        if (!mIsInput) {
-            // The client already considers this stream as closed, release the output end.
-            currentRoute->closeStream(mIsInput);
-        }
-    } else {
+    if (isClosed()) {
         LOG(DEBUG) << __func__ << ": stream already closed";
         return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+    }
+    std::shared_ptr<r_submix::SubmixRoute> currentRoute;
+    bool needCloseStream = false;
+    {
+        std::lock_guard guard(mLock);
+        if (mStreamReleased) {
+            return ndk::ScopedAStatus::ok();
+        }
+        currentRoute = mCurrentRoute;
+        if (currentRoute != nullptr && !mIsInput) {
+            mStreamReleased = true;
+            needCloseStream = true;
+        }
+    }
+    if (needCloseStream) {
+        currentRoute->closeStream(mIsInput);
     }
     return ndk::ScopedAStatus::ok();
 }
@@ -425,10 +474,11 @@ ndk::ScopedAStatus StreamRemoteSubmix::setConnectedDevices(const ConnectedDevice
     if (newCurrentRoute) {
         std::lock_guard guard(mLock);
         mCurrentRoute = newCurrentRoute;
+        mStreamReleased = false;
         LOG(DEBUG) << __func__ << ": connected to " << newAddress.toString();
     } else {
-        // Do not update `mCurrentRoute`, it will be cleaned up by the worker thread.
         LOG(DEBUG) << __func__ << ": disconnected";
+        shutdown();
     }
     return ndk::ScopedAStatus::ok();
 }

@@ -57,6 +57,8 @@ std::vector<Coredump> WakelockLogger::Dump() {
     std::lock_guard<std::mutex> lock(mutex_);
     std::stringstream ss;
 
+    ss << DebugClient::GetClientLogsInString();
+
     bool first = true;
     for (const auto& slot : history_) {
         if (first) {
@@ -102,7 +104,7 @@ void WakelockLogger::StartSession() {
     if (is_session_active_) {
         return;
     }
-    session_start_time_ = std::chrono::system_clock::now();
+    session_start_time_ = std::chrono::steady_clock::now();
     is_session_active_ = true;
 }
 
@@ -111,7 +113,7 @@ void WakelockLogger::RecordActivity(WakeSource source, HciPacketType type) {
 
     std::lock_guard<std::mutex> lock(mutex_);
     int weight = kDefaultWeight;
-    if (!history_.empty()) {
+    if (tx_count_ == 0 && rx_count_ == 0 && command_count_ == 0 && event_count_ == 0) {
         // Promote the wake reason of the wakelock session.
         weight = kPromotedWeight;
     }
@@ -136,9 +138,15 @@ void WakelockLogger::EndSession() {
         return;
     }
 
-    auto now = std::chrono::system_clock::now();
+    auto now = std::chrono::steady_clock::now();
     auto delta = std::chrono::duration_cast<std::chrono::milliseconds>(now - session_start_time_)
                          .count();
+
+    if (delta > kTimeUnitThresholds[static_cast<size_t>(TimeUnit::kFiveMin)].ms) {
+        CLIENT_LOG(INFO) << "Long wakelock session: " << (delta / 1000) << "s, tx=" << tx_count_
+                         << ", rx=" << rx_count_ << ", cmd=" << command_count_
+                         << ", evt=" << event_count_;
+    }
 
     TimeUnit unit = TimeUnit::kTwentyMinPlus;
     for (const auto& threshold : kTimeUnitThresholds) {

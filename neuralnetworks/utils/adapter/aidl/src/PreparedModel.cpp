@@ -51,7 +51,7 @@ class FencedExecutionCallback : public BnFencedExecutionCallback {
     ndk::ScopedAStatus getExecutionInfo(Timing* timingLaunched, Timing* timingFenced,
                                         ErrorStatus* errorStatus) override {
         const auto result = kCallback();
-        if (result.ok()) {
+        if (result.has_value()) {
             const auto& [nnTimingLaunched, nnTimingFenced] = result.value();
             *timingLaunched = utils::convert(nnTimingLaunched).value();
             *timingFenced = utils::convert(nnTimingFenced).value();
@@ -133,7 +133,7 @@ nn::ExecutionResult<ExecutionResult> executeSynchronously(
             preparedModel.execute(nnRequest, nnMeasureTiming, nnDeadline, nnLoopTimeoutDuration,
                                   nnHints, nnExtensionNameToPrefix);
 
-    if (!result.ok() && result.error().code == nn::ErrorStatus::OUTPUT_INSUFFICIENT_SIZE) {
+    if (!result.has_value() && result.error().code == nn::ErrorStatus::OUTPUT_INSUFFICIENT_SIZE) {
         const auto& [message, code, outputShapes] = result.error();
         LOG(ERROR) << "executeSynchronously failed with " << code << ": " << message;
         return ExecutionResult{.outputSufficientSize = false,
@@ -197,7 +197,7 @@ nn::ExecutionResult<ExecutionResult> executeSynchronously(const nn::IExecution& 
 
     const auto result = execution.compute(nnDeadline);
 
-    if (!result.ok() && result.error().code == nn::ErrorStatus::OUTPUT_INSUFFICIENT_SIZE) {
+    if (!result.has_value() && result.error().code == nn::ErrorStatus::OUTPUT_INSUFFICIENT_SIZE) {
         const auto& [message, code, outputShapes] = result.error();
         LOG(ERROR) << "executeSynchronously failed with " << code << ": " << message;
         return ExecutionResult{.outputSufficientSize = false,

@@ -76,6 +76,8 @@ enum class HalState : uint8_t {
     kBtChipReady,
     // HAL is running with Bluetooth enabled.
     kRunning,
+    // HAL is closing.
+    kClosing,
 };
 
 inline std::string_view HalStateToString(HalState state) {
@@ -96,6 +98,8 @@ inline std::string_view HalStateToString(HalState state) {
             return "BtChipReady";
         case HalState::kRunning:
             return "Running";
+        case HalState::kClosing:
+            return "Closing";
     }
     return "Unknown";
 }
@@ -336,6 +340,7 @@ namespace transport {
 constexpr int kMaxTransportTypes = 1000;
 
 enum class TransportType : int {
+    kDefault = 0,
     kUartH4 = 1,
     kVendorStart = 100,
     kVendorEnd = 199,  // Reserve types from 100 to 199 for vendors.
@@ -357,6 +362,9 @@ namespace power {
  *
  * ╔═══════════════╦═══════════════╦═══════════════════════════════════════╗
  * ║ WakeSource    ║ Used By       ║ Description                           ║
+ * ╠═══════════════╬═══════════════╬═══════════════════════════════════════╣
+ * ║ kSnoopLogger  ║ Logger thread ║ Acquired when capturing packets into  ║
+ * ║               ║               ║ the vendor snoop log.                 ║
  * ╠═══════════════╬═══════════════╬═══════════════════════════════════════╣
  * ║ kTx           ║ TX thread     ║ Used in all TX tasks, released after  ║
  * ║               ║               ║ the packet is written to transport.   ║
@@ -384,6 +392,7 @@ namespace power {
  * ╚═══════════════╩═══════════════╩═══════════════════════════════════════╝
  */
 enum class WakeSource : uint8_t {
+    kSnoopLogger,
     kTx,
     kRx,
     kHciBusy,

@@ -17,7 +17,10 @@
 #ifndef MAIN8_CARAUDIOCONFIGURATIONXMLCONVERTER_H
 #define MAIN8_CARAUDIOCONFIGURATIONXMLCONVERTER_H
 
+#include <optional>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "../include/CarAudioConfigurationUtils.h"
 

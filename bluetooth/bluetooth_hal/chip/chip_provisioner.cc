@@ -41,6 +41,7 @@
 #include "bluetooth_hal/hal_packet.h"
 #include "bluetooth_hal/hal_types.h"
 #include "bluetooth_hal/hci_router.h"
+#include "bluetooth_hal/util/flags.h"
 
 namespace bluetooth_hal::chip {
 namespace {
@@ -60,7 +61,7 @@ using ::bluetooth_hal::hci::HciPacketType;
 using ::bluetooth_hal::hci::HciRouter;
 
 constexpr char kDevinfoNodePath[] = "/proc/device-tree/chosen/config/bt_addr";
-constexpr char kRandGenBdaddrPath[] = "/mnt/vendor/persist/bluetooth/bdaddr.txt";
+constexpr char kRandomBdaddrPathProp[] = "vendor.bluetooth.random_addr_path";
 constexpr char kEvbDefaultBdaddrProp[] = "ro.vendor.bluetooth.evb_bdaddr";
 constexpr uint16_t kHciVscWriteBdAddress = 0xfc01;
 constexpr uint16_t kHciVscWriteBdAddressLength = 0x0A;
@@ -147,6 +148,14 @@ bool ChipProvisioner::ResetFirmware() {
             UpdateHalState(HalState::kRunning);
             break;
         case HalState::kRunning:
+            // TODO(b/497794431): Remove the kRunning case when the flag is archived.
+            if (IS_FLAG_ENABLED(bluetooth_hal_support_closing_state)) {
+                // If the flag is enabled, do nothing. Otherwise, fall through
+                // to execute the legacy teardown sequence.
+                break;
+            }
+            [[fallthrough]];
+        case HalState::kClosing:
             // Turning OFF Bluetooth, steps are in reverse order. HAL state updated
             // before controller reset to prevent delay on HAL state change.
 
@@ -228,14 +237,21 @@ std::optional<BluetoothAddress> ChipProvisioner::ProvisionBluetoothAddress() {
     LOG(INFO) << __func__;
     std::string bdaddr_str;
     std::ifstream devinfo(kDevinfoNodePath);
-    std::ifstream randgen(kRandGenBdaddrPath);
     BluetoothAddress bluetooth_address;
 
     if (devinfo.is_open()) {
         std::getline(devinfo, bdaddr_str);
-    } else if (randgen.is_open()) {
-        std::getline(randgen, bdaddr_str);
     } else {
+        std::string random_addr_path = GetProperty(kRandomBdaddrPathProp, "");
+        if (!random_addr_path.empty()) {
+            std::ifstream randgen(random_addr_path);
+            if (randgen.is_open()) {
+                std::getline(randgen, bdaddr_str);
+            }
+        }
+    }
+
+    if (bdaddr_str.empty()) {
         bdaddr_str = GetProperty(kEvbDefaultBdaddrProp, "");
     }
 
@@ -313,6 +329,11 @@ bool ChipProvisioner::SendBluetoothAddressPacket() {
 }
 
 void ChipProvisioner::UpdateHalState(HalState status) {
+    if (stop_requested_.load()) {
+        LOG(WARNING) << __func__ << ": Provisioning stopped, ignoring state update: "
+                     << HalStateToString(status);
+        return;
+    }
     // Check if a callback is present.
     if (on_hal_state_update_.has_value()) {
         on_hal_state_update_.value()(status);

@@ -239,5 +239,148 @@ INSTANTIATE_TEST_SUITE_P(SetStatusCommandResults, BluetoothChannelAvoidanceHandl
                                 SetStatusTestParams{EventResultCode::kFailure, false, "Failure"},
                                 SetStatusTestParams{EventResultCode::kFailure, false, "Timeout"}));
 
+TEST_F(BluetoothChannelAvoidanceHandlerTest, ConcurrentSetStatusSerialized) {
+    SetBluetoothState(true);
+
+    std::promise<void> command_A_sent;
+    std::future<void> command_A_sent_future = command_A_sent.get_future();
+    std::promise<void> resume_command_A;
+    std::future<void> resume_command_A_future = resume_command_A.get_future();
+
+    std::promise<void> command_B_sent;
+    std::future<void> command_B_sent_future = command_B_sent.get_future();
+
+    std::array<uint8_t, 10> map_A = {{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}};
+    std::array<uint8_t, 10> map_B = {{10, 9, 8, 7, 6, 5, 4, 3, 2, 1}};
+
+    HalPacket cmd_A = handler_->BuildSetChannelAvoidanceCommandWrapper(map_A);
+    HalPacket cmd_B = handler_->BuildSetChannelAvoidanceCommandWrapper(map_B);
+
+    // Expect Command A to be sent first.
+    // We will block in the Mock's SendCommand for A until we signal it to resume,
+    // to ensure Thread B has time to call SetStatus and block.
+    EXPECT_CALL(mock_hci_router_, SendCommand(cmd_A, _))
+            .WillOnce(::testing::Invoke([&](const HalPacket&, const auto&) {
+                command_A_sent.set_value();
+                resume_command_A_future.wait();  // Block here
+                return true;
+            }));
+
+    // Expect Command B to be sent ONLY after Command A is done.
+    EXPECT_CALL(mock_hci_router_, SendCommand(cmd_B, _))
+            .WillOnce(::testing::Invoke([&](const HalPacket&, const auto&) {
+                command_B_sent.set_value();
+                return true;
+            }));
+
+    // Start Thread A
+    auto future_A = std::async(std::launch::async,
+                               [&]() { return handler_->SetBluetoothChannelStatus(map_A); });
+
+    // Wait until Thread A has entered SendCommand and blocked
+    ASSERT_EQ(command_A_sent_future.wait_for(std::chrono::milliseconds(100)),
+              std::future_status::ready);
+
+    // Start Thread B concurrently. It should block because Thread A is active.
+    auto future_B = std::async(std::launch::async,
+                               [&]() { return handler_->SetBluetoothChannelStatus(map_B); });
+
+    // Verify that Thread B is indeed blocked and hasn't sent Command B yet.
+    ASSERT_EQ(command_B_sent_future.wait_for(std::chrono::milliseconds(50)),
+              std::future_status::timeout);
+
+    // Now resume Thread A's SendCommand.
+    resume_command_A.set_value();
+
+    // Simulate response for A.
+    HalPacket resp_A =
+            CreateCommandCompleteEvent(kTestHciChannelAvoidanceOpcode, EventResultCode::kSuccess);
+    registered_callback_on_router_->OnCommandCallback(resp_A);
+
+    // Thread A should now finish and return true.
+    ASSERT_EQ(future_A.wait_for(std::chrono::milliseconds(100)), std::future_status::ready);
+    EXPECT_TRUE(future_A.get());
+
+    // Once Thread A finishes, Thread B should be unblocked, send Command B, and wait.
+    ASSERT_EQ(command_B_sent_future.wait_for(std::chrono::milliseconds(100)),
+              std::future_status::ready);
+
+    // Simulate response for B.
+    HalPacket resp_B =
+            CreateCommandCompleteEvent(kTestHciChannelAvoidanceOpcode, EventResultCode::kSuccess);
+    registered_callback_on_router_->OnCommandCallback(resp_B);
+
+    // Thread B should now finish and return true.
+    ASSERT_EQ(future_B.wait_for(std::chrono::milliseconds(100)), std::future_status::ready);
+    EXPECT_TRUE(future_B.get());
+}
+
+TEST_F(BluetoothChannelAvoidanceHandlerTest, SetStatusTimeoutLateResponseNoCrash) {
+    SetBluetoothState(true);
+
+    std::promise<void> command_A_sent;
+    std::future<void> command_A_sent_future = command_A_sent.get_future();
+    std::promise<void> command_B_sent;
+    std::future<void> command_B_sent_future = command_B_sent.get_future();
+
+    std::array<uint8_t, 10> map_A = {{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}};
+    std::array<uint8_t, 10> map_B = {{10, 9, 8, 7, 6, 5, 4, 3, 2, 1}};
+
+    HalPacket cmd_A = handler_->BuildSetChannelAvoidanceCommandWrapper(map_A);
+    HalPacket cmd_B = handler_->BuildSetChannelAvoidanceCommandWrapper(map_B);
+
+    // Expect Command A to be sent. We don't respond to it to trigger timeout.
+    EXPECT_CALL(mock_hci_router_, SendCommand(cmd_A, _))
+            .WillOnce(::testing::Invoke([&](const HalPacket&, const auto&) {
+                command_A_sent.set_value();
+                return true;
+            }));
+
+    // Expect Command B to be sent later.
+    EXPECT_CALL(mock_hci_router_, SendCommand(cmd_B, _))
+            .WillOnce(::testing::Invoke([&](const HalPacket&, const auto&) {
+                command_B_sent.set_value();
+                return true;
+            }));
+
+    // 1. Start Command A
+    auto future_A = std::async(std::launch::async,
+                               [&]() { return handler_->SetBluetoothChannelStatus(map_A); });
+
+    // Wait for A to be sent
+    ASSERT_EQ(command_A_sent_future.wait_for(std::chrono::milliseconds(100)),
+              std::future_status::ready);
+
+    // 2. Wait for Command A to time out (takes 1 second)
+    ASSERT_EQ(future_A.wait_for(std::chrono::milliseconds(kTestMaxCommandWaitTimeMs + 200)),
+              std::future_status::ready);
+    EXPECT_FALSE(future_A.get());
+
+    // 3. Start Command B
+    auto future_B = std::async(std::launch::async,
+                               [&]() { return handler_->SetBluetoothChannelStatus(map_B); });
+
+    // Wait for B to be sent
+    ASSERT_EQ(command_B_sent_future.wait_for(std::chrono::milliseconds(100)),
+              std::future_status::ready);
+
+    // 4. Simulate LATE response for A (A').
+    // This will wake up B early because they are indistinguishable.
+    HalPacket resp_A =
+            CreateCommandCompleteEvent(kTestHciChannelAvoidanceOpcode, EventResultCode::kSuccess);
+    registered_callback_on_router_->OnCommandCallback(resp_A);
+
+    // Thread B should finish safely (no crash).
+    ASSERT_EQ(future_B.wait_for(std::chrono::milliseconds(100)), std::future_status::ready);
+    EXPECT_TRUE(future_B.get());
+
+    // 5. Simulate response for B (B') arriving even later.
+    // This should be safely ignored and NOT cause a double-satisfy crash.
+    HalPacket resp_B =
+            CreateCommandCompleteEvent(kTestHciChannelAvoidanceOpcode, EventResultCode::kSuccess);
+
+    EXPECT_NO_FATAL_FAILURE({ registered_callback_on_router_->OnCommandCallback(resp_B); });
+}
+
 }  // namespace
 }  // namespace bluetooth_hal::extensions::channel_avoidance

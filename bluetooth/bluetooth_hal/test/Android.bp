@@ -54,6 +54,13 @@ filegroup {
 }
 
 filegroup {
+    name: "test_mock_chip_srcs",
+    srcs: [
+        "mock/mock_async_chip_provisioner.cc",
+    ],
+}
+
+filegroup {
     name: "test_mock_firmware_config_srcs",
     srcs: [
         "mock/mock_firmware_config_loader.cc",

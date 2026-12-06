@@ -28,8 +28,6 @@ apex {
     binaries: ["android.hardware.usb-service.example"],
     prebuilts: [
         "com.android.hardware.usb.rc", // init .rc
-        "android.hardware.usb.accessory.prebuilt.xml",
-        "android.hardware.usb.host.prebuilt.xml",
         "android.hardware.usb-service.example.xml",
     ],
 }

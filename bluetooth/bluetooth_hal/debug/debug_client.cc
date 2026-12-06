@@ -76,7 +76,7 @@ void DebugClient::SetClientLogTag(const std::string& tag) {
 DebugClient::ClientLogStream::ClientLogStream(std::deque<std::string>& log_buffer,
                                               LogSeverity severity, const char* tag)
     : log_buffer_(log_buffer), severity_(severity), tag_(tag) {
-    timestamp_stream_ << Logger::GetLogFormatTimestamp() << ": ";
+    timestamp_stream_ << Logger::GetLogFormatTimestamp(severity) << ": ";
 }
 
 DebugClient::ClientLogStream::~ClientLogStream() {

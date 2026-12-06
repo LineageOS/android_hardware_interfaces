@@ -9,13 +9,22 @@ package {
     default_applicable_licenses: ["hardware_interfaces_license"],
 }
 
+soong_config_module_type_import {
+    from: "system/hardware/interfaces/media/Android.bp",
+    module_types: [
+        "vendor_audio_hal_version_defaults",
+        "vendor_audio_hal_version_java_defaults",
+        "vendor_audio_hal_version_rust_defaults",
+    ],
+}
+
 aidl_interface {
     name: "android.hardware.automotive.audiocontrol",
     vendor_available: true,
     srcs: ["android/hardware/automotive/audiocontrol/*.aidl"],
     defaults: [
-        "latest_android_hardware_audio_common_import_interface",
-        "latest_android_media_audio_common_types_import_interface",
+        "system_android_hardware_audio_common_import_interface",
+        "system_android_media_audio_common_types_import_interface",
     ],
     stability: "vintf",
     backend: {
@@ -74,53 +83,161 @@ aidl_interface {
                 "android.hardware.audio.common-V5",
             ],
         },
-
+        // IMPORTANT: Update 'system_android_hardware_automotive_audiocontrol' and
+        // add entries into 'vendor_audio_hal_version_defaults' every time
+        // you add the latest frozen version to versions_with_info
     ],
-    frozen: true,
+    frozen: false,
 
 }
 
-// Note: This should always be one version ahead of the last frozen version
+// DEPRECATED: Do not use directly. Will not be updated.
+// Use system_android_hardware_automotive_audiocontrol_... for system modules
+// or latest_android_hardware_automotive_audiocontrol_... defaults for vendor modules instead.
 latest_android_hardware_automotive_audiocontrol = "android.hardware.automotive.audiocontrol-V6"
+// Note: This should always be one version ahead of the last frozen version
+system_android_hardware_automotive_audiocontrol = "android.hardware.automotive.audiocontrol-V7"
 
 cc_defaults {
-    name: "latest_android_hardware_automotive_audiocontrol_cpp_static",
+    name: "system_android_hardware_automotive_audiocontrol_cpp_static",
     static_libs: [
-        latest_android_hardware_automotive_audiocontrol + "-cpp",
+        system_android_hardware_automotive_audiocontrol + "-cpp",
     ],
 }
 
 cc_defaults {
-    name: "latest_android_hardware_automotive_audiocontrol_cpp_shared",
+    name: "system_android_hardware_automotive_audiocontrol_cpp_shared",
     shared_libs: [
-        latest_android_hardware_automotive_audiocontrol + "-cpp",
+        system_android_hardware_automotive_audiocontrol + "-cpp",
     ],
 }
 
 cc_defaults {
-    name: "latest_android_hardware_automotive_audiocontrol_ndk_static",
+    name: "system_android_hardware_automotive_audiocontrol_ndk_static",
     static_libs: [
-        latest_android_hardware_automotive_audiocontrol + "-ndk",
+        system_android_hardware_automotive_audiocontrol + "-ndk",
     ],
 }
 
 cc_defaults {
-    name: "latest_android_hardware_automotive_audiocontrol_ndk_shared",
+    name: "system_android_hardware_automotive_audiocontrol_ndk_shared",
     shared_libs: [
-        latest_android_hardware_automotive_audiocontrol + "-ndk",
+        system_android_hardware_automotive_audiocontrol + "-ndk",
     ],
 }
 
 java_defaults {
-    name: "latest_android_hardware_automotive_audiocontrol_java_static",
+    name: "system_android_hardware_automotive_audiocontrol_java_static",
     static_libs: [
-        latest_android_hardware_automotive_audiocontrol + "-java",
+        system_android_hardware_automotive_audiocontrol + "-java",
     ],
 }
 
 rust_defaults {
-    name: "latest_android_hardware_automotive_audiocontrol_rust",
+    name: "system_android_hardware_automotive_audiocontrol_rust",
     rustlibs: [
-        latest_android_hardware_automotive_audiocontrol + "-rust",
+        system_android_hardware_automotive_audiocontrol + "-rust",
     ],
+}
+
+vendor_audio_hal_version_defaults {
+    name: "latest_android_hardware_automotive_audiocontrol_cpp_static",
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                static_libs: [system_android_hardware_automotive_audiocontrol + "-cpp"],
+            },
+            FCM_202704: {
+                static_libs: ["android.hardware.automotive.audiocontrol-V7-cpp"],
+            },
+            conditions_default: {
+                static_libs: ["android.hardware.automotive.audiocontrol-V6-cpp"],
+            },
+        },
+    },
+}
+
+vendor_audio_hal_version_defaults {
+    name: "latest_android_hardware_automotive_audiocontrol_cpp_shared",
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                shared_libs: [system_android_hardware_automotive_audiocontrol + "-cpp"],
+            },
+            FCM_202704: {
+                shared_libs: ["android.hardware.automotive.audiocontrol-V7-cpp"],
+            },
+            conditions_default: {
+                shared_libs: ["android.hardware.automotive.audiocontrol-V6-cpp"],
+            },
+        },
+    },
+}
+
+vendor_audio_hal_version_defaults {
+    name: "latest_android_hardware_automotive_audiocontrol_ndk_static",
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                static_libs: [system_android_hardware_automotive_audiocontrol + "-ndk"],
+            },
+            FCM_202704: {
+                static_libs: ["android.hardware.automotive.audiocontrol-V7-ndk"],
+            },
+            conditions_default: {
+                static_libs: ["android.hardware.automotive.audiocontrol-V6-ndk"],
+            },
+        },
+    },
+}
+
+vendor_audio_hal_version_defaults {
+    name: "latest_android_hardware_automotive_audiocontrol_ndk_shared",
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                shared_libs: [system_android_hardware_automotive_audiocontrol + "-ndk"],
+            },
+            FCM_202704: {
+                shared_libs: ["android.hardware.automotive.audiocontrol-V7-ndk"],
+            },
+            conditions_default: {
+                shared_libs: ["android.hardware.automotive.audiocontrol-V6-ndk"],
+            },
+        },
+    },
+}
+
+vendor_audio_hal_version_java_defaults {
+    name: "latest_android_hardware_automotive_audiocontrol_java_static",
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                static_libs: [system_android_hardware_automotive_audiocontrol + "-java"],
+            },
+            FCM_202704: {
+                static_libs: ["android.hardware.automotive.audiocontrol-V7-java"],
+            },
+            conditions_default: {
+                static_libs: ["android.hardware.automotive.audiocontrol-V6-java"],
+            },
+        },
+    },
+}
+
+vendor_audio_hal_version_rust_defaults {
+    name: "latest_android_hardware_automotive_audiocontrol_rust",
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                rustlibs: [system_android_hardware_automotive_audiocontrol + "-rust"],
+            },
+            FCM_202704: {
+                rustlibs: ["android.hardware.automotive.audiocontrol-V7-rust"],
+            },
+            conditions_default: {
+                rustlibs: ["android.hardware.automotive.audiocontrol-V6-rust"],
+            },
+        },
+    },
 }

@@ -138,6 +138,13 @@ import android.hardware.security.secureclock.TimeStampToken;
  *        format (RFC 9881 section 6) for 32-byte seeds.  Import of PKCS#8 format keys in
  *        `expandedKey` or `both` format is not supported.
  *
+ * o   ML-KEM (see FIPS 203)
+ *
+ *      - ML-KEM-768 and ML-KEM-1024 must be supported.  ML-KEM-512 is not supported.
+ *      - Import of ML-KEM keys is supported in raw format (64-byte seed value), and in PKCS#8
+ *        format (RFC 9935 section 6) for 64-byte seeds.  Import of PKCS#8 format keys in
+ *        `expandedKey` or `both` format is not supported.
+ *
  * == Key Access Control ==
  *
  * Hardware-based keys that can never be extracted from the device don't provide much security if an
@@ -371,6 +378,16 @@ interface IKeyMintDevice {
      *
      * ML-DSA keys only support Tag::DIGEST values of Digest::NONE.
      *
+     * == ML-KEM Keys ==
+     *
+     * Tag::ML_KEM_VARIANT must be provided to generate an ML-KEM key. If it is not provided,
+     * generateKey must return ErrorCode::UNSUPPORTED_ML_KEM_VARIANT. TEE IKeyMintDevice
+     * implementations must support ML-KEM-768 and ML-KEM-1024. StrongBox implementations do not
+     * support ML-KEM.
+     *
+     * ML-KEM keys can only have purpose KeyPurpose::DECAPSULATE. Key generation with other
+     * purposes should be rejected with ErrorCode::INCOMPATIBLE_PURPOSE.
+     *
      * @param keyParams Key generation parameters are defined as KeyMintDevice tag/value pairs,
      *        provided in params.  See above for detailed specifications of which tags are required
      *        for which types of keys.
@@ -414,6 +431,20 @@ interface IKeyMintDevice {
      *   add the tag and value to the key characteristics.  If Tag::RSA_PUBLIC_EXPONENT is provided,
      *   the IKeyMintDevice must validate it against the key material.  In the event of a
      *   mismatch, importKey must return ErrorCode::IMPORT_PARAMETER_MISMATCH.
+     *
+     * o Tag::ML_DSA_VARIANT is not necessary in the input parameters when the key format is PKCS#8
+     *   for ML-DSA keys.  If not provided, the IKeyMintDevice must deduce the value from the
+     *   provided key material and add the tag and value to the key characteristics.  If
+     *   Tag::ML_DSA_VARIANT is provided, the IKeyMintDevice must validate it against the key
+     *   material.  In the event of a mismatch, importKey must return
+     *   ErrorCode::IMPORT_PARAMETER_MISMATCH.
+     *
+     * o Tag::ML_KEM_VARIANT is not necessary in the input parameters when the key format is PKCS#8
+     *   for ML-KEM keys.  If not provided, the IKeyMintDevice must deduce the value from the
+     *   provided key material and add the tag and value to the key characteristics.  If
+     *   Tag::ML_KEM_VARIANT is provided, the IKeyMintDevice must validate it against the key
+     *   material.  In the event of a mismatch, importKey must return
+     *   ErrorCode::IMPORT_PARAMETER_MISMATCH.
      *
      * o Tag::ORIGIN (returned in keyCharacteristics) must have the value KeyOrigin::IMPORTED.
      *
@@ -494,6 +525,26 @@ interface IKeyMintDevice {
      *     5. Perform the equivalent of calling importKey(keyParams, keyFormat, keyData), except
      *        that the origin tag should be set to SECURELY_IMPORTED.
      *
+     * If the wrapped key is intended to be authentication-bound, then the authentication parameters
+     * should be specified by a combination of the keyParams information in the KeyDescription, and
+     * the passwordSid and biometricSid arguments to importWrappedKey:
+     *
+     * - The userAuthType field in the AuthorizationList specifies the types of user authenticators
+     *   that may be used to authorize use of the imported key.
+     * - The authTimeout field in the AuthorizationList, if present, specifies the time in seconds
+     *   for which the imported key is authorized for use, after user authentication.
+     * - The userSecureId field in the AuthorizationList acts as a bitmask to specify which secure
+     *   ID (SID) values should be bound to the imported key:
+     *   - If the HardwareAuthenticatorType::PASSWORD bit is set in the userSecureId value, the
+     *     key should be bound to the passwordSid argument of importWrappedKey.
+     *   - If the HardwareAuthenticatorType::FINGERPRINT bit is set in the userSecureId value, the
+     *     key should be bound to the biometricSid argument of importWrappedKey.
+     *   - If userSecureId is set to HardwareAuthenticatorType::NONE, then passwordSid and
+     *     biometricSid arguments should be ignored.
+     *   - If userSecureId is set to HardwareAuthenticatorType::ANY, then the key should be bound
+     *     to the passwordSid argument because biometric auth tokens contain both password and
+     *     fingerprint SIDs, while password auth tokens only contain the password SID.
+     *
      * @param wrappingKeyBlob The opaque key descriptor returned by generateKey() or importKey().
      *        This key must have been created with Purpose::WRAP_KEY.
      *
@@ -567,7 +618,8 @@ interface IKeyMintDevice {
      *
      * @param keyBlob The opaque descriptor returned by generateKey() or importKey();
      *
-     * @return error See the ErrorCode enum.
+     * @return error See the ErrorCode enum. This method must always return ErrorCode::OK,
+     *         even if the key blob was not deleted (e.g. because it was invalid or not found).
      */
     void deleteKey(in byte[] keyBlob);
 
@@ -638,7 +690,8 @@ interface IKeyMintDevice {
      *
      * o Tag::USAGE_EXPIRE_DATETIME can only be enforced if a trusted UTC time source is
      *   available.  If the current date and time is later than the tag value and the purpose is
-     *   KeyPurpose::DECRYPT or KeyPurpose::VERIFY, begin() must return ErrorCode::KEY_EXPIRED.
+     *   KeyPurpose::DECRYPT, KeyPurpose::VERIFY, or KeyPurpose::DECAPSULATE, begin() must return
+     *   ErrorCode::KEY_EXPIRED.
      *
      * o Tag::MAX_USES_PER_BOOT must be compared against a secure counter that tracks the uses of
      *   the key since boot time.  If the count of previous uses exceeds the tag value, begin() must
@@ -795,9 +848,10 @@ interface IKeyMintDevice {
      * values less than the key's minimum length, begin() must return ErrorCode::INVALID_MAC_LENGTH.
      *
      * @param purpose The purpose of the operation, one of KeyPurpose::ENCRYPT, KeyPurpose::DECRYPT,
-     *        KeyPurpose::SIGN, KeyPurpose::VERIFY, or KeyPurpose::AGREE_KEY.  Note that for AEAD
-     *        modes, encryption and decryption imply signing and verification, respectively, but
-     *        must be specified as KeyPurpose::ENCRYPT and KeyPurpose::DECRYPT.
+     *        KeyPurpose::SIGN, KeyPurpose::VERIFY, KeyPurpose::AGREE_KEY, or
+     *        KeyPurpose::DECAPSULATE. Note that for AEAD modes, encryption and decryption imply
+     *        signing and verification, respectively, but must be specified as KeyPurpose::ENCRYPT
+     *        and KeyPurpose::DECRYPT.
      *
      * @param keyBlob The opaque key descriptor returned by generateKey() or importKey().  The key
      *        must have a purpose compatible with purpose and all of its usage requirements must be

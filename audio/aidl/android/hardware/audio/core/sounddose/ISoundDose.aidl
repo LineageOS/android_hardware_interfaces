@@ -83,7 +83,7 @@ interface ISoundDose {
              */
             float[] melValues;
             /**
-             * Corresponds to the time in seconds, as reported by CLOCK_MONOTONIC, when
+             * Corresponds to the time in seconds, preferrably CLOCK_BOOTTIME, when
              * the first MEL entry in melValues was recorded. The timestamp values have
              * to be consistent throughout all audio ports, equal timestamp values will
              * be aggregated.

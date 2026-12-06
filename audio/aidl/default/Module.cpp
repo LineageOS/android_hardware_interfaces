@@ -1204,7 +1204,8 @@ ndk::ScopedAStatus Module::setAudioPatch(const AudioPatch& in_requested, AudioPa
     AudioPatch oldPatch{};
     if (existing == patches.end()) {
         _aidl_return->id = getConfig().nextPatchId++;
-        patches.push_back(*_aidl_return);
+        patches.push_back(*_aidl_return);  // May invalidate iterators.
+        existing = patches.end();
     } else {
         oldPatch = *existing;
         *existing = *_aidl_return;
@@ -1215,6 +1216,7 @@ ndk::ScopedAStatus Module::setAudioPatch(const AudioPatch& in_requested, AudioPa
         mPatches = std::move(*patchesBackup);
         if (existing == patches.end()) {
             patches.pop_back();
+            existing = patches.end();
         } else {
             *existing = oldPatch;
         }
@@ -1390,7 +1392,8 @@ ndk::ScopedAStatus Module::setAudioPortConfigImpl(
 
     if (existing == configs.end() && requestedIsValid && requestedIsFullySpecified) {
         out_suggested->id = getConfig().nextPortId++;
-        configs.push_back(*out_suggested);
+        configs.push_back(*out_suggested);  // May invalidate iterators.
+        existing = configs.end();
         *applied = true;
         LOG(DEBUG) << __func__ << ": " << mType << ": created new port config "
                    << out_suggested->toString();
@@ -1635,26 +1638,12 @@ ndk::ScopedAStatus Module::getVendorParameters(const std::vector<std::string>& i
             LOG(VERBOSE) << __func__ << ": " << mType << ": unrecognized parameter \"" << id << "\"";
         }
     }
-    if (allParametersKnown) return ndk::ScopedAStatus::ok();
-    return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
-}
-
-namespace {
-
-template <typename W>
-bool extractParameter(const VendorParameter& p, decltype(W::value)* v) {
-    std::optional<W> value;
-    binder_status_t result = p.ext.getParcelable(&value);
-    if (result == STATUS_OK && value.has_value()) {
-        *v = value.value().value;
-        return true;
+    if (!allParametersKnown) {
+        _aidl_return->clear();
+        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
     }
-    LOG(ERROR) << __func__ << ": failed to read the value of the parameter \"" << p.id
-               << "\": " << result;
-    return false;
+    return ndk::ScopedAStatus::ok();
 }
-
-}  // namespace
 
 ndk::ScopedAStatus Module::setVendorParameters(const std::vector<VendorParameter>& in_parameters,
                                                bool in_async) {
@@ -1664,10 +1653,14 @@ ndk::ScopedAStatus Module::setVendorParameters(const std::vector<VendorParameter
     for (const auto& p : in_parameters) {
         if (p.id == VendorDebug::kForceTransientBurstName) {
             if (!extractParameter<Boolean>(p, &mVendorDebug.forceTransientBurst)) {
+                LOG(ERROR) << __func__ << ": " << mType
+                           << ": failed to read the value of the parameter \"" << p.id << "\"";
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
         } else if (p.id == VendorDebug::kForceSynchronousDrainName) {
             if (!extractParameter<Boolean>(p, &mVendorDebug.forceSynchronousDrain)) {
+                LOG(ERROR) << __func__ << ": " << mType
+                           << ": failed to read the value of the parameter \"" << p.id << "\"";
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
         } else {

@@ -31,7 +31,6 @@
 #include <cutils/properties.h>
 #include <utils/SystemClock.h>
 #include <cmath>
-#include <utility>
 #include "AGnssCallbackAidl.h"
 #include "AGnssRilCallbackAidl.h"
 #include "GnssAntennaInfoCallbackAidl.h"
@@ -74,8 +73,10 @@ using android::hardware::gnss::IGnssPowerIndication;
 using android::hardware::gnss::IGnssPsds;
 using android::hardware::gnss::PsdsType;
 using android::hardware::gnss::SatellitePvt;
+using android::hardware::gnss::common::ThresholdRange;
 using android::hardware::gnss::common::Utils;
 using android::hardware::gnss::gnss_assistance::AuxiliaryInformation;
+using android::hardware::gnss::gnss_assistance::DgnssCorrection;
 using android::hardware::gnss::gnss_assistance::GnssAssistance;
 using android::hardware::gnss::gnss_assistance::GpsSatelliteEphemeris;
 using android::hardware::gnss::gnss_assistance::IGnssAssistanceInterface;
@@ -99,6 +100,25 @@ static bool IsAutomotiveDevice() {
  * Empty test fixture to verify basic Setup & Teardown
  */
 TEST_P(GnssHalTest, SetupTeardownCreateCleanup) {}
+
+/*
+ * TestTeardownWithLongIntervalSet:
+ * Set minimal interval to 30 mins and immediately stop and close.
+ * Expect worker thread to gently close.
+ */
+TEST_P(GnssHalTest, TestTeardownWithLongIntervalSet) {
+    if (aidl_gnss_hal_->getInterfaceVersion() <= 1) {
+        return;
+    }
+
+    auto status = aidl_gnss_hal_->start();
+    EXPECT_TRUE(status.isOk());
+
+    SetPositionMode(/* min_interval_msec= */ 1800000, /* low_power_mode= */ false);
+
+    status = aidl_gnss_hal_->stop();
+    EXPECT_TRUE(status.isOk());
+}
 
 /*
  * GetLocation:
@@ -351,14 +371,14 @@ TEST_P(GnssHalTest, TestPsdsExtension) {
     }
 }
 
-void CheckSatellitePvt(const SatellitePvt& satellitePvt, const int interfaceVersion) {
+void CheckSatellitePvt(const SatellitePvt& satellitePvt, const GnssSignalType& signalType,
+                       const int interfaceVersion) {
     const double kMaxOrbitRadiusMeters = 43000000.0;
     const double kMaxVelocityMps = 4000.0;
-    // The below values are determined using GPS ICD Table 20-1
-    const double kMinHardwareCodeBiasMeters = -17.869;
-    const double kMaxHardwareCodeBiasMeters = 17.729;
+    const ThresholdRange kHardwareCodeBiasMetersRange =
+            Utils::getHardwareCodeBiasMetersRange(signalType);
     const double kMaxTimeCorrelationMeters = 3e6;
-    const double kMaxSatClkDriftMps = 1.117;
+    const ThresholdRange kSatClkDriftMpsRange = Utils::getClockDriftMpsRange(signalType);
 
     ASSERT_TRUE(satellitePvt.flags & SatellitePvt::HAS_POSITION_VELOCITY_CLOCK_INFO ||
                 satellitePvt.flags & SatellitePvt::HAS_IONO ||
@@ -379,14 +399,12 @@ void CheckSatellitePvt(const SatellitePvt& satellitePvt, const int interfaceVers
         ASSERT_TRUE(satellitePvt.satVelEcef.velZMps >= -kMaxVelocityMps &&
                     satellitePvt.satVelEcef.velZMps <= kMaxVelocityMps);
         ASSERT_TRUE(satellitePvt.satVelEcef.ureRateMps > 0);
-        ASSERT_TRUE(
-                satellitePvt.satClockInfo.satHardwareCodeBiasMeters > kMinHardwareCodeBiasMeters &&
-                satellitePvt.satClockInfo.satHardwareCodeBiasMeters < kMaxHardwareCodeBiasMeters);
+        ASSERT_TRUE(kHardwareCodeBiasMetersRange.contains(
+                satellitePvt.satClockInfo.satHardwareCodeBiasMeters));
         ASSERT_TRUE(satellitePvt.satClockInfo.satTimeCorrectionMeters >
                             -kMaxTimeCorrelationMeters &&
                     satellitePvt.satClockInfo.satTimeCorrectionMeters < kMaxTimeCorrelationMeters);
-        ASSERT_TRUE(satellitePvt.satClockInfo.satClkDriftMps > -kMaxSatClkDriftMps &&
-                    satellitePvt.satClockInfo.satClkDriftMps < kMaxSatClkDriftMps);
+        ASSERT_TRUE(kSatClkDriftMpsRange.contains(satellitePvt.satClockInfo.satClkDriftMps));
     }
     if (satellitePvt.flags & SatellitePvt::HAS_IONO) {
         ALOGD("Found HAS_IONO");
@@ -456,7 +474,8 @@ TEST_P(GnssHalTest, TestGnssMeasurementExtensionAndSatellitePvt) {
                 kIsSatellitePvtSupported == true) {
                 ALOGD("Found a measurement with SatellitePvt");
                 satellitePvtFound = true;
-                CheckSatellitePvt(measurement.satellitePvt, aidl_gnss_hal_->getInterfaceVersion());
+                CheckSatellitePvt(measurement.satellitePvt, measurement.signalType,
+                                  aidl_gnss_hal_->getInterfaceVersion());
             }
         }
     }
@@ -1978,6 +1997,9 @@ TEST_P(GnssHalTest, TestSvStatusIntervals) {
  * 3. Injects non-empty GnssAssistance data and verifies that a success status is returned.
  * 4. Injects valid ionexAssistance and verifies that a success status is returned.
  * 5. Injects invalid ionexAssistance and verifies that that it returns an error.
+ * 6. Injects valid dgnssCorrections and verifies that a success status is returned.
+ * 7. Injects invalid dgnssCorrections (invalid validityInterval) and verifies that it returns an
+ * error.
  */
 TEST_P(GnssHalTest, TestGnssAssistanceExtension) {
     // Only runs on devices launched in Android 16+
@@ -2016,6 +2038,30 @@ TEST_P(GnssHalTest, TestGnssAssistanceExtension) {
             nonEmptyGnssAssistance.ionexAssistance = invalidIonex;
             status = iGnssAssistance->injectGnssAssistance(nonEmptyGnssAssistance);
             ASSERT_FALSE(status.isOk());
+
+            // Reset ionexAssistance for dgnss correction test
+            nonEmptyGnssAssistance.ionexAssistance.reset();
+            if (aidl_gnss_hal_->getInterfaceVersion() >= 8) {
+                // Inject valid DgnssCorrection
+                nonEmptyGnssAssistance.gpsAssistance->satelliteCorrections.emplace_back();
+                nonEmptyGnssAssistance.gpsAssistance->satelliteCorrections.back().svid = 1;
+                nonEmptyGnssAssistance.gpsAssistance->satelliteCorrections.back()
+                        .dgnssCorrections.push_back(Utils::getMockDgnssCorrection(
+                                /* startMillisSinceGpsEpoch= */ 1000,
+                                /* endMillisSinceGpsEpoch= */ 2000));
+                status = iGnssAssistance->injectGnssAssistance(nonEmptyGnssAssistance);
+                ASSERT_TRUE(status.isOk());
+
+                // Inject invalid DgnssCorrection (start > end in validityInterval)
+                nonEmptyGnssAssistance.gpsAssistance->satelliteCorrections.back()
+                        .dgnssCorrections.clear();
+                nonEmptyGnssAssistance.gpsAssistance->satelliteCorrections.back()
+                        .dgnssCorrections.push_back(Utils::getMockDgnssCorrection(
+                                /* startMillisSinceGpsEpoch= */ 2000,
+                                /* endMillisSinceGpsEpoch= */ 1000));
+                status = iGnssAssistance->injectGnssAssistance(nonEmptyGnssAssistance);
+                ASSERT_FALSE(status.isOk());
+            }
         }
     }
 }

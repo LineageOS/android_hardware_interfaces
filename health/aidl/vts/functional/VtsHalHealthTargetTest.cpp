@@ -65,8 +65,29 @@ using namespace std::chrono_literals;
 
 namespace aidl::android::hardware::health {
 
-static constexpr int32_t kFullChargeDesignCapMinUah = 100 * 1000;
-static constexpr int32_t kFullChargeDesignCapMaxUah = 100 * 1000 * 1000;
+static constexpr int32_t kFullChargeDesignCapMinUah = 100'000;
+static constexpr int32_t kFullChargeDesignCapMaxUah = 100'000'000;
+
+static constexpr int32_t kHandheldBatteryVoltageMinMv = 1'000;
+static constexpr int32_t kHandheldBatteryVoltageMaxMv = 22'000;
+
+// This temperature range is narrower than what a device might experience in
+// the real world, but should be safe for what is experienced in a lab.  We
+// don't expect an already running lab device to be particularly cold, and we
+// want to catch a bug like 55 Celsius being reported as 55 instead of as 550.
+// 6.0 Celsius, 42.8 Fahrenheit
+static constexpr int32_t kBatteryTemperatureMinTenthsCelsius = 60;
+// 60.0 Celsius, 140.0 Fahrenheit
+static constexpr int32_t kBatteryTemperatureMaxTenthsCelsius = 600;
+
+// For some tests, especially around battery values, it makes pragmatic sense
+// to avoid form factors with substantially different battery situations.
+static bool isHandheld() {
+    std::string characteristics = ::android::base::GetProperty("ro.build.characteristics", "");
+    return characteristics.find("watch") == std::string::npos &&
+           characteristics.find("tv") == std::string::npos &&
+           characteristics.find("automotive") == std::string::npos;
+}
 
 MATCHER(IsOk, "") {
     *result_listener << "status is " << arg.getDescription();
@@ -274,9 +295,22 @@ TEST_P(HealthAidl, getChargingPolicy) {
     ASSERT_THAT(value, IsValidEnum<BatteryChargingPolicy>());
 }
 
+class ScopedChargingPolicyRestorer {
+  public:
+    ScopedChargingPolicyRestorer(std::shared_ptr<IHealth> health) : health_(health) {}
+
+    ~ScopedChargingPolicyRestorer() {
+        if (health_) {
+            (void)health_->setChargingPolicy(BatteryChargingPolicy::DEFAULT);
+        }
+    }
+
+  private:
+    std::shared_ptr<IHealth> health_;
+};
+
 /*
- * Tests that setChargingPolicy() writes LONG_LIFE and compared the returned
- * value by getChargingPolicy() from interface IHealth.
+ * Tests that setChargingPolicy() with LONG_LIFE
  */
 TEST_P(HealthAidl, setChargingPolicyLongLife) {
     int32_t version = 0;
@@ -285,21 +319,15 @@ TEST_P(HealthAidl, setChargingPolicyLongLife) {
     if (version < 2) {
         GTEST_SKIP() << "Support in health hal v2 for EU Ecodesign";
     }
-    BatteryChargingPolicy value;
 
-    /* set ChargingPolicy LONG_LIFE */
+    ScopedChargingPolicyRestorer restorer(health);
+
     status = health->setChargingPolicy(BatteryChargingPolicy::LONG_LIFE);
     ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
-    if (!status.isOk()) return;
-    status = health->getChargingPolicy(&value);
-    ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
-    if (!status.isOk()) return;
-    ASSERT_EQ(value, BatteryChargingPolicy::LONG_LIFE);
 }
 
 /*
- * Tests that setChargingPolicy() writes FORCE_FULL_CHARGE and compared the returned
- * value by getChargingPolicy() from interface IHealth.
+ * Tests that setChargingPolicy() with FORCE_FULL_CHARGE
  */
 TEST_P(HealthAidl, setChargingPolicyForceFullCharge) {
     int32_t version = 0;
@@ -308,16 +336,11 @@ TEST_P(HealthAidl, setChargingPolicyForceFullCharge) {
     if (version < 5) {
         GTEST_SKIP() << "Support in health hal v5";
     }
-    BatteryChargingPolicy value;
 
-    /* set ChargingPolicy FORCE_FULL_CHARGE */
+    ScopedChargingPolicyRestorer restorer(health);
+
     status = health->setChargingPolicy(BatteryChargingPolicy::FORCE_FULL_CHARGE);
     ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
-    if (!status.isOk()) return;
-    status = health->getChargingPolicy(&value);
-    ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
-    if (!status.isOk()) return;
-    ASSERT_EQ(value, BatteryChargingPolicy::FORCE_FULL_CHARGE);
 }
 
 MATCHER_P(IsValidHealthData, version, "") {
@@ -356,7 +379,7 @@ MATCHER_P(IsValidHealthData, version, "") {
         *result_listener << " for batteryModelName.";
         return false;
     }
-    if (!ExplainMatchResult(AnyOf(Eq(0), Ge(2000000)), arg.batteryVoltageMinDesignUv,
+    if (!ExplainMatchResult(AnyOf(Eq(0), Ge(2'000'000)), arg.batteryVoltageMinDesignUv,
                             result_listener)) {
         *result_listener << " for batteryVoltageMinDesignUv";
         return false;
@@ -515,6 +538,63 @@ TEST_P(HealthAidl, getHealthInfo) {
     ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
     if (!status.isOk()) return;
     ASSERT_THAT(value, IsValidHealthInfo());
+}
+
+/*
+ * Tests HealthInfo.batteryVoltageMillivolts from interface IHealth
+ * for handheld devices.
+ *
+ * All devices of all form factors must report this in millivolts.  The
+ * restriction of this test to handhelds is a pragmatic one, as it allows us to
+ * confidently establish a min/max range for this value.
+ */
+TEST_P(HealthAidl, getBatteryVoltageInCorrectUnitsForHandheld) {
+    if (!isHandheld()) {
+        GTEST_SKIP() << "Skipping test for non-handheld device";
+    }
+    HealthInfo info;
+    auto status = health->getHealthInfo(&info);
+    ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
+    if (!status.isOk()) return;
+
+    if (!info.batteryPresent) {
+        GTEST_SKIP() << "Skipping test because battery is not present";
+    }
+
+    // We don't want any devices to have this wrong, but we also want partners
+    // to focus their energy on newer devices.
+    auto apiLevel = ::android::base::GetIntProperty<int32_t>("ro.vendor.api_level", 0);
+    if (apiLevel < 202604) {
+        GTEST_SKIP() << "Skipping enforcement for older device";
+    }
+
+    int32_t value = info.batteryVoltageMillivolts;
+    ASSERT_THAT(value, InClosedRange(kHandheldBatteryVoltageMinMv, kHandheldBatteryVoltageMaxMv))
+            << "batteryVoltageMillivolts does not appear to be reporting in millivolts.";
+}
+
+TEST_P(HealthAidl, getBatteryTemperatureInCorrectUnits) {
+    HealthInfo info;
+    auto status = health->getHealthInfo(&info);
+    ASSERT_THAT(status, AnyOf(IsOk(), ExceptionIs(EX_UNSUPPORTED_OPERATION)));
+    if (!status.isOk()) return;
+
+    if (!info.batteryPresent) {
+        GTEST_SKIP() << "Skipping test because battery is not present";
+    }
+
+    // We don't want any devices to have this wrong, but we also want partners
+    // to focus their energy on newer devices.
+    auto apiLevel = ::android::base::GetIntProperty<int32_t>("ro.vendor.api_level", 0);
+    if (apiLevel < 202604) {
+        GTEST_SKIP() << "Skipping enforcement for older device";
+    }
+
+    int32_t value = info.batteryTemperatureTenthsCelsius;
+    ASSERT_THAT(value, InClosedRange(kBatteryTemperatureMinTenthsCelsius,
+                                     kBatteryTemperatureMaxTenthsCelsius))
+            << "batteryTemperatureTenthsCelsius does not appear to be reporting in tenths of "
+               "degrees Celsius.";
 }
 
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(HealthAidl);

@@ -30,12 +30,15 @@
 #include <android/hardware/graphics/mapper/4.0/IMapper.h>
 #include <android/hardware/graphics/mapper/IMapper.h>
 #include <dlfcn.h>
+#define EGL_EGLEXT_PROTOTYPES
+#define GL_GLEXT_PROTOTYPES
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
 #include <gtest/gtest.h>
 #include <hidl/GtestPrinter.h>
 #include <hidl/ServiceManagement.h>
-#include <hwui/Bitmap.h>
-#include <renderthread/EglManager.h>
-#include <utils/GLUtils.h>
 #include <vndk/hardware_buffer.h>
 #include <vndksupport/linker.h>
 #include <initializer_list>
@@ -50,10 +53,6 @@ using namespace android::hardware;
 using IMapper4 = android::hardware::graphics::mapper::V4_0::IMapper;
 using Error = android::hardware::graphics::mapper::V4_0::Error;
 using android::hardware::graphics::mapper::V4_0::BufferDescriptor;
-using android::uirenderer::AutoEglImage;
-using android::uirenderer::AutoGLFramebuffer;
-using android::uirenderer::AutoSkiaGlTexture;
-using android::uirenderer::renderthread::EglManager;
 
 typedef AIMapper_Error (*AIMapper_loadIMapperFn)(AIMapper* _Nullable* _Nonnull outImplementation);
 
@@ -258,35 +257,136 @@ class GraphicsAllocatorAidlTests : public GraphicsTestsBase,
     void TearDown() override {}
 };
 
+class EglHelper {
+  public:
+    EGLDisplay display = EGL_NO_DISPLAY;
+    EGLContext context = EGL_NO_CONTEXT;
+    EGLSurface surface = EGL_NO_SURFACE;
+
+    void initialize() {
+        display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        ASSERT_NE(display, EGL_NO_DISPLAY);
+        ASSERT_EQ(EGL_TRUE, eglInitialize(display, nullptr, nullptr));
+
+        EGLint attribs[] = {EGL_RENDERABLE_TYPE,
+                            EGL_OPENGL_ES2_BIT,
+                            EGL_RED_SIZE,
+                            8,
+                            EGL_GREEN_SIZE,
+                            8,
+                            EGL_BLUE_SIZE,
+                            8,
+                            EGL_ALPHA_SIZE,
+                            8,
+                            EGL_NONE};
+        EGLConfig config;
+        EGLint numConfigs;
+        ASSERT_EQ(EGL_TRUE, eglChooseConfig(display, attribs, &config, 1, &numConfigs));
+        ASSERT_GT(numConfigs, 0);
+
+        EGLint contextAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+        context = eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttribs);
+        ASSERT_NE(context, EGL_NO_CONTEXT);
+
+        EGLint pbufferAttribs[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+        surface = eglCreatePbufferSurface(display, config, pbufferAttribs);
+        ASSERT_NE(surface, EGL_NO_SURFACE);
+
+        ASSERT_EQ(EGL_TRUE, eglMakeCurrent(display, surface, surface, context));
+    }
+
+    void destroy() {
+        if (display != EGL_NO_DISPLAY) {
+            eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            if (surface != EGL_NO_SURFACE) {
+                eglDestroySurface(display, surface);
+            }
+            if (context != EGL_NO_CONTEXT) {
+                eglDestroyContext(display, context);
+            }
+            eglTerminate(display);
+        }
+        display = EGL_NO_DISPLAY;
+        context = EGL_NO_CONTEXT;
+        surface = EGL_NO_SURFACE;
+    }
+};
+
+class AutoEglImage {
+  public:
+    AutoEglImage(EGLDisplay display, EGLClientBuffer clientBuffer) : mDisplay(display) {
+        EGLint imageAttrs[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
+        image = eglCreateImageKHR(display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, clientBuffer,
+                                  imageAttrs);
+    }
+
+    ~AutoEglImage() {
+        if (image != EGL_NO_IMAGE_KHR) {
+            eglDestroyImageKHR(mDisplay, image);
+        }
+    }
+
+    EGLImageKHR image = EGL_NO_IMAGE_KHR;
+
+  private:
+    EGLDisplay mDisplay = EGL_NO_DISPLAY;
+};
+
+class AutoGLTexture {
+  public:
+    AutoGLTexture() {
+        glGenTextures(1, &mTexture);
+        glBindTexture(GL_TEXTURE_2D, mTexture);
+    }
+
+    ~AutoGLTexture() { glDeleteTextures(1, &mTexture); }
+
+    GLuint mTexture = 0;
+};
+
+class AutoGLFramebuffer {
+  public:
+    AutoGLFramebuffer() {
+        glGenFramebuffers(1, &mFb);
+        glBindFramebuffer(GL_FRAMEBUFFER, mFb);
+    }
+
+    ~AutoGLFramebuffer() { glDeleteFramebuffers(1, &mFb); }
+
+    GLuint mFb;
+};
+
 struct FlushMethod {
     std::string name;
-    std::function<void(EglManager&)> func;
+    std::function<void(EglHelper&)> func;
 };
 
 class GraphicsFrontBufferTests
     : public GraphicsTestsBase,
       public ::testing::TestWithParam<std::tuple<std::string, FlushMethod>> {
   private:
-    EglManager eglManager;
-    std::function<void(EglManager&)> flush;
+    EglHelper eglHelper;
+    std::function<void(EglHelper&)> flush;
 
   public:
     void SetUp() override {
         Initialize(std::get<0>(GetParam()));
         flush = std::get<1>(GetParam()).func;
-        eglManager.initialize();
+        eglHelper.initialize();
+        ASSERT_FALSE(HasFatalFailure());
     }
 
-    void TearDown() override { eglManager.destroy(); }
+    void TearDown() override { eglHelper.destroy(); }
 
     void fillWithGpu(AHardwareBuffer* buffer, float red, float green, float blue, float alpha) {
         EGLClientBuffer clientBuffer = eglGetNativeClientBufferANDROID(buffer);
-        AutoEglImage eglImage(eglManager.eglDisplay(), clientBuffer);
-        AutoSkiaGlTexture glTexture;
+        AutoEglImage eglImage(eglHelper.display, clientBuffer);
+        AutoGLTexture glTexture;
         AutoGLFramebuffer glFbo;
         glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, eglImage.image);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                                glTexture.mTexture, 0);
+        ASSERT_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE);
 
         AHardwareBuffer_Desc desc;
         AHardwareBuffer_describe(buffer, &desc);
@@ -295,7 +395,7 @@ class GraphicsFrontBufferTests
         glDisable(GL_SCISSOR_TEST);
         glClearColor(red, green, blue, alpha);
         glClear(GL_COLOR_BUFFER_BIT);
-        flush(eglManager);
+        flush(eglHelper);
     }
 
     void fillWithGpu(AHardwareBuffer* buffer, /*RGBA*/ uint32_t color) {
@@ -306,6 +406,20 @@ class GraphicsFrontBufferTests
         float g = float((color >> 8) & 0xff) / 255.0f;
         float r = float((color)&0xff) / 255.0f;
         fillWithGpu(buffer, r, g, b, a);
+    }
+
+    void readbackFromGpu(AHardwareBuffer* buffer, uint32_t* outData, uint32_t width,
+                         uint32_t height) {
+        EGLClientBuffer clientBuffer = eglGetNativeClientBufferANDROID(buffer);
+        AutoEglImage eglImage(eglHelper.display, clientBuffer);
+        AutoGLTexture glTexture;
+        AutoGLFramebuffer glFbo;
+        glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, eglImage.image);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               glTexture.mTexture, 0);
+        ASSERT_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE);
+
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, outData);
     }
 };
 
@@ -512,11 +626,11 @@ TEST_P(GraphicsFrontBufferTests, FrontBufferGpuToGpu) {
     // bound buffers it is supposed to consistently flush.
     for (uint32_t color : {0xFF0000FFu, 0x00FF00FFu, 0x0000FFFFu}) {
         fillWithGpu(ahb, color);
-        sk_sp<Bitmap> hwBitmap = Bitmap::createFrom(ahb, SkColorSpace::MakeSRGB());
-        SkBitmap cpuBitmap = hwBitmap->getSkBitmap();
+        std::vector<uint32_t> data(64 * 64);
+        readbackFromGpu(ahb, data.data(), 64, 64);
         // Spot check a few pixels
-        EXPECT_EQ(color, *cpuBitmap.getAddr32(0, 0));
-        EXPECT_EQ(color, *cpuBitmap.getAddr32(16, 30));
+        EXPECT_EQ(color, data[0]);
+        EXPECT_EQ(color, data[16 + (30 * 64)]);
     }
 
     AHardwareBuffer_release(ahb);
@@ -528,17 +642,17 @@ INSTANTIATE_TEST_CASE_P(PerInstance, GraphicsAllocatorAidlTests,
                         PrintInstanceNameToString);
 
 const auto FlushMethodsValues = testing::Values(
-        FlushMethod{"glFinish", [](EglManager&) { glFinish(); }},
+        FlushMethod{"glFinish", [](EglHelper&) { glFinish(); }},
         FlushMethod{"glFlush",
-                    [](EglManager&) {
+                    [](EglHelper&) {
                         glFlush();
                         // Since the goal is to verify that glFlush() actually flushes, we can't
                         // wait on any sort of fence since that will change behavior So instead we
                         // just sleep & hope
                         sleep(1);
                     }},
-        FlushMethod{"eglClientWaitSync", [](EglManager& eglManager) {
-                        EGLDisplay display = eglManager.eglDisplay();
+        FlushMethod{"eglClientWaitSync", [](EglHelper& eglHelper) {
+                        EGLDisplay display = eglHelper.display;
                         EGLSyncKHR fence = eglCreateSyncKHR(display, EGL_SYNC_FENCE_KHR, nullptr);
                         eglClientWaitSyncKHR(display, fence, EGL_SYNC_FLUSH_COMMANDS_BIT_KHR,
                                              EGL_FOREVER_KHR);

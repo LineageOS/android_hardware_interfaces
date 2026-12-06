@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <sched.h>
+#include <signal.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -23,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace bluetooth_hal::util {
 
@@ -50,6 +53,47 @@ class SystemCallWrapper {
      *
      */
     static SystemCallWrapper& GetWrapper();
+
+    /**
+     * @brief Get the process ID.
+     *
+     * @return The process ID of the calling process.
+     */
+    virtual pid_t Getpid() = 0;
+
+    /**
+     * @brief Get the real user ID of the calling process.
+     *
+     * @return The real user ID of the calling process.
+     */
+    virtual uid_t Getuid() = 0;
+
+    /**
+     * @brief Get the thread ID.
+     *
+     * @return The thread ID of the calling thread.
+     */
+    virtual pid_t Gettid() = 0;
+
+    /**
+     * @brief Send a signal and data to a thread.
+     *
+     * @param tgid The thread group ID (process ID).
+     * @param tid The thread ID.
+     * @param sig The signal to send.
+     * @param info A pointer to a siginfo_t structure containing signal data.
+     *
+     * @return On success, 0 is returned. On error, -1 is returned, and errno is
+     * set appropriately.
+     */
+    virtual int RtTgsigqueueinfo(pid_t tgid, pid_t tid, int sig, siginfo_t* info) = 0;
+
+    /**
+     * @brief Set the abort message for the process.
+     *
+     * @param message The message to set.
+     */
+    virtual void SetAbortMessage(const char* message) = 0;
 
     /**
      * @brief Monitors multiple file descriptors for readiness.
@@ -183,6 +227,18 @@ class SystemCallWrapper {
      *
      */
     virtual void Close(int fd) = 0;
+
+    /**
+     * @brief Repositions read/write file offset.
+     *
+     * @param fd The file descriptor.
+     * @param offset The offset.
+     * @param whence Where to start the offset (SEEK_SET, SEEK_CUR, SEEK_END).
+     *
+     * @return On success, the resulting offset location. On error, -1 is
+     * returned, and errno is set appropriately.
+     */
+    virtual off_t Lseek(int fd, off_t offset, int whence) = 0;
 
     /**
      * @brief Deletes a file or directory.
@@ -333,6 +389,31 @@ class SystemCallWrapper {
      *
      */
     virtual int Kill(pid_t pid, int signal) = 0;
+
+    /**
+     * @brief Sets the scheduling policy and parameters of a thread.
+     *
+     * @param thread The target thread handle.
+     * @param policy The scheduling policy to set (e.g., SCHED_FIFO, SCHED_RR).
+     * @param param A pointer to a sched_param structure containing the scheduling
+     * parameters.
+     *
+     * @return On success, 0 is returned. On error, a positive error number is
+     * returned.
+     *
+     */
+    virtual int PthreadSetschedparam(pthread_t thread, int policy,
+                                     const struct sched_param* param) = 0;
+
+    /**
+     * @brief Writes a string to a file.
+     *
+     * @param content The string content to write.
+     * @param path The path of the file to write to.
+     *
+     * @return true if the write was successful, false otherwise.
+     */
+    virtual bool WriteStringToFile(const std::string& content, const std::string& path) = 0;
 };
 
 }  // namespace bluetooth_hal::util

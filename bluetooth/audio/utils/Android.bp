@@ -33,10 +33,8 @@ cc_library_shared {
     ],
 }
 
-cc_library_shared {
-    name: "libbluetooth_audio_session_aidl",
-    vendor_available: true,
-    host_supported: true,
+cc_defaults {
+    name: "libbluetooth_audio_session_aidl_common_defaults",
     srcs: [
         "aidl_session/a2dp/A2dpOffloadCodecAac.cpp",
         "aidl_session/a2dp/A2dpOffloadCodecFactory.cpp",
@@ -57,7 +55,6 @@ cc_library_shared {
     ],
     defaults: [
         "aconfig_lib_cc_static_link.defaults",
-        "latest_android_hardware_bluetooth_audio_ndk_shared",
     ],
     shared_libs: [
         "android.hardware.bluetooth.audio@2.0",
@@ -98,6 +95,25 @@ cc_library_shared {
     ],
 }
 
+cc_library_shared {
+    name: "libbluetooth_audio_session_aidl",
+    vendor_available: true,
+    defaults: [
+        "libbluetooth_audio_session_aidl_common_defaults",
+        "latest_android_hardware_bluetooth_audio_ndk_shared",
+        "host_supported_when_fcm_version_is_system_cc_defaults",
+    ],
+}
+
+cc_library_shared {
+    name: "libbluetooth_audio_session_aidl_system",
+    host_supported: true,
+    defaults: [
+        "libbluetooth_audio_session_aidl_common_defaults",
+        "system_android_hardware_bluetooth_audio_ndk_shared",
+    ],
+}
+
 cc_test {
     name: "BluetoothLeAudioCodecsProviderTest",
     defaults: [
@@ -125,6 +141,42 @@ cc_test {
     },
     generated_sources: ["le_audio_codec_capabilities"],
     generated_headers: ["le_audio_codec_capabilities"],
+}
+
+cc_test {
+    name: "BluetoothAudioCodecsTest",
+    team: "trendy_team_bluetooth",
+    defaults: [
+        "latest_android_hardware_audio_common_ndk_static",
+        "latest_android_hardware_bluetooth_audio_ndk_static",
+        "latest_android_media_audio_common_types_ndk_static",
+    ],
+    srcs: [
+        "aidl_session/BluetoothAudioCodecs.cpp",
+        "aidl_session/BluetoothAudioCodecsTest.cpp",
+    ],
+    shared_libs: [
+        "libbase",
+        "libbinder_ndk",
+        "libxml2",
+    ],
+    static_libs: [
+        "libflatbuffers-cpp",
+    ],
+    header_libs: [
+        "libxsdc-utils",
+    ],
+    test_suites: [
+        "general-tests",
+    ],
+    test_options: {
+        unit_test: true,
+    },
+    generated_headers: [
+        "AIDLLeAudioSetConfigSchemas_h",
+        "hfp_codec_capabilities",
+        "le_audio_codec_capabilities",
+    ],
 }
 
 cc_test {
@@ -237,7 +289,7 @@ prebuilt_etc {
 prebuilt_etc {
     name: "hfp_codec_capabilities_xml",
     src: "hfp_codec_capabilities/hfp_codec_capabilities.xml",
-    filename: "hfp_codec_capabilities.xml",
+    filename: "hfp_default_codec_capabilities.xml",
     sub_dir: "aidl/hfp",
     vendor: true,
 }

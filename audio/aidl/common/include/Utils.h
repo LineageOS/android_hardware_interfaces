@@ -229,16 +229,26 @@ constexpr bool isAnyBitPositionFlagSet(U mask, std::initializer_list<E> flags) {
     return (mask & makeBitPositionFlagMask<E>(flags)) != 0;
 }
 
-constexpr int32_t durationMsFromFrameCount(int32_t frameCount, int32_t sampleRateHz) {
-    return (frameCount * 1000) / sampleRateHz;
+constexpr int64_t durationNanosFromFrameCount(int64_t frameCount, int32_t sampleRateHz) {
+    if (sampleRateHz <= 0) return 0;
+    const int64_t sec = frameCount / sampleRateHz;
+    const int64_t rem = frameCount % sampleRateHz;
+    return (sec * 1'000'000'000LL) + (rem * 1'000'000'000LL) / sampleRateHz;
 }
 
-constexpr int32_t frameCountFromDurationUs(long durationUs, int32_t sampleRateHz) {
-    return (static_cast<long long>(durationUs) * sampleRateHz) / 1000000LL;
+constexpr int64_t frameCountFromDurationNs(int64_t durationNs, int32_t sampleRateHz) {
+    if (sampleRateHz <= 0) return 0;
+    const int64_t sec = durationNs / 1'000'000'000LL;
+    const int64_t rem = durationNs % 1'000'000'000LL;
+    return (sec * sampleRateHz) + (rem * sampleRateHz) / 1'000'000'000LL;
 }
 
-constexpr int32_t frameCountFromDurationMs(int32_t durationMs, int32_t sampleRateHz) {
-    return frameCountFromDurationUs(durationMs * 1000, sampleRateHz);
+constexpr int64_t frameCountFromDurationUs(int64_t durationUs, int32_t sampleRateHz) {
+    return frameCountFromDurationNs(durationUs * 1000, sampleRateHz);
+}
+
+constexpr int64_t frameCountFromDurationMs(int64_t durationMs, int32_t sampleRateHz) {
+    return frameCountFromDurationNs(durationMs * 1'000'000LL, sampleRateHz);
 }
 
 constexpr bool hasMmapFlag(const ::aidl::android::media::audio::common::AudioIoFlags& flags) {

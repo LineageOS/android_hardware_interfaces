@@ -128,11 +128,21 @@ void startSupplicant() {
     ASSERT_TRUE(supplicant_manager.IsSupplicantRunning());
 }
 
-void stopSupplicantService() {
+bool tryToStopSupplicantService() {
     SupplicantManager supplicant_manager;
-    ASSERT_TRUE(supplicant_manager.StopSupplicant());
+    if (!supplicant_manager.StopSupplicant()) {
+        return false;
+    }
     deInitializeDriverAndFirmware(kWifiInstanceName);
-    ASSERT_FALSE(supplicant_manager.IsSupplicantRunning());
+    return waitForSupplicantState(false);
+}
+
+void stopSupplicantService() {
+    // Retry stopping the supplicant if it fails the first time.
+    if (!tryToStopSupplicantService()) {
+        sleep(1);
+        ASSERT_TRUE(tryToStopSupplicantService());
+    }
 }
 
 bool stopWifiFramework(const std::string& wifi_instance_name) {
@@ -142,7 +152,11 @@ bool stopWifiFramework(const std::string& wifi_instance_name) {
 }
 
 void initializeService() {
-    ASSERT_TRUE(stopWifiFramework(kWifiInstanceName));
+    // Retry stopping the Wifi framework if it fails the first time.
+    if (!stopWifiFramework(kWifiInstanceName)) {
+        sleep(1);
+        ASSERT_TRUE(stopWifiFramework(kWifiInstanceName));
+    }
     std::system("/system/bin/start");
     ASSERT_TRUE(waitForFrameworkReady());
     stopSupplicantService();

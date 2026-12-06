@@ -23,6 +23,7 @@ import android.hardware.wifi.supplicant.RttBw;
 import android.hardware.wifi.supplicant.RttPreamble;
 import android.hardware.wifi.supplicant.RttSecureConfig;
 import android.hardware.wifi.supplicant.RttType;
+import android.hardware.wifi.supplicant.WifiChannelInfo;
 
 /**
  * RTT configuration.
@@ -43,6 +44,10 @@ parcelable RttConfig {
          * Peer type STA for proximity ranging.
          */
         STA = 1,
+        /**
+         * Peer type Aware for NAN ranging.
+         */
+        AWARE = 2,
     }
 
     /**
@@ -154,4 +159,9 @@ parcelable RttConfig {
      * Proximity Ranging configuration
      */
     @nullable ProximityRangingConfig pdConfig;
+
+    /**
+     * Channel information for RTT ranging (e.g. Aware RTT).
+     */
+    @nullable WifiChannelInfo channel;
 }

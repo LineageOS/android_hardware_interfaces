@@ -72,9 +72,22 @@ parcelable RttResult {
   int measurementNumberPerAvailabilityWindow;
   byte numNtbRepetitionsPerMeasurement;
   boolean isDelayedLmrEnabled;
+  int retryAfterDuration;
   @Backing(type="int") @VintfStability
   enum RttStatus {
     SUCCESS = 0,
     FAILURE = 1,
+    FAIL_NO_RSP = 2,
+    FAIL_REJECTED = 3,
+    FAIL_NOT_SCHEDULED_YET = 4,
+    FAIL_TM_TIMEOUT = 5,
+    ABORTED = 6,
+    FAIL_INVALID_TS = 7,
+    FAIL_SCHEDULE = 11,
+    FAIL_BUSY_TRY_LATER = 12,
+    INVALID_REQ = 13,
+    FAIL_FTM_PARAM_OVERRIDE = 15,
+    AWARE_RANGING_PROTOCOL_FAILURE = 16,
+    AWARE_RANGING_CONCURRENCY_NOT_SUPPORTED = 17,
   }
 }

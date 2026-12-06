@@ -31,6 +31,7 @@
 
 #include <android-base/thread_annotations.h>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -71,13 +72,9 @@ class BroadcastRadio final : public BnBroadcastRadio {
     binder_status_t dump(int fd, const char** args, uint32_t numArgs) EXCLUDES(mMutex) override;
 
   private:
-    const VirtualRadio& mVirtualRadio;
     std::mutex mMutex;
+    VirtualRadio mVirtualRadio GUARDED_BY(mMutex);
     AmFmRegionConfig mAmFmConfig GUARDED_BY(mMutex);
-    std::unique_ptr<::android::WorkerThread> mTuningThread GUARDED_BY(mMutex) =
-            std::unique_ptr<::android::WorkerThread>(new ::android::WorkerThread());
-    std::unique_ptr<::android::WorkerThread> mProgramListThread GUARDED_BY(mMutex) =
-            std::unique_ptr<::android::WorkerThread>(new ::android::WorkerThread());
     bool mIsTuneCompleted GUARDED_BY(mMutex) = true;
     Properties mProperties GUARDED_BY(mMutex);
     ProgramSelector mCurrentProgramSelector GUARDED_BY(mMutex) = {};
@@ -85,12 +82,18 @@ class BroadcastRadio final : public BnBroadcastRadio {
     std::vector<VirtualProgram> mProgramList GUARDED_BY(mMutex) = {};
     std::optional<AmFmBandRange> mCurrentAmFmBandRange GUARDED_BY(mMutex);
     std::shared_ptr<ITunerCallback> mCallback GUARDED_BY(mMutex);
+    bool mProgramListUpdatesStarted GUARDED_BY(mMutex) = false;
+    ProgramFilter mProgramListFilter GUARDED_BY(mMutex) = {};
+    const std::unique_ptr<::android::WorkerThread> mTuningThread =
+            std::unique_ptr<::android::WorkerThread>(new ::android::WorkerThread());
+    const std::unique_ptr<::android::WorkerThread> mProgramListThread =
+            std::unique_ptr<::android::WorkerThread>(new ::android::WorkerThread());
 
     // Bitmap for all ConfigFlag values
     int mConfigFlagValues GUARDED_BY(mMutex) = 0;
 
     bool adjustAmFmRangeLocked() REQUIRES(mMutex);
-    void cancelLocked() REQUIRES(mMutex);
+    void cancelLocked(std::vector<std::function<void()>>& cancelTasks) REQUIRES(mMutex);
     ProgramInfo tuneInternalLocked(const ProgramSelector& sel) REQUIRES(mMutex);
     void startProgramListUpdatesLocked(const ProgramFilter& filter) REQUIRES(mMutex);
     void cancelProgramListUpdateLocked() REQUIRES(mMutex);
@@ -112,8 +115,14 @@ class BroadcastRadio final : public BnBroadcastRadio {
     binder_status_t cmdStartProgramListUpdates(int fd, const char** args, uint32_t numArgs);
     binder_status_t cmdStopProgramListUpdates(int fd, uint32_t numArgs);
     binder_status_t cmdSimulateAlert(int fd, const char** args, uint32_t numArgs);
+    binder_status_t cmdUpdateImage(int fd, const char** args, uint32_t numArgs);
+    binder_status_t cmdUpdateMetadata(int fd, const char** args, uint32_t numArgs);
+    binder_status_t cmdAddStation(int fd, const char** args, uint32_t numArgs);
+    binder_status_t cmdRemoveStation(int fd, const char** args, uint32_t numArgs);
 
     binder_status_t dumpsys(int fd) EXCLUDES(mMutex);
+
+    std::map<int32_t, std::vector<uint8_t>> mImages GUARDED_BY(mMutex);
 };
 
 }  // namespace aidl::android::hardware::broadcastradio

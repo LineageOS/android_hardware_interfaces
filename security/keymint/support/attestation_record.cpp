@@ -73,6 +73,7 @@ typedef struct km_auth_list {
     ASN1_INTEGER_SET* padding;
     ASN1_INTEGER* ec_curve;
     ASN1_INTEGER* mldsa_variant;
+    ASN1_INTEGER* mlkem_variant;
     ASN1_INTEGER* rsa_public_exponent;
     ASN1_INTEGER_SET* mgf_digest;
     ASN1_NULL* rollback_resistance;
@@ -118,6 +119,7 @@ ASN1_SEQUENCE(KM_AUTH_LIST) = {
         ASN1_EXP_SET_OF_OPT(KM_AUTH_LIST, padding, ASN1_INTEGER, TAG_PADDING.maskedTag()),
         ASN1_EXP_OPT(KM_AUTH_LIST, ec_curve, ASN1_INTEGER, TAG_EC_CURVE.maskedTag()),
         ASN1_EXP_OPT(KM_AUTH_LIST, mldsa_variant, ASN1_INTEGER, TAG_ML_DSA_VARIANT.maskedTag()),
+        ASN1_EXP_OPT(KM_AUTH_LIST, mlkem_variant, ASN1_INTEGER, TAG_ML_KEM_VARIANT.maskedTag()),
         ASN1_EXP_OPT(KM_AUTH_LIST, rsa_public_exponent, ASN1_INTEGER,
                      TAG_RSA_PUBLIC_EXPONENT.maskedTag()),
         ASN1_EXP_SET_OF_OPT(KM_AUTH_LIST, mgf_digest, ASN1_INTEGER,
@@ -188,7 +190,7 @@ typedef struct km_key_description {
     ASN1_OCTET_STRING* attestation_challenge;
     ASN1_INTEGER* unique_id;
     KM_AUTH_LIST* software_enforced;
-    KM_AUTH_LIST* tee_enforced;
+    KM_AUTH_LIST* hardware_enforced;
 } KM_KEY_DESCRIPTION;
 
 ASN1_SEQUENCE(KM_KEY_DESCRIPTION) = {
@@ -199,7 +201,7 @@ ASN1_SEQUENCE(KM_KEY_DESCRIPTION) = {
         ASN1_SIMPLE(KM_KEY_DESCRIPTION, attestation_challenge, ASN1_OCTET_STRING),
         ASN1_SIMPLE(KM_KEY_DESCRIPTION, unique_id, ASN1_OCTET_STRING),
         ASN1_SIMPLE(KM_KEY_DESCRIPTION, software_enforced, KM_AUTH_LIST),
-        ASN1_SIMPLE(KM_KEY_DESCRIPTION, tee_enforced, KM_AUTH_LIST),
+        ASN1_SIMPLE(KM_KEY_DESCRIPTION, hardware_enforced, KM_AUTH_LIST),
 } ASN1_SEQUENCE_END(KM_KEY_DESCRIPTION);
 IMPLEMENT_ASN1_FUNCTIONS(KM_KEY_DESCRIPTION);
 
@@ -298,6 +300,9 @@ static ErrorCode extract_auth_list(const KM_AUTH_LIST* record, AuthorizationSet*
 #ifdef KEYMINT_HAL_V5
     copyAuthTag(record->mldsa_variant, TAG_ML_DSA_VARIANT, auth_list);
 #endif
+#ifdef KEYMINT_HAL_V6
+    copyAuthTag(record->mlkem_variant, TAG_ML_KEM_VARIANT, auth_list);
+#endif
     copyAuthTag(record->rsa_public_exponent, TAG_RSA_PUBLIC_EXPONENT, auth_list);
     copyAuthTag(record->mgf_digest, TAG_RSA_OAEP_MGF_DIGEST, auth_list);
     copyAuthTag(record->rollback_resistance, TAG_ROLLBACK_RESISTANCE, auth_list);
@@ -342,14 +347,14 @@ static ErrorCode extract_auth_list(const KM_AUTH_LIST* record, AuthorizationSet*
 MAKE_OPENSSL_PTR_TYPE(KM_KEY_DESCRIPTION)
 
 // Parse the DER-encoded attestation record, placing the results in keymint_version,
-// attestation_challenge, software_enforced, tee_enforced and unique_id.
+// attestation_challenge, software_enforced, hardware_enforced and unique_id.
 ErrorCode parse_attestation_record(const uint8_t* asn1_key_desc, size_t asn1_key_desc_len,
                                    uint32_t* attestation_version,  //
                                    SecurityLevel* attestation_security_level,
                                    uint32_t* keymint_version, SecurityLevel* keymint_security_level,
                                    vector<uint8_t>* attestation_challenge,
                                    AuthorizationSet* software_enforced,
-                                   AuthorizationSet* tee_enforced,  //
+                                   AuthorizationSet* hardware_enforced,  //
                                    vector<uint8_t>* unique_id) {
     const uint8_t* p = asn1_key_desc;
     KM_KEY_DESCRIPTION_Ptr record(d2i_KM_KEY_DESCRIPTION(nullptr, &p, asn1_key_desc_len));
@@ -372,7 +377,7 @@ ErrorCode parse_attestation_record(const uint8_t* asn1_key_desc, size_t asn1_key
     ErrorCode error = extract_auth_list(record->software_enforced, software_enforced);
     if (error != ErrorCode::OK) return error;
 
-    return extract_auth_list(record->tee_enforced, tee_enforced);
+    return extract_auth_list(record->hardware_enforced, hardware_enforced);
 }
 
 ErrorCode parse_root_of_trust(const uint8_t* asn1_key_desc, size_t asn1_key_desc_len,
@@ -390,8 +395,8 @@ ErrorCode parse_root_of_trust(const uint8_t* asn1_key_desc, size_t asn1_key_desc
     }
 
     KM_ROOT_OF_TRUST* root_of_trust = nullptr;
-    if (record->tee_enforced && record->tee_enforced->root_of_trust) {
-        root_of_trust = record->tee_enforced->root_of_trust;
+    if (record->hardware_enforced && record->hardware_enforced->root_of_trust) {
+        root_of_trust = record->hardware_enforced->root_of_trust;
     } else if (record->software_enforced && record->software_enforced->root_of_trust) {
         root_of_trust = record->software_enforced->root_of_trust;
     } else {

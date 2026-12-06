@@ -24,29 +24,17 @@ package {
     default_applicable_licenses: ["hardware_interfaces_license"],
 }
 
-cc_test {
+rust_test {
     name: "VtsAidlSecureClockTargetTest",
-    defaults: [
-        "VtsHalTargetTestDefaults",
-        "keymint_use_latest_hal_aidl_ndk_static",
-        "use_libaidlvintf_gtest_helper_static",
-    ],
-    cflags: [
-        "-Wall",
-        "-Wextra",
-    ],
-    srcs: [
-        "SecureClockAidlTest.cpp",
-    ],
-    shared_libs: [
-        "libbinder_ndk",
-        "libcrypto",
-    ],
-    static_libs: [
-        "android.hardware.security.secureclock-V1-ndk",
-    ],
+    defaults: ["rdroidtest.defaults"],
+    srcs: ["secureclock_aidl_test.rs"],
     test_suites: [
         "general-tests",
         "vts",
     ],
+    rustlibs: [
+        "libbinder_rs",
+        "android.hardware.security.secureclock-V1-rust",
+    ],
+    require_root: true,
 }

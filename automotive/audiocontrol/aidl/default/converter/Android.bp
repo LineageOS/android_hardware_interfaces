@@ -36,7 +36,6 @@ cc_library {
         "latest_android_hardware_automotive_audiocontrol_ndk_shared",
         "car.audio.configuration.xsd.default",
         "car.fade.configuration.xsd.default",
-        "aidlaudioservice_defaults",
         "latest_android_media_audio_common_types_ndk_static",
     ],
     shared_libs: [
@@ -46,9 +45,16 @@ cc_library {
         "car.audio.configuration.xsd.default",
         "car.fade.configuration.xsd.default",
         "liblog",
+        "libxml2",
+        "libbinder_ndk",
+        "libcutils",
+        "libaudio_aidl_conversion_common_ndk",
     ],
     static_libs: [
         "libaudio_aidl_conversion_common_ndk_cpp",
+    ],
+    cflags: [
+        "-DBACKEND_CPP_NDK",
     ],
     header_libs: [
         "libaudio_system_headers",

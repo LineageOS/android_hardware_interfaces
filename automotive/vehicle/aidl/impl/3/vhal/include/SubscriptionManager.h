@@ -63,7 +63,7 @@ class ContSubConfigs final {
     // Baseline for resolution is maximum possible float. We want to sanitize to the highest
     // requested resolution, which is the smallest float value for resolution.
     float mMinRequiredResolution = std::numeric_limits<float>::max();
-    bool mEnableVur;
+    bool mEnableVur = false;
     std::unordered_map<ClientIdType, SubConfig> mConfigByClient;
 
     void refreshCombinedConfig();

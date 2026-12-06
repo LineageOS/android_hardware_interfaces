@@ -33,6 +33,7 @@
 #include <utils/SystemClock.h>
 
 #include <chrono>
+#include <cmath>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -245,6 +246,22 @@ std::vector<SubscribeInvalidOptionsTestCase> getSubscribeInvalidOptionsTestCases
                             {
                                     .propId = GLOBAL_CONTINUOUS_PROP,
                                     .sampleRate = 0.0,
+                            },
+            },
+            {
+                    .name = "invalid_sample_rate_NaN",
+                    .option =
+                            {
+                                    .propId = GLOBAL_CONTINUOUS_PROP,
+                                    .sampleRate = NAN,
+                            },
+            },
+            {
+                    .name = "invalid_sample_rate_Infinity",
+                    .option =
+                            {
+                                    .propId = GLOBAL_CONTINUOUS_PROP,
+                                    .sampleRate = INFINITY,
                             },
             },
             {
@@ -790,6 +807,26 @@ TEST_F(DefaultVehicleHalTest, testGetValuesLarge) {
     EXPECT_EQ(countClients(), static_cast<size_t>(1));
 }
 
+TEST_F(DefaultVehicleHalTest, testGetValuesTooManyRequests) {
+    GetValueRequests requests;
+    std::vector<GetValueResult> expectedResults;
+    std::vector<GetValueRequest> expectedHardwareRequests;
+
+    // MAX_PENDING_REQUEST_PER_CLIENT is 10000.
+    size_t tooManyRequestsSize = PendingRequestPool::MAX_PENDING_REQUEST_PER_CLIENT + 1;
+    ASSERT_TRUE(getValuesTestCases(tooManyRequestsSize, requests, expectedResults,
+                                   expectedHardwareRequests)
+                        .ok());
+
+    auto status = getClient()->getValues(getCallbackClient(), requests);
+
+    ASSERT_FALSE(status.isOk()) << "expect getValues to fail when request count exceeds limit";
+    ASSERT_EQ(status.getServiceSpecificError(), toInt(StatusCode::INVALID_ARG));
+
+    // Verify that hardware was not called.
+    EXPECT_TRUE(getHardware()->nextGetValueRequests().empty());
+}
+
 TEST_F(DefaultVehicleHalTest, testGetValuesErrorFromHardware) {
     GetValueRequests requests;
     std::vector<GetValueResult> expectedResults;
@@ -1130,6 +1167,26 @@ TEST_F(DefaultVehicleHalTest, testSetValuesLarge) {
     EXPECT_EQ(countClients(), static_cast<size_t>(1));
 }
 
+TEST_F(DefaultVehicleHalTest, testSetValuesTooManyRequests) {
+    SetValueRequests requests;
+    std::vector<SetValueResult> expectedResults;
+    std::vector<SetValueRequest> expectedHardwareRequests;
+
+    // MAX_PENDING_REQUEST_PER_CLIENT is 10000.
+    size_t tooManyRequestsSize = PendingRequestPool::MAX_PENDING_REQUEST_PER_CLIENT + 1;
+    ASSERT_TRUE(setValuesTestCases(tooManyRequestsSize, requests, expectedResults,
+                                   expectedHardwareRequests)
+                        .ok());
+
+    auto status = getClient()->setValues(getCallbackClient(), requests);
+
+    ASSERT_FALSE(status.isOk()) << "expect setValues to fail when request count exceeds limit";
+    ASSERT_EQ(status.getServiceSpecificError(), toInt(StatusCode::INVALID_ARG));
+
+    // Verify that hardware was not called.
+    EXPECT_TRUE(getHardware()->nextSetValueRequests().empty());
+}
+
 class SetValuesInvalidRequestTest
     : public DefaultVehicleHalTest,
       public testing::WithParamInterface<SetValuesInvalidRequestTestCase> {};
@@ -1158,7 +1215,7 @@ TEST_P(SetValuesInvalidRequestTest, testSetValuesInvalidRequest) {
     };
     SetValueRequest normalRequest{.requestId = 1,
                                   .value = {
-                                          .prop = testInt32VecProp(0),
+                                          .prop = testInt32VecProp(1),
                                           .value.int32Values = {0},
                                   }};
     requests.payloads = {invalidRequest, normalRequest};
@@ -2879,6 +2936,24 @@ TEST_F(DefaultVehicleHalTest, testRegisterSupportedValueChange_monitorBinderLife
 
     ASSERT_EQ(countOnBinderDiedContexts(), static_cast<size_t>(1))
             << "expect one OnBinderDied context when one client is registered";
+}
+
+TEST_F(DefaultVehicleHalTest, testRegisterSupportedValueChangeCallback_nullCallback) {
+    auto vhalPropIdAreaId = VhalPropIdAreaId{.propId = testInt32VecProp(1), .areaId = 0};
+    auto status = getClient()->registerSupportedValueChangeCallback(
+            nullptr, std::vector<VhalPropIdAreaId>{vhalPropIdAreaId});
+
+    ASSERT_FALSE(status.isOk());
+    ASSERT_EQ(status.getExceptionCode(), EX_NULL_POINTER);
+}
+
+TEST_F(DefaultVehicleHalTest, testUnregisterSupportedValueChangeCallback_nullCallback) {
+    auto vhalPropIdAreaId = VhalPropIdAreaId{.propId = testInt32VecProp(1), .areaId = 0};
+    auto status = getClient()->unregisterSupportedValueChangeCallback(
+            nullptr, std::vector<VhalPropIdAreaId>{vhalPropIdAreaId});
+
+    ASSERT_FALSE(status.isOk());
+    ASSERT_EQ(status.getExceptionCode(), EX_NULL_POINTER);
 }
 
 }  // namespace vehicle

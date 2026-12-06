@@ -68,7 +68,8 @@ class ExternalCameraDeviceSession : public BnCameraDeviceSession, public OutputT
                                 const std::vector<SupportedV4L2Format>& sortedFormats,
                                 const CroppingType& croppingType,
                                 const common::V1_0::helper::CameraMetadata& chars,
-                                const std::string& cameraId, unique_fd v4l2Fd);
+                                const std::string& cameraId, unique_fd v4l2Fd,
+                                v4l2_buf_type captureType);
     ~ExternalCameraDeviceSession() override;
 
     // Caller must use this method to check if CameraDeviceSession ctor failed
@@ -252,6 +253,7 @@ class ExternalCameraDeviceSession : public BnCameraDeviceSession, public OutputT
 
     status_t fillCaptureResult(common::V1_0::helper::CameraMetadata& md, nsecs_t timestamp);
     int configureV4l2StreamLocked(const SupportedV4L2Format& fmt, double fps = 0.0);
+    Status selectV4L2Format(const StreamConfiguration& config, SupportedV4L2Format* outFmt);
     int v4l2StreamOffLocked();
 
     int setV4l2FpsLocked(double fps);
@@ -329,9 +331,13 @@ class ExternalCameraDeviceSession : public BnCameraDeviceSession, public OutputT
     common::V1_0::helper::CameraMetadata mLatestReqSetting;
 
     bool mV4l2Streaming = false;
+    const v4l2_buf_type mCaptureType;
+    size_t mV4L2PlaneCount = 1;
+    std::vector<uint32_t> mV4L2BytesPerLine;
     SupportedV4L2Format mV4l2StreamingFmt;
     double mV4l2StreamingFps = 0.0;
     size_t mV4L2BufferCount = 0;
+    std::vector<V4L2BufferInfo> mV4L2Buffers;
 
     static const int kBufferWaitTimeoutSec = 3;  // TODO: handle long exposure (or not allowing)
     std::mutex mV4l2BufferLock;                  // protect the buffer count and condition below

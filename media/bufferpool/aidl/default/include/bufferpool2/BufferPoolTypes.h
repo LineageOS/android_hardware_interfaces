@@ -63,10 +63,8 @@ struct BufferPoolCachedItem {
 // BufferPool returns this key when a specific cache is enabled. A cache is
 // tied to a buffer which is obtained from a BufferPool connection.
 // The returned key is in the form of shared pointer. BufferPool checks
-// if the pointer is the same and the key value is the same when a cache
-// update/retrieval is requested.
+// if the pointer is the same when a cache update/retrieval is requested.
 struct BufferPoolCacheKey {
-    int64_t key;
 };
 
 namespace implementation {

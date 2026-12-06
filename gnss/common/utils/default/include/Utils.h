@@ -61,14 +61,15 @@ struct ThreadBlocker {
     template <class R, class P>
     bool wait_for(std::chrono::duration<R, P> const& time) {
         std::unique_lock<std::mutex> lock(m);
+        const auto completed = !cv.wait_for(lock, time, [&] { return terminate; });
         terminate = false;
-        return !cv.wait_for(lock, time, [&] { return terminate; });
+        return completed;
     }
 
     void wait() {
         std::unique_lock<std::mutex> lock(m);
-        terminate = false;
         cv.wait(lock, [&] { return terminate; });
+        terminate = false;
     }
 
     void notify() {

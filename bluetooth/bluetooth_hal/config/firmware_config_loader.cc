@@ -359,7 +359,7 @@ bool FirmwareConfigLoaderImpl::LoadConfigFromString(std::string_view content) {
         transport_specific_configs_[type] = config_entry;
     }
 
-    const TransportType active_transport_type = TransportFactory::GetTransportType();
+    const TransportType active_transport_type = TransportFactory::GetMainTransportType();
     if (active_transport_type != TransportType::kUnknown) {
         SelectFirmwareConfiguration(active_transport_type);
     } else {

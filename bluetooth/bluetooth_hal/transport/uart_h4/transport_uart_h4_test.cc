@@ -32,7 +32,7 @@ using ::bluetooth_hal::util::MockAndroidBaseWrapper;
 TEST(TransportUartH4Test, GetTransportReturnSameInstance) {
     MockAndroidBaseWrapper mock_android_base_wrapper;
     MockAndroidBaseWrapper::SetMockWrapper(&mock_android_base_wrapper);
-    EXPECT_EQ(&TransportFactory::GetTransport(), &TransportFactory::GetTransport());
+    EXPECT_EQ(&TransportFactory::GetMainTransport(), &TransportFactory::GetMainTransport());
 }
 
 }  // namespace

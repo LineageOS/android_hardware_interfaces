@@ -403,7 +403,7 @@ Result<T> JsonValueParser::parseValue(const std::string& fieldName,
         return Error() << "Invalid constant value: " << value << " for field: " << fieldName;
     }
     auto constantParseResult = parseConstantValue(maybeTypeAndValue.value());
-    if (!constantParseResult.ok()) {
+    if (!constantParseResult.has_value()) {
         return constantParseResult.error();
     }
     int constantValue = constantParseResult.value();
@@ -426,7 +426,7 @@ Result<std::vector<T>> JsonValueParser::parseArray(const std::string& fieldName,
     std::vector<T> parsedValues;
     for (unsigned int i = 0; i < value.size(); i++) {
         auto result = parseValue<T>(fieldName, value[i]);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             return result.error();
         }
         parsedValues.push_back(result.value());
@@ -457,7 +457,7 @@ Result<int> JsonValueParser::parseConstantValue(
         return Error() << "Unrecognized type: " << type;
     }
     auto result = it->second->parseValue(valueName);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return Error() << type << "::" << valueName << " undefined";
     }
     return result;
@@ -504,7 +504,7 @@ bool JsonConfigParser::tryParseJsonValueToVariable(const Json::Value& parentJson
         return true;
     }
     auto result = mValueParser.parseValue<T>(fieldName, parentJsonNode[fieldName]);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         errors->push_back(result.error().message());
         return false;
     }
@@ -556,7 +556,7 @@ bool JsonConfigParser::tryParseJsonArrayToVariable(const Json::Value& parentJson
         return true;
     }
     auto result = mValueParser.parseArray<T>(fieldName, parentJsonNode[fieldName]);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         errors->push_back(result.error().message());
         return false;
     }
@@ -579,7 +579,7 @@ void JsonConfigParser::parseAccessChangeMode(const Json::Value& parentJsonNode,
     }
     if (parentJsonNode.isMember(fieldName)) {
         auto result = mValueParser.parseValue<int32_t>(fieldName, parentJsonNode[fieldName]);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             errors->push_back(result.error().message());
             return;
         }

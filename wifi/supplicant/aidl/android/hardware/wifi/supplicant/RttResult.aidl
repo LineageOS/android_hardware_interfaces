@@ -40,6 +40,55 @@ parcelable RttResult {
          * General failure status.
          */
         FAILURE = 1,
+        /**
+         * Target Peer does not respond to request.
+         */
+        FAIL_NO_RSP = 2,
+        /**
+         * Request rejected.
+         */
+        FAIL_REJECTED = 3,
+        /**
+         * Request has not been scheduled yet.
+         */
+        FAIL_NOT_SCHEDULED_YET = 4,
+        /**
+         * Timing measurement times out.
+         */
+        FAIL_TM_TIMEOUT = 5,
+        /**
+         * Request aborted for an unknown reason.
+         */
+        ABORTED = 6,
+        /**
+         * Invalid T1-T4 timestamp.
+         */
+        FAIL_INVALID_TS = 7,
+        /**
+         * Request could not be scheduled.
+         */
+        FAIL_SCHEDULE = 11,
+        /**
+         * Responder cannot collaborate at time of request.
+         */
+        FAIL_BUSY_TRY_LATER = 12,
+        /**
+         * Bad request args.
+         */
+        INVALID_REQ = 13,
+        /**
+         * Responder overrides param info, cannot range with new params.
+         */
+        FAIL_FTM_PARAM_OVERRIDE = 15,
+        /**
+         * NAN ranging negotiation failure.
+         */
+        AWARE_RANGING_PROTOCOL_FAILURE = 16,
+        /**
+         * NAN concurrency not supported (NDP + RTT).
+         */
+        AWARE_RANGING_CONCURRENCY_NOT_SUPPORTED = 17,
+
     }
 
     /**
@@ -290,4 +339,12 @@ parcelable RttResult {
      * as defined in the IEEE 802.11az standard.
      */
     boolean isDelayedLmrEnabled;
+
+    /**
+     * If status is RttStatus.FAIL_BUSY_TRY_LATER, this will be the time provided by the responder
+     * as to when the request can be tried again. Applies to 2-sided RTT only.
+     * The unit is 128 milliseconds. e.g. a value of 1 means 128 ms.
+     * Reference: IEEE Std 802.11mc specification, section 9.4.2.167 Fine Timing Measurement element.
+     */
+    int retryAfterDuration;
 }

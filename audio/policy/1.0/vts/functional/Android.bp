@@ -38,7 +38,7 @@ cc_test {
         "libbase",
     ],
     shared_libs: [
-        "libaudiofoundation",
+        "libaudiofoundation_system",
         "libbinder_ndk",
         "libvintf",
     ],

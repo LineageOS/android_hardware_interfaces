@@ -40,17 +40,13 @@ cc_library {
         "libutils_headers",
     ],
     srcs: [
+        "DspClipState.cpp",
         "StreamWorker.cpp",
     ],
 }
 
-cc_library {
-    name: "libaudioaidlranges",
-    host_supported: true,
-    vendor_available: true,
-    defaults: [
-        "latest_android_hardware_audio_effect_ndk_shared",
-    ],
+cc_defaults {
+    name: "libaudioaidlranges_defaults",
     export_include_dirs: ["include"],
     header_libs: ["libaudioaidl_headers"],
     srcs: [
@@ -58,12 +54,29 @@ cc_library {
     ],
 }
 
+cc_library {
+    name: "libaudioaidlranges",
+    vendor_available: true,
+    defaults: [
+        "libaudioaidlranges_defaults",
+        "latest_android_hardware_audio_effect_ndk_shared",
+    ],
+}
+
+cc_library {
+    name: "libaudioaidlranges_system",
+    host_supported: true,
+    defaults: [
+        "libaudioaidlranges_defaults",
+        "system_android_hardware_audio_effect_ndk_shared",
+    ],
+}
+
 cc_test {
     name: "libaudioaidlcommon_test",
     host_supported: true,
-    vendor_available: true,
     defaults: [
-        "latest_android_media_audio_common_types_ndk_static",
+        "system_android_media_audio_common_types_ndk_static",
     ],
     static_libs: [
         "libaudioaidlcommon",
@@ -78,6 +91,7 @@ cc_test {
         "-Wthread-safety",
     ],
     srcs: [
+        "tests/dspclipstate_tests.cpp",
         "tests/streamworker_tests.cpp",
         "tests/synchronoustaskqueue_tests.cpp",
         "tests/utils_tests.cpp",

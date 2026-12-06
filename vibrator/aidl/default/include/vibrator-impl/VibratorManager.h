@@ -19,6 +19,7 @@
 #include <aidl/android/hardware/vibrator/HapticGeneratorCommand.h>
 #include <aidl/android/hardware/vibrator/HapticGeneratorReply.h>
 #include <aidl/android/hardware/vibrator/IVibratorCallback.h>
+#include <aidl/android/hardware/vibrator/VibrationMetadata.h>
 #include <android-base/thread_annotations.h>
 #include <fmq/AidlMessageQueue.h>
 
@@ -86,6 +87,8 @@ class VibratorManager : public BnVibratorManager {
                                     const std::shared_ptr<IVibratorCallback>& callback,
                                     std::shared_ptr<IVibrationSession>* _aidl_return) override;
     ndk::ScopedAStatus clearSessions() override;
+    ndk::ScopedAStatus setVibrationMetadata(
+            const std::vector<VibrationMetadata>& metadata) override;
     ndk::ScopedAStatus startHapticGeneratorSession(
             const std::vector<int32_t>& vibratorIds, const HapticGeneratorConfig& config,
             const std::shared_ptr<IVibratorCallback>& callback,

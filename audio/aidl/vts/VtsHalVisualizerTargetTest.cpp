@@ -320,6 +320,107 @@ TEST_P(VisualizerDataTest, testScalingModeParameters) {
     }
 }
 
+TEST_P(VisualizerDataTest, testLatencyCompensation) {
+    SKIP_TEST_IF_DATA_UNSUPPORTED(mDescriptor.common.flags);
+
+    // Named constants for better readability and maintainability
+    constexpr int kTestSampleRate = 48000;
+    constexpr int kTestFrameCount = 1024;
+    constexpr int kTestLatencyMs = 1000;
+    constexpr int kTestCaptureSize = 1024;
+    constexpr int kDelayToleranceMs = 500;
+    constexpr float kSineFrequencyHz = 1000.0f;
+    constexpr float kSineAmplitude = 1.0f;
+    constexpr float kPowerThresholdDb = -20.0f;
+
+    // Re-open the effect with custom sample rate and frame count
+    ASSERT_NO_FATAL_FAILURE(TearDownVisualizer());
+    ASSERT_NE(nullptr, mFactory);
+    ASSERT_NO_FATAL_FAILURE(create(mFactory, mEffect, mDescriptor));
+
+    AudioChannelLayout inputLayout = AudioChannelLayout::make<AudioChannelLayout::layoutMask>(
+            AudioChannelLayout::LAYOUT_MONO);
+    AudioChannelLayout outputLayout = inputLayout;
+
+    Parameter::Common common =
+            createParamCommon(0 /* session */, 1 /* ioHandle */, kTestSampleRate /* iSampleRate */,
+                              kTestSampleRate /* oSampleRate */, kTestFrameCount /* iFrameCount */,
+                              kTestFrameCount /* oFrameCount */, inputLayout, outputLayout);
+
+    ASSERT_NO_FATAL_FAILURE(open(mEffect, common, std::nullopt, &mOpenEffectReturn, EX_NONE));
+    ASSERT_NE(nullptr, mEffect);
+
+    // Configure visualizer: max capture size, scaling mode, and downstream latency
+    bool allParamsValid = true;
+    addCaptureSizeParam(kTestCaptureSize);
+    addScalingModeParam(Visualizer::ScalingMode::AS_PLAYED);
+    addLatencyParam(kTestLatencyMs);
+    ASSERT_NO_FATAL_FAILURE(SetAndGetParameters(&allParamsValid));
+    ASSERT_TRUE(allParamsValid) << "Failed to set visualizer parameters";
+
+    // Prepare fast message queues
+    auto statusMQ = std::make_unique<EffectHelper::StatusMQ>(mOpenEffectReturn.statusMQ);
+    ASSERT_TRUE(statusMQ->isValid()) << "Status MQ is invalid";
+    auto inputMQ = std::make_unique<EffectHelper::DataMQ>(mOpenEffectReturn.inputDataMQ);
+    ASSERT_TRUE(inputMQ->isValid()) << "Input MQ is invalid";
+    auto outputMQ = std::make_unique<EffectHelper::DataMQ>(mOpenEffectReturn.outputDataMQ);
+    ASSERT_TRUE(outputMQ->isValid()) << "Output MQ is invalid";
+
+    const int sineDurationMs = kTestLatencyMs + kDelayToleranceMs;
+    const int sineSamples = sineDurationMs * kTestSampleRate / 1000;
+    const int sinePackets = (sineSamples + kTestFrameCount - 1) / kTestFrameCount;
+    const int totalSamples = sinePackets * kTestFrameCount;
+
+    // Generate input buffer: sine wave (no silence appended)
+    std::vector<float> inputBuffer(totalSamples);
+    ASSERT_NO_FATAL_FAILURE(generateSineWave(kSineFrequencyHz, inputBuffer, kSineAmplitude,
+                                             kTestSampleRate, AudioChannelLayout::LAYOUT_MONO));
+
+    // Start processing
+    ASSERT_NO_FATAL_FAILURE(command(mEffect, CommandId::START));
+
+    // Process the input buffer through the effect in chunks of kTestFrameCount
+    std::vector<float> outputBuffer(kTestFrameCount);
+    for (size_t offset = 0; offset < inputBuffer.size(); offset += kTestFrameCount) {
+        std::vector<float> chunk(inputBuffer.begin() + offset,
+                                 inputBuffer.begin() + offset + kTestFrameCount);
+        EXPECT_NO_FATAL_FAILURE(EffectHelper::writeToFmq(statusMQ, inputMQ, chunk, mVersion));
+        EXPECT_NO_FATAL_FAILURE(EffectHelper::readFromFmq(statusMQ, 1, outputMQ,
+                                                          outputBuffer.size(), outputBuffer));
+    }
+
+    // Capture the waveform from the visualizer
+    Parameter getParam;
+    Parameter::Id idCsb;
+    Visualizer::Id vsIdCsb;
+    vsIdCsb.set<Visualizer::Id::commonTag>(Visualizer::captureSampleBuffer);
+    idCsb.set<Parameter::Id::visualizerTag>(vsIdCsb);
+
+    EXPECT_STATUS(EX_NONE, mEffect->getParameter(idCsb, &getParam))
+            << "Failed to get capture sample buffer parameter: " << idCsb.toString();
+
+    std::vector<uint8_t> captureBuffer = getParam.get<Parameter::specific>()
+                                                 .get<Parameter::Specific::visualizer>()
+                                                 .get<Visualizer::captureSampleBuffer>();
+
+    // Stop and reset the effect to release resources
+    ASSERT_NO_FATAL_FAILURE(command(mEffect, CommandId::STOP));
+    ASSERT_NO_FATAL_FAILURE(command(mEffect, CommandId::RESET));
+
+    // Verify capture results
+    ASSERT_EQ(static_cast<size_t>(kTestCaptureSize), captureBuffer.size())
+            << "Captured buffer size mismatch";
+
+    // Calculate energy (power) of the captured buffer
+    float power = audio_utils_compute_power_mono(captureBuffer.data(), AUDIO_FORMAT_PCM_8_BIT,
+                                                 kTestCaptureSize);
+
+    // Assert that the captured buffer is not silent.
+    EXPECT_GT(power, kPowerThresholdDb)
+            << "Captured buffer is silent. Latency compensation is likely broken. "
+            << "Measured power: " << power << " dB, threshold: " << kPowerThresholdDb << " dB";
+}
+
 std::vector<std::pair<std::shared_ptr<IFactory>, Descriptor>> kDescPair;
 INSTANTIATE_TEST_SUITE_P(
         VisualizerParamTest, VisualizerParamTest,
@@ -361,7 +462,7 @@ INSTANTIATE_TEST_SUITE_P(
                 testing::Values(128),  // captureSize
                 testing::ValuesIn(VisualizerTestHelper::getScalingModeValues()),
                 testing::Values(Visualizer::MeasurementMode::PEAK_RMS),
-                testing::Values(0)  // latency
+                testing::Values(0, 200)  // latency
                 ),
         [](const testing::TestParamInfo<VisualizerDataTest::ParamType>& info) {
             auto descriptor = std::get<PARAM_INSTANCE_NAME>(info.param).second;

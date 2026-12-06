@@ -128,7 +128,8 @@ class DebugCentral {
     /*
      * Write debug message to logger.
      */
-    virtual void AddLog(AnchorType type, std::string_view log) = 0;
+    virtual void AddLog(AnchorType type, ::android::base::LogSeverity severity,
+                        std::string_view log) = 0;
 
     /*
      * Notify BtHal have detected error, we will collect debug log first then and
@@ -276,7 +277,7 @@ class LogHelper {
 #ifdef UNIT_TEST
             (void)type_;
 #else
-            DebugCentral::Get().AddLog(type_, log_message);
+            DebugCentral::Get().AddLog(type_, severity_, log_message);
 #endif
             LOG_WITH_TAG(severity_, tag_) << log_message;
         }

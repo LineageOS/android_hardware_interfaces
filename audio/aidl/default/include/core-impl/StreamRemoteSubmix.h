@@ -59,19 +59,22 @@ class StreamRemoteSubmix : public StreamCommonImpl {
 
     const bool mIsInput;
     const r_submix::AudioConfig mStreamConfig;
-    const int mReadAttemptSleepUs;
+    const int mIoAttemptSleepUs;
 
     // Limit for the number of error log entries to avoid spamming the logs.
     static constexpr int kMaxErrorLogs = 5;
 
     mutable std::mutex mLock;
     std::shared_ptr<r_submix::SubmixRoute> mCurrentRoute GUARDED_BY(mLock);
+    bool mStreamReleased GUARDED_BY(mLock);
 
     // Used by the worker thread only.
     int64_t mStartTimeNs = 0;
     long mFramesSinceStart = 0;
+    long mFramesToFlushFromSourceTotal = 0;
     int mReadErrorCount = 0;
     int mReadFailureCount = 0;
+    int mWriteFailureCount = 0;
     int mWriteShutdownCount = 0;
     bool mSkipNextTransfer = false;
 };

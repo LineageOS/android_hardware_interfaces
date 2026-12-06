@@ -89,7 +89,7 @@ ndk::ScopedAStatus EffectImpl::open(const Parameter::Common& common,
     std::lock_guard lg(mImplMutex);
     RETURN_OK_IF(mState != State::INIT);
     mImplContext = createContext(common);
-    RETURN_IF(!mImplContext, EX_NULL_POINTER, "nullContext");
+    RETURN_IF(!mImplContext, EX_ILLEGAL_ARGUMENT, "createContextFailed");
 
     RETURN_IF(!getInterfaceVersion(&mVersion).isOk(), EX_UNSUPPORTED_OPERATION,
               "FailedToGetInterfaceVersion");
@@ -122,6 +122,7 @@ ndk::ScopedAStatus EffectImpl::reopen(OpenEffectReturn* ret) {
 ndk::ScopedAStatus EffectImpl::close() {
     {
         std::lock_guard lg(mImplMutex);
+        drainingComplete_l();
         RETURN_OK_IF(mState == State::INIT);
         RETURN_IF(mState == State::PROCESSING, EX_ILLEGAL_STATE, "closeAtProcessing");
         mState = State::INIT;
@@ -288,6 +289,7 @@ ndk::ScopedAStatus EffectImpl::command(CommandId command) {
             RETURN_IF_ASTATUS_NOT_OK(commandImpl(command), "commandImplFailed");
             break;
         case CommandId::RESET:
+            drainingComplete_l();
             mState = State::IDLE;
             RETURN_IF(notifyEventFlag(mDataMqNotEmptyEf) != RetCode::SUCCESS, EX_ILLEGAL_STATE,
                       "notifyEventFlagNotEmptyFailed");
@@ -422,6 +424,9 @@ void EffectImpl::drainingComplete_l() {
     if (mState != State::DRAINING) return;
 
     finishDraining();
+    if (mImplContext) {
+        mImplContext->finishDraining();
+    }
     mState = State::IDLE;
 }
 

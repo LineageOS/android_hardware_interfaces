@@ -606,6 +606,11 @@ TEST_F(VehiclePropertyStoreTest, testRefreshTimestamp_eventModeOnValueChange) {
             << "Even though event mode is on value change, the store timestamp must be updated";
 }
 
+MATCHER_P4(IsVehiclePropValue, propId, areaId, floatVal, minTimestamp, "") {
+    return arg.prop == propId && arg.areaId == areaId && !arg.value.floatValues.empty() &&
+           arg.value.floatValues[0] == floatVal && arg.timestamp >= minTimestamp;
+}
+
 TEST_F(VehiclePropertyStoreTest, testRefreshTimestamps) {
     std::vector<VehiclePropValue> updatedValues;
     mStore->setOnValuesChangeCallback(
@@ -644,15 +649,46 @@ TEST_F(VehiclePropertyStoreTest, testRefreshTimestamps) {
 
     mStore->refreshTimestamps(eventModeByPropIdAreaId);
 
-    ASSERT_EQ(updatedValues.size(), 2u);
-    ASSERT_EQ(updatedValues[0].prop, propId1);
-    ASSERT_EQ(updatedValues[0].areaId, areaId1);
-    ASSERT_EQ(updatedValues[0].value.floatValues[0], 1.0);
-    ASSERT_GE(updatedValues[0].timestamp, now);
-    ASSERT_EQ(updatedValues[1].prop, propId2);
-    ASSERT_EQ(updatedValues[1].areaId, areaId2);
-    ASSERT_EQ(updatedValues[1].value.floatValues[0], 2.0);
-    ASSERT_GE(updatedValues[1].timestamp, now);
+    EXPECT_THAT(updatedValues,
+                testing::UnorderedElementsAre(IsVehiclePropValue(propId1, areaId1, 1.0f, now),
+                                              IsVehiclePropValue(propId2, areaId2, 2.0f, now)));
+}
+
+TEST_F(VehiclePropertyStoreTest, testMaxCapacityEviction) {
+    VehiclePropConfig config = {
+            .prop = OBD2_FREEZE_FRAME,
+            .access = VehiclePropertyAccess::READ,
+            .changeMode = VehiclePropertyChangeMode::ON_CHANGE,
+    };
+    mStore->registerProperty(config, timestampToken, /*maxCapacity=*/3);
+
+    for (int64_t ts : {100, 200, 300}) {
+        auto value = mValuePool->obtain(VehiclePropertyType::MIXED);
+        value->prop = OBD2_FREEZE_FRAME;
+        value->timestamp = ts;
+        ASSERT_RESULT_OK(mStore->writeValue(std::move(value)));
+    }
+
+    auto valuesResult = mStore->readValuesForProperty(OBD2_FREEZE_FRAME);
+    ASSERT_RESULT_OK(valuesResult);
+    EXPECT_EQ(valuesResult.value().size(), 3u);
+
+    auto value4 = mValuePool->obtain(VehiclePropertyType::MIXED);
+    value4->prop = OBD2_FREEZE_FRAME;
+    value4->timestamp = 400;
+    ASSERT_RESULT_OK(mStore->writeValue(std::move(value4)));
+
+    valuesResult = mStore->readValuesForProperty(OBD2_FREEZE_FRAME);
+    ASSERT_RESULT_OK(valuesResult);
+    EXPECT_EQ(valuesResult.value().size(), 3u);
+
+    auto readValue100 = mStore->readValue(OBD2_FREEZE_FRAME, /*area=*/0, /*timestamp=*/100);
+    EXPECT_FALSE(readValue100.ok());
+
+    auto readValue200 = mStore->readValue(OBD2_FREEZE_FRAME, /*area=*/0, /*timestamp=*/200);
+    EXPECT_RESULT_OK(readValue200);
+    auto readValue400 = mStore->readValue(OBD2_FREEZE_FRAME, /*area=*/0, /*timestamp=*/400);
+    EXPECT_RESULT_OK(readValue400);
 }
 
 }  // namespace vehicle

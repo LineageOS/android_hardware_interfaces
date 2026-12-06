@@ -70,8 +70,9 @@ class GeneratorHub {
         }
     };
 
-    std::priority_queue<VhalEvent, std::vector<VhalEvent>, GreaterByTime> mEventQueue;
     std::mutex mGeneratorsLock;
+    std::priority_queue<VhalEvent, std::vector<VhalEvent>, GreaterByTime> mEventQueue
+            GUARDED_BY(mGeneratorsLock);
     std::unordered_map<int32_t, std::unique_ptr<FakeValueGenerator>> mGenerators
             GUARDED_BY(mGeneratorsLock);
     OnHalEvent mOnHalEvent;

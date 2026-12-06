@@ -1,0 +1,5 @@
+#!/system/bin/sh
+# Default stub run-test-inference wrapper for NPU VTS
+if [ -f /apex/com.android.hardware.npu/bin/run-test-inference ]; then
+    exec /apex/com.android.hardware.npu/bin/run-test-inference "$@"
+fi

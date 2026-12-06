@@ -22,7 +22,6 @@
 #include <BluetoothAudioCodecs.h>
 #include <BluetoothAudioSessionReport.h>
 #include <android-base/logging.h>
-#include <com_android_btaudio_hal_flags.h>
 
 #include "LeAudioOffloadAudioProvider.h"
 
@@ -43,34 +42,6 @@ constexpr uint16_t kLeAudioVendorCodecIdOpus = 0x0001;
 const CodecId::Vendor opus_codec{
         .codecId = kLeAudioVendorCodecIdOpus,
         .id = kLeAudioVendorCompanyIdGoogle,
-};
-
-const std::map<CodecSpecificConfigurationLtv::SamplingFrequency, uint32_t>
-        freq_to_support_bitmask_map = {
-                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ8000,
-                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ8000},
-                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ11025,
-                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ11025},
-                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ16000,
-                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ16000},
-                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ22050,
-                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ22050},
-                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ24000,
-                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ24000},
-                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ32000,
-                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ32000},
-                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ48000,
-                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ48000},
-                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ88200,
-                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ88200},
-                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ96000,
-                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ96000},
-                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ176400,
-                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ176400},
-                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ192000,
-                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ192000},
-                {CodecSpecificConfigurationLtv::SamplingFrequency::HZ384000,
-                 CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies::HZ384000},
 };
 
 // Helper map from capability's tag to configuration's tag
@@ -110,12 +81,13 @@ std::map<int32_t, CodecSpecificConfigurationLtv::FrameDuration> frame_duration_m
         {10000, CodecSpecificConfigurationLtv::FrameDuration::US10000},
 };
 
+static bool isOpusCodec(const CodecId& codecId) {
+    return codecId.getTag() == CodecId::vendor &&
+           codecId.get<CodecId::vendor>() == opus_codec;
+}
+
 bool isOpusCodec(const LeAudioAseConfiguration& ase) {
-    if (ase.codecId.has_value() && ase.codecId.value().getTag() == CodecId::vendor) {
-        auto cid = ase.codecId.value().get<CodecId::vendor>();
-        return cid == opus_codec;
-    }
-    return false;
+    return ase.codecId.has_value() && isOpusCodec(ase.codecId.value());
 }
 
 bool isOpusHiResCodec(const LeAudioAseConfiguration& ase) {
@@ -236,8 +208,8 @@ bool LeAudioOffloadAudioProvider::filterCapabilitiesMatchedContext(
 bool LeAudioOffloadAudioProvider::isMatchedSamplingFreq(
         CodecSpecificConfigurationLtv::SamplingFrequency& cfg_freq,
         CodecSpecificCapabilitiesLtv::SupportedSamplingFrequencies& capability_freq) {
-    auto p = freq_to_support_bitmask_map.find(cfg_freq);
-    if (p != freq_to_support_bitmask_map.end()) {
+    auto p = BluetoothAudioCodecs::freq_to_support_bitmask_map.find(cfg_freq);
+    if (p != BluetoothAudioCodecs::freq_to_support_bitmask_map.end()) {
         if (capability_freq.bitmask & p->second) {
             return true;
         }
@@ -433,6 +405,15 @@ void LeAudioOffloadAudioProvider::filterCapabilitiesAseDirectionConfiguration(
             continue;
         if (direction_configuration.value().aseConfiguration.codecId.value().getTag() ==
             CodecId::vendor) {
+            if (isOpusCodec(direction_configuration.value().aseConfiguration.codecId.value())) {
+                if (!BluetoothAudioCodecs::ValidateGoogleOpusCapabilities(
+                            direction_configuration.value().aseConfiguration.codecConfiguration,
+                            capabilities.vendorCodecSpecificCapabilities)) {
+                    LOG(WARNING) << __func__ << ": Google-Opus capabilities mismatch. "
+                                 << "Rejecting configuration.";
+                    continue;
+                }
+            }
             LOG(DEBUG) << __func__ << ": vendor codec capability matched, config = "
                        << direction_configuration.value().aseConfiguration.toString()
                        << ", cap = " << capabilities.toString();
@@ -531,12 +512,6 @@ void LeAudioOffloadAudioProvider::filterRequirementAseDirectionConfigurationExac
             return;
         }
         auto cfg = direction_configuration.value();
-        if (!com::android::btaudio::hal::flags::leaudio_sw_offload() &&
-            isOpusHiResCodec(cfg.aseConfiguration)) {
-            LOG(DEBUG) << ": Ignore opus high res codec";
-            valid_direction_configurations = std::nullopt;
-            return;
-        }
         if (!filterMatchedAseConfiguration(cfg.aseConfiguration,
                                            requirement.value().aseConfiguration)) {
             valid_direction_configurations = std::nullopt;
@@ -668,10 +643,14 @@ LeAudioOffloadAudioProvider::getCapabilitiesMatchedAseConfigurationSettings(
     // for the input direction
     std::vector<std::optional<AseDirectionConfiguration>>* direction_configuration = nullptr;
     if (direction == kLeAudioDirectionSink) {
-        if (!filtered_setting.sinkAseConfiguration.has_value()) return std::nullopt;
+        if (!filtered_setting.sinkAseConfiguration.has_value()) {
+            return filtered_setting;
+        }
         direction_configuration = &filtered_setting.sinkAseConfiguration.value();
     } else {
-        if (!filtered_setting.sourceAseConfiguration.has_value()) return std::nullopt;
+        if (!filtered_setting.sourceAseConfiguration.has_value()) {
+            return filtered_setting;
+        }
         direction_configuration = &filtered_setting.sourceAseConfiguration.value();
     }
     std::vector<std::optional<AseDirectionConfiguration>> valid_direction_configuration;

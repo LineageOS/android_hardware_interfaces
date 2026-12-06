@@ -26,6 +26,7 @@
 #include <aidl/android/hardware/radio/sim/IRadioSim.h>
 #include <com_android_internal_telephony_flags.h>
 #include <utils/Log.h>
+#include <set>
 
 using namespace aidl::android::hardware::radio;
 using aidl::android::hardware::radio::config::SimSlotStatus;
@@ -38,6 +39,7 @@ extern CardStatus cardStatus;
 extern SimSlotStatus slotStatus;
 extern int serial;
 extern int count_;
+extern std::set<int> receivedSerials;
 
 /*
  * MACRO used to skip test case when radio response return error REQUEST_NOT_SUPPORTED
@@ -168,6 +170,9 @@ class RadioServiceTest : public ::testing::TestWithParam<std::string> {
 
     /* Test code calls this function to wait for response */
     std::cv_status wait(int timeout_seconds = WAIT_TIMEOUT_PERIOD);
+
+    /* Test code calls this function to wait for response with a specific serial */
+    std::cv_status waitFor(int targetSerial, int timeout_seconds = WAIT_TIMEOUT_PERIOD);
 
     /* Get the radio HAL capabilities */
     bool getRadioHalCapabilities();

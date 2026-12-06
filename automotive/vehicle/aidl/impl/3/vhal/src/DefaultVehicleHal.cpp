@@ -34,8 +34,9 @@
 #include <utils/Trace.h>
 
 #include <inttypes.h>
+#include <algorithm>
 #include <chrono>
-#include <set>
+#include <cmath>
 #include <unordered_set>
 
 namespace android {
@@ -106,6 +107,55 @@ class SCOPED_CAPABILITY UniqueScopedLockAssertion {
     UniqueScopedLockAssertion(std::shared_timed_mutex& mutex) ACQUIRE(mutex) {}
     ~UniqueScopedLockAssertion() RELEASE() {}
 };
+
+template <typename RequestType, typename PropExtractor>
+::android::base::Result<std::vector<int64_t>> checkDuplicateRequestsImpl(
+        const std::vector<RequestType>& requests, PropExtractor extractProp) {
+    std::vector<int64_t> requestIds;
+    std::vector<size_t> propIndices;
+
+    /* Pre-allocate memory to avoid reallocations */
+    requestIds.reserve(requests.size());
+    propIndices.reserve(requests.size());
+
+    for (size_t i = 0; i < requests.size(); ++i) {
+        requestIds.push_back(requests[i].requestId);
+        propIndices.push_back(i);
+    }
+
+    /* 1. Check for duplicate Request IDs */
+    std::vector<int64_t> sortedIds = requestIds;
+    std::sort(sortedIds.begin(), sortedIds.end());
+    auto itId = std::adjacent_find(sortedIds.begin(), sortedIds.end());
+    if (itId != sortedIds.end()) {
+        return ::android::base::Error() << "duplicate request ID: " << *itId;
+    }
+
+    /* 2. Check for duplicate Properties (only compare prop ID and area ID) */
+    std::sort(propIndices.begin(), propIndices.end(),
+              [&requests, extractProp](size_t a, size_t b) {
+                  const auto& propA = extractProp(requests[a]);
+                  const auto& propB = extractProp(requests[b]);
+                  if (propA.prop != propB.prop) {
+                      return propA.prop < propB.prop;
+                  }
+                  return propA.areaId < propB.areaId;
+              });
+
+    auto itProp = std::adjacent_find(
+            propIndices.begin(), propIndices.end(), [&requests, extractProp](size_t a, size_t b) {
+                const auto& propA = extractProp(requests[a]);
+                const auto& propB = extractProp(requests[b]);
+                return propA.prop == propB.prop && propA.areaId == propB.areaId;
+            });
+
+    if (itProp != propIndices.end()) {
+        return ::android::base::Error()
+               << "duplicate request for property: " << extractProp(requests[*itProp]).toString();
+    }
+
+    return requestIds;
+}
 
 }  // namespace
 
@@ -505,7 +555,7 @@ ScopedAStatus DefaultVehicleHal::getValues(const CallbackType& callback,
 
     auto maybeRequestIds = checkDuplicateRequests(getValueRequests);
     if (!maybeRequestIds.ok()) {
-        ALOGE("getValues: duplicate request ID");
+        ALOGE("getValues failed: %s", getErrorMsg(maybeRequestIds).c_str());
         return toScopedAStatus(maybeRequestIds, StatusCode::INVALID_ARG);
     }
 
@@ -597,7 +647,7 @@ ScopedAStatus DefaultVehicleHal::setValues(const CallbackType& callback,
 
     auto maybeRequestIds = checkDuplicateRequests(setValueRequests);
     if (!maybeRequestIds.ok()) {
-        ALOGE("setValues: duplicate request ID");
+        ALOGE("setValues failed: %s", getErrorMsg(maybeRequestIds).c_str());
         return toScopedAStatus(maybeRequestIds, StatusCode::INVALID_ARG);
     }
 
@@ -672,33 +722,17 @@ ScopedAStatus DefaultVehicleHal::setValues(const CallbackType& callback,
     return ScopedAStatus::ok();
 }
 
-#define CHECK_DUPLICATE_REQUESTS(PROP_NAME)                                                      \
-    do {                                                                                         \
-        std::vector<int64_t> requestIds;                                                         \
-        std::set<::aidl::android::hardware::automotive::vehicle::VehiclePropValue> requestProps; \
-        for (const auto& request : requests) {                                                   \
-            const auto& prop = request.PROP_NAME;                                                \
-            if (requestProps.count(prop) != 0) {                                                 \
-                return ::android::base::Error()                                                  \
-                       << "duplicate request for property: " << prop.toString();                 \
-            }                                                                                    \
-            requestProps.insert(prop);                                                           \
-            requestIds.push_back(request.requestId);                                             \
-        }                                                                                        \
-        return requestIds;                                                                       \
-    } while (0);
-
 ::android::base::Result<std::vector<int64_t>> DefaultVehicleHal::checkDuplicateRequests(
         const std::vector<GetValueRequest>& requests) {
-    CHECK_DUPLICATE_REQUESTS(prop);
+    return checkDuplicateRequestsImpl(
+            requests, [](const GetValueRequest& r) -> const auto& { return r.prop; });
 }
 
 ::android::base::Result<std::vector<int64_t>> DefaultVehicleHal::checkDuplicateRequests(
         const std::vector<SetValueRequest>& requests) {
-    CHECK_DUPLICATE_REQUESTS(value);
+    return checkDuplicateRequestsImpl(
+            requests, [](const SetValueRequest& r) -> const auto& { return r.value; });
 }
-
-#undef CHECK_DUPLICATE_REQUESTS
 
 ScopedAStatus DefaultVehicleHal::getPropConfigs(const std::vector<int32_t>& props,
                                                 VehiclePropConfigs* output) {
@@ -807,6 +841,10 @@ VhalResult<void> DefaultVehicleHal::checkSubscribeOptions(
 
         if (config.changeMode == VehiclePropertyChangeMode::CONTINUOUS) {
             float sampleRateHz = option.sampleRate;
+            if (!std::isfinite(sampleRateHz)) {
+                return StatusError(StatusCode::INVALID_ARG)
+                       << "invalid sample rate: " << sampleRateHz << " HZ";
+            }
             float minSampleRateHz = config.minSampleRate;
             float maxSampleRateHz = config.maxSampleRate;
             float defaultRateHz =

@@ -8,6 +8,14 @@ package {
     default_applicable_licenses: ["hardware_interfaces_license"],
 }
 
+soong_config_module_type_import {
+    from: "system/hardware/interfaces/media/Android.bp",
+    module_types: [
+        "vendor_audio_hal_version_defaults",
+        "vendor_audio_hal_version_java_defaults",
+    ],
+}
+
 aidl_interface {
     name: "android.hardware.soundtrigger3",
     vendor_available: true,
@@ -24,7 +32,7 @@ aidl_interface {
     ],
     stability: "vintf",
     defaults: [
-        "latest_android_media_soundtrigger_types_import_interface",
+        "system_android_media_soundtrigger_types_import_interface",
     ],
     backend: {
         cpp: {
@@ -35,7 +43,7 @@ aidl_interface {
             sdk_version: "module_current",
         },
     },
-    frozen: true,
+    frozen: false,
     versions_with_info: [
         {
             version: "1",
@@ -54,27 +62,70 @@ aidl_interface {
             imports: ["android.media.soundtrigger.types-V4"],
         },
 
-        // IMPORTANT: Update latest_android_hardware_soundtrigger3 every time
+        // IMPORTANT: Update 'system_android_hardware_soundtrigger3' and
+        // add entries into 'vendor_audio_hal_version_defaults' every time
         // you add the latest frozen version to versions_with_info
     ],
 }
 
-// Note: This should always be one version ahead of the last frozen version
+// DEPRECATED: Do not use directly. Will not be updated.
+// Use system_android_hardware_soundtrigger3_... for system modules
+// or latest_android_hardware_soundtrigger3_... defaults for vendor modules instead.
 latest_android_hardware_soundtrigger3 = "android.hardware.soundtrigger3-V4"
+// Note: This should always be one version ahead of the last frozen version
+system_android_hardware_soundtrigger3 = "android.hardware.soundtrigger3-V5"
+system_android_hardware_soundtrigger3_symbol = "ANDROID_HARDWARE_SOUNDTRIGGER3_V5"
 
 // Modules that depend on android.hardware.soundtrigger3 directly can include
 // the following java_defaults to avoid explicitly managing dependency versions
 // across many scattered files.
 java_defaults {
-    name: "latest_android_hardware_soundtrigger3_java_static",
+    name: "system_android_hardware_soundtrigger3_java_static",
     static_libs: [
-        latest_android_hardware_soundtrigger3 + "-java",
+        system_android_hardware_soundtrigger3 + "-java",
     ],
 }
 
 cc_defaults {
-    name: "latest_android_hardware_soundtrigger3_ndk_shared",
+    name: "system_android_hardware_soundtrigger3_ndk_shared",
     shared_libs: [
-        latest_android_hardware_soundtrigger3 + "-ndk",
+        system_android_hardware_soundtrigger3 + "-ndk",
     ],
+}
+
+vendor_audio_hal_version_java_defaults {
+    name: "latest_android_hardware_soundtrigger3_java_static",
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                static_libs: [system_android_hardware_soundtrigger3 + "-java"],
+            },
+            FCM_202704: {
+                static_libs: ["android.hardware.soundtrigger3-V5-java"],
+            },
+            conditions_default: {
+                static_libs: ["android.hardware.soundtrigger3-V4-java"],
+            },
+        },
+    },
+}
+
+vendor_audio_hal_version_defaults {
+    name: "latest_android_hardware_soundtrigger3_ndk_shared",
+    soong_config_variables: {
+        fcm_version: {
+            SYSTEM: {
+                shared_libs: [system_android_hardware_soundtrigger3 + "-ndk"],
+                cflags: ["-D" + system_android_hardware_soundtrigger3_symbol],
+            },
+            FCM_202704: {
+                shared_libs: ["android.hardware.soundtrigger3-V5-ndk"],
+                cflags: ["-DANDROID_HARDWARE_SOUNDTRIGGER3_V5"],
+            },
+            conditions_default: {
+                shared_libs: ["android.hardware.soundtrigger3-V4-ndk"],
+                cflags: ["-DANDROID_HARDWARE_SOUNDTRIGGER3_V4"],
+            },
+        },
+    },
 }

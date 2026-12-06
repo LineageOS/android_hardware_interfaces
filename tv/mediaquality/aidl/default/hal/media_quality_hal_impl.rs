@@ -22,27 +22,62 @@ use android_hardware_tv_mediaquality::aidl::android::hardware::tv::mediaquality:
     AmbientBacklightSettings::AmbientBacklightSettings,
     CommonParamCapability::CommonParamCapability,
     IPictureProfileAdjustmentListener::IPictureProfileAdjustmentListener,
-    IPictureProfileChangedListener::IPictureProfileChangedListener,
+    IPictureProfileChangedListener::{BnPictureProfileChangedListener, IPictureProfileChangedListener},
     ParamCapability::ParamCapability,
     ParameterName::ParameterName,
+    PictureParameter::PictureParameter,
     PictureParameters::PictureParameters,
     PanelTechnologyType::PanelTechnologyType,
+    DisplayPipelineFeature::DisplayPipelineFeature,
     PictureProfile::PictureProfile,
     ISoundProfileAdjustmentListener::ISoundProfileAdjustmentListener,
-    ISoundProfileChangedListener::ISoundProfileChangedListener,
+    ISoundProfileChangedListener::{BnSoundProfileChangedListener, ISoundProfileChangedListener},
+    SoundParameter::SoundParameter,
     SoundParameters::SoundParameters,
     SoundProfile::SoundProfile,
     VendorParamCapability::VendorParamCapability,
     VendorParameterIdentifier::VendorParameterIdentifier,
     EqualizerCapabilities::EqualizerCapabilities,
     EqualizerDetail::EqualizerDetail,
+    DolbyAudioProcessingCapabilities::DolbyAudioProcessingCapabilities,
+    DolbyAudioProcessing::DolbyAudioProcessing,
+    DtsVirtualXCapabilities::DtsVirtualXCapabilities,
+    DtsVirtualX::DtsVirtualX,
 };
-use binder::{Interface, Strong};
+use binder::{Interface, Strong, BinderFeatures};
 use binder::ExceptionCode;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+
+struct PictureProfileChangedListener;
+impl Interface for PictureProfileChangedListener {}
+impl IPictureProfileChangedListener for PictureProfileChangedListener {
+    fn onPictureProfileChanged(&self, _profile: &PictureProfile) -> binder::Result<()> {
+        Ok(())
+    }
+
+    fn onPictureProfileVariantChanged(
+        &self,
+        picture_profile_id: i64,
+        stream_status: android_hardware_tv_mediaquality::aidl::android::hardware::tv::mediaquality::StreamStatus::StreamStatus,
+        _parameters: &PictureParameters,
+    ) -> binder::Result<()> {
+        log::info!("HAL: onPictureProfileVariantChanged called for id: {}, status: {:?}", picture_profile_id, stream_status);
+        Ok(())
+    }
+}
+
+struct SoundProfileChangedListener;
+impl Interface for SoundProfileChangedListener {}
+impl ISoundProfileChangedListener for SoundProfileChangedListener {
+    fn onSoundProfileChanged(&self, _profile: &SoundProfile) -> binder::Result<()> {
+        Ok(())
+    }
+}
+
 /// Defined so we can implement the IMediaQuality AIDL interface.
+
 pub struct MediaQualityService {
     callback: Arc<Mutex<Option<Strong<dyn IMediaQualityCallback>>>>,
     ambient_backlight_supported: Arc<Mutex<bool>>,
@@ -63,6 +98,16 @@ pub struct MediaQualityService {
     equalizer_capabilities: Arc<Mutex<EqualizerCapabilities>>,
     equalizer_settings: Arc<Mutex<EqualizerDetail>>,
     oled_panel_supported: Arc<Mutex<bool>>,
+    pixel_shift_supported: Arc<Mutex<bool>>,
+    dual_line_gate_supported: Arc<Mutex<bool>>,
+    viewing_angle_compensation_supported: Arc<Mutex<bool>>,
+    direct_drive_mode_supported: Arc<Mutex<bool>>,
+    super_frame_supported: Arc<Mutex<bool>>,
+    dolby_capabilities: Arc<Mutex<DolbyAudioProcessingCapabilities>>,
+    dolby_settings: Arc<Mutex<DolbyAudioProcessing>>,
+    dts_capabilities: Arc<Mutex<DtsVirtualXCapabilities>>,
+    dts_settings: Arc<Mutex<DtsVirtualX>>,
+    panel_mute_enabled: Arc<Mutex<bool>>,
 }
 
 impl MediaQualityService {
@@ -83,8 +128,18 @@ impl MediaQualityService {
             auto_aq_enabled: Arc::new(Mutex::new(false)),
             picture_profile_adjustment_listener: Arc::new(Mutex::new(None)),
             sound_profile_adjustment_listener: Arc::new(Mutex::new(None)),
-            picture_profile_changed_listener: Arc::new(Mutex::new(None)),
-            sound_profile_changed_listener: Arc::new(Mutex::new(None)),
+            picture_profile_changed_listener: Arc::new(Mutex::new(Some(
+                BnPictureProfileChangedListener::new_binder(
+                    PictureProfileChangedListener,
+                    BinderFeatures::default(),
+                )
+            ))),
+            sound_profile_changed_listener: Arc::new(Mutex::new(Some(
+                BnSoundProfileChangedListener::new_binder(
+                    SoundProfileChangedListener,
+                    BinderFeatures::default(),
+                )
+            ))),
             equalizer_capabilities: Arc::new(Mutex::new(EqualizerCapabilities {
                 minLevelDb: -1200,
                 maxLevelDb: 1200,
@@ -100,6 +155,42 @@ impl MediaQualityService {
                 bands: vec![],
             })),
             oled_panel_supported: Arc::new(Mutex::new(true)),
+            pixel_shift_supported: Arc::new(Mutex::new(true)),
+            dual_line_gate_supported: Arc::new(Mutex::new(true)),
+            viewing_angle_compensation_supported: Arc::new(Mutex::new(true)),
+            direct_drive_mode_supported: Arc::new(Mutex::new(true)),
+            super_frame_supported: Arc::new(Mutex::new(true)),
+            dolby_capabilities: Arc::new(Mutex::new(DolbyAudioProcessingCapabilities {
+                supportedSoundModes: vec![Default::default()],
+                isVolumeLevelerSupported: true,
+                isSurroundVirtualizerSupported: true,
+                isDolbyAtmosSupported: true,
+            })),
+            dolby_settings: Arc::new(Mutex::new(DolbyAudioProcessing {
+                soundMode: Default::default(),
+                volumeLeveler: false,
+                surroundVirtualizer: false,
+                dolbyAtmos: false,
+            })),
+            dts_capabilities: Arc::new(Mutex::new(DtsVirtualXCapabilities {
+                isTbHdxSupported: true,
+                isLimiterSupported: true,
+                isTruSurroundXSupported: true,
+                isTruVolumeHdSupported: true,
+                isDialogClaritySupported: true,
+                isDefinitionSupported: true,
+                isHeightSupported: true,
+            })),
+            dts_settings: Arc::new(Mutex::new(DtsVirtualX {
+                tbHdx: false,
+                limiter: false,
+                truSurroundX: false,
+                truVolumeHd: false,
+                dialogClarity: false,
+                definition: false,
+                height: false,
+            })),
+            panel_mute_enabled: Arc::new(Mutex::new(false)),
         }
     }
 }
@@ -260,7 +351,7 @@ impl IMediaQuality for MediaQualityService {
     fn getPictureProfileListener(&self) -> binder::Result<binder::Strong<dyn IPictureProfileChangedListener>> {
         println!("getPictureProfileListener");
         let listener = self.picture_profile_changed_listener.lock().unwrap();
-        Ok(listener.clone().expect("NONE"))
+        listener.clone().ok_or(binder::StatusCode::UNKNOWN_ERROR.into())
     }
 
     fn setPictureProfileAdjustmentListener(
@@ -273,13 +364,25 @@ impl IMediaQuality for MediaQualityService {
         Ok(())
     }
 
-    fn sendDefaultPictureParameters(&self, _picture_parameters: &PictureParameters) -> binder::Result<()>{
+    fn sendDefaultPictureParameters(&self, picture_parameters: &PictureParameters) -> binder::Result<()>{
         println!("Received picture parameters");
+        for param in &picture_parameters.pictureParameters {
+            match param {
+                PictureParameter::MemcDeblur(val) | PictureParameter::MemcDejudder(val) => {
+                    if *val < 0 || *val > 10 {
+                        println!("Invalid picture parameter value: {}", val);
+                        return Err(binder::StatusCode::BAD_VALUE.into());
+                    }
+                }
+                _ => {}
+            }
+        }
         Ok(())
     }
 
     fn setMutedColor(&self, color: i32) -> binder::Result<()> {
-        println!("setMutedColor called with color: {}", color);
+        log::info!("HAL: setMutedColor called with color: {:#08X}", color);
+        println!("setMutedColor called with color: {:#08X}", color);
         Ok(())
     }
 
@@ -304,8 +407,19 @@ impl IMediaQuality for MediaQualityService {
         Ok(())
     }
 
-    fn sendDefaultSoundParameters(&self, _sound_parameters: &SoundParameters) -> binder::Result<()>{
+    fn sendDefaultSoundParameters(&self, sound_parameters: &SoundParameters) -> binder::Result<()>{
         println!("Received sound parameters");
+        for param in &sound_parameters.soundParameters {
+            match param {
+                SoundParameter::BtLatencyUs(val) => {
+                    if *val < 0 {
+                        println!("Invalid BtLatencyUs: {}", val);
+                        return Err(binder::StatusCode::BAD_VALUE.into());
+                    }
+                }
+                _ => {}
+            }
+        }
         Ok(())
     }
 
@@ -397,6 +511,111 @@ impl IMediaQuality for MediaQualityService {
                 Ok(false)
             }
         }
+    }
+
+    fn isDisplayPipelineFeatureSupported(
+        &self,
+        feature: DisplayPipelineFeature,
+    ) -> binder::Result<bool> {
+        log::info!(
+            "isDisplayPipelineFeatureSupported called with feature: {:?}",
+            feature
+        );
+        match feature {
+            DisplayPipelineFeature::PIXEL_SHIFT => {
+                Ok(*self.pixel_shift_supported.lock().unwrap())
+            }
+            DisplayPipelineFeature::DUAL_LINE_GATE => {
+                Ok(*self.dual_line_gate_supported.lock().unwrap())
+            }
+            DisplayPipelineFeature::VIEWING_ANGLE_COMPENSATION => {
+                Ok(*self.viewing_angle_compensation_supported.lock().unwrap())
+            }
+            DisplayPipelineFeature::DIRECT_DRIVE_MODE => {
+                Ok(*self.direct_drive_mode_supported.lock().unwrap())
+            }
+            DisplayPipelineFeature::SUPER_FRAME => {
+                Ok(*self.super_frame_supported.lock().unwrap())
+            }
+            _ => {
+                Ok(false)
+            }
+        }
+    }
+
+    fn getDolbyAudioProcessingCapabilities(&self) -> binder::Result<DolbyAudioProcessingCapabilities> {
+        println!("HAL: getDolbyAudioProcessingCapabilities called");
+        let caps = self.dolby_capabilities.lock().unwrap();
+        Ok((*caps).clone())
+    }
+
+    fn getDolbyAudioProcessingSettings(&self) -> binder::Result<DolbyAudioProcessing> {
+        println!("HAL: getDolbyAudioProcessingSettings called");
+        let settings = self.dolby_settings.lock().unwrap();
+        Ok((*settings).clone())
+    }
+
+    fn setDolbyAudioProcessingSettings(&self, settings: &DolbyAudioProcessing) -> binder::Result<()> {
+        println!("HAL: setDolbyAudioProcessingSettings called");
+        let caps = self.dolby_capabilities.lock().unwrap();
+        if (settings.volumeLeveler && !caps.isVolumeLevelerSupported) ||
+               (settings.surroundVirtualizer && !caps.isSurroundVirtualizerSupported) ||
+               (settings.dolbyAtmos && !caps.isDolbyAtmosSupported) ||
+               (!caps.supportedSoundModes.contains(&settings.soundMode)) {
+               log::error!("Invalid Dolby settings: requested features not supported by hardware capabilities.");
+               return Err(ExceptionCode::UNSUPPORTED_OPERATION.into());
+            }
+        let mut current_settings = self.dolby_settings.lock().unwrap();
+        *current_settings = settings.clone();
+        // TODO: Add code to apply these settings to the audio hardware/engine
+        Ok(())
+    }
+
+    fn getDtsVirtualXCapabilities(&self) -> binder::Result<DtsVirtualXCapabilities> {
+        println!("HAL: getDtsVirtualXCapabilities called");
+        let caps = self.dts_capabilities.lock().unwrap();
+        Ok((*caps).clone())
+    }
+
+    fn getDtsVirtualXSettings(&self) -> binder::Result<DtsVirtualX> {
+        println!("HAL: getDtsVirtualXSettings called");
+        let settings = self.dts_settings.lock().unwrap();
+        Ok((*settings).clone())
+    }
+
+    fn setDtsVirtualXSettings(&self, settings: &DtsVirtualX) -> binder::Result<()> {
+        println!("HAL: setDtsVirtualXSettings called");
+        let caps = self.dts_capabilities.lock().unwrap();
+        if (settings.tbHdx && !caps.isTbHdxSupported) ||
+           (settings.limiter && !caps.isLimiterSupported) ||
+           (settings.truSurroundX && !caps.isTruSurroundXSupported) ||
+           (settings.truVolumeHd && !caps.isTruVolumeHdSupported) ||
+           (settings.dialogClarity && !caps.isDialogClaritySupported) ||
+           (settings.definition && !caps.isDefinitionSupported) ||
+           (settings.height && !caps.isHeightSupported) {
+            log::error!("Invalid DTS settings: requested features not supported by hardware capabilities.");
+            return Err(ExceptionCode::UNSUPPORTED_OPERATION.into());
+        }
+        let mut current_settings = self.dts_settings.lock().unwrap();
+        *current_settings = settings.clone();
+        // TODO: Add code to apply these settings to the audio hardware/engine
+        Ok(())
+    }
+
+    fn setPanelMute(&self, mute: bool) -> binder::Result<bool> {
+        println!("HAL: setPanelMute(mute={})", mute);
+        let mut enabled = self.panel_mute_enabled.lock().unwrap();
+        if *enabled == mute {
+            return Ok(true);
+        }
+        *enabled = mute;
+        Ok(true)
+    }
+
+    fn isPanelMuted(&self) -> binder::Result<bool> {
+        println!("HAL: isPanelMuted called");
+        let enabled = self.panel_mute_enabled.lock().unwrap();
+        Ok(*enabled)
     }
 }
 

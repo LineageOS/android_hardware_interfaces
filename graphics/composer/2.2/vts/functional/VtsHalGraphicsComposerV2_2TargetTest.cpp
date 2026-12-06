@@ -421,6 +421,8 @@ TEST_P(GraphicsComposerHidlTest, SetReadbackBuffer) {
         return;
     }
 
+    mComposerClient->setPowerMode(mPrimaryDisplay, V2_1::IComposerClient::PowerMode::ON);
+
     // BufferUsage::COMPOSER_OUTPUT is missing
     uint64_t usage =
             static_cast<uint64_t>(BufferUsage::COMPOSER_OVERLAY | BufferUsage::CPU_READ_OFTEN);
@@ -466,6 +468,8 @@ TEST_P(GraphicsComposerHidlTest, SetReadbackBufferBadParameter) {
         return;
     }
 
+    mComposerClient->setPowerMode(mPrimaryDisplay, V2_1::IComposerClient::PowerMode::ON);
+
     Error error = mComposerClient->getRaw()->setReadbackBuffer(mPrimaryDisplay, nullptr, nullptr);
     ASSERT_EQ(Error::BAD_PARAMETER, error);
 }
@@ -474,6 +478,8 @@ TEST_P(GraphicsComposerHidlTest, GetReadbackBufferFenceInactive) {
     if (!mHasReadbackBuffer) {
         return;
     }
+
+    mComposerClient->setPowerMode(mPrimaryDisplay, V2_1::IComposerClient::PowerMode::ON);
 
     mComposerClient->getRaw()->getReadbackBufferFence(
         mPrimaryDisplay, [&](const auto& tmpError, const auto&) {

@@ -94,12 +94,9 @@ const size_t kPkcs1UndigestedSignaturePaddingOverhead = 11;
 // Determine whether the key description is for an asymmetric key.
 bool is_asymmetric(const AuthorizationSet& key_desc) {
     auto algorithm = key_desc.GetTagValue(TAG_ALGORITHM);
-    if (algorithm && (algorithm.value() == Algorithm::RSA || algorithm.value() == Algorithm::EC ||
-                      algorithm.value() == Algorithm::ML_DSA)) {
-        return true;
-    } else {
-        return false;
-    }
+    return algorithm &&
+           (algorithm.value() == Algorithm::RSA || algorithm.value() == Algorithm::EC ||
+            algorithm.value() == Algorithm::ML_DSA || algorithm.value() == Algorithm::ML_KEM);
 }
 
 size_t count_tag_invalid_entries(const std::vector<KeyParameter>& authorizations) {
@@ -162,10 +159,12 @@ void check_crl_distribution_points_extension_not_present(X509* certificate) {
 }
 
 void check_attestation_version(uint32_t attestation_version, int32_t aidl_version) {
+#ifndef RELEASE_AIDL_USE_UNFROZEN
     if (get_vendor_api_level() > AVendorSupport_getVendorApiLevelOf(36)) {
         EXPECT_EQ(attestation_version, (aidl_version * 100));
         return;
     }
+#endif
 
     // Version numbers in attestation extensions should be a multiple of 100.
     EXPECT_EQ(attestation_version % 100, 0);
@@ -372,12 +371,12 @@ bool KeyMintAidlTestBase::isDeviceIdAttestationRequired() {
 }
 
 /**
- * An API to determine second IMEI ID attestation is required or not,
- * which is supported for KeyMint version 3 or first_api_level greater than 33.
+ * Returns whether support for second IMEI ID attestation is required, which is the case if the
+ * KeyMint version is >=3 and the device's first vendor API level is >= 34.
  */
 bool KeyMintAidlTestBase::isSecondImeiIdAttestationRequired() {
-    return AidlVersion() >= 3 &&
-           ::android::base::GetIntProperty("ro.vendor.api_level", 0) > __ANDROID_API_T__;
+    return AidlVersion() >= 3 && AVendorSupport_getFirstVendorApiLevel() >=
+                                         AVendorSupport_getVendorApiLevelOf(__ANDROID_API_U__);
 }
 
 std::optional<bool> KeyMintAidlTestBase::isRkpOnly() {
@@ -413,6 +412,16 @@ bool KeyMintAidlTestBase::MlDsaSupported(SecurityLevel sec_level, int32_t aidl_v
 
     // ML-DSA was included in version 5 of the KeyMint interface.
     return aidl_version >= 5;
+}
+
+bool KeyMintAidlTestBase::MlKemSupported(SecurityLevel sec_level, int32_t aidl_version) {
+    // Strongbox never supports ML-KEM
+    if (sec_level == SecurityLevel::STRONGBOX) {
+        return false;
+    }
+
+    // ML-KEM was included in version 6 of the KeyMint interface.
+    return aidl_version >= 6;
 }
 
 void KeyMintAidlTestBase::InitializeKeyMint(std::shared_ptr<IKeyMintDevice> keyMint) {
@@ -1427,6 +1436,33 @@ void KeyMintAidlTestBase::LocalVerifyMessage(const vector<uint8_t>& der_cert, co
     }
 }
 
+void KeyMintAidlTestBase::LocalEncapsulate(const vector<uint8_t>& der_cert,
+                                           vector<uint8_t>& ciphertext,
+                                           vector<uint8_t>& shared_secret) {
+    SCOPED_TRACE("LocalEncapsulate");
+    X509_Ptr cert(parse_cert_blob(der_cert));
+    ASSERT_NE(cert, nullptr);
+    EVP_PKEY_Ptr pubkey(X509_get_pubkey(cert.get()));
+    ASSERT_NE(pubkey, nullptr);
+
+    EVP_PKEY_CTX_Ptr ctx(EVP_PKEY_CTX_new(pubkey.get(), nullptr));
+    ASSERT_NE(ctx, nullptr);
+    ASSERT_EQ(EVP_PKEY_encapsulate_init(ctx.get(), nullptr), 1);
+
+    size_t ciphertext_len = 0;
+    size_t shared_secret_len = 0;
+    ASSERT_EQ(
+            EVP_PKEY_encapsulate(ctx.get(), nullptr, &ciphertext_len, nullptr, &shared_secret_len),
+            1);
+
+    ciphertext.resize(ciphertext_len);
+    shared_secret.resize(shared_secret_len);
+
+    ASSERT_EQ(EVP_PKEY_encapsulate(ctx.get(), ciphertext.data(), &ciphertext_len,
+                                   shared_secret.data(), &shared_secret_len),
+              1);
+}
+
 string KeyMintAidlTestBase::LocalRsaEncryptMessage(const string& message,
                                                    const AuthorizationSet& params) {
     SCOPED_TRACE("LocalRsaEncryptMessage");
@@ -1641,6 +1677,23 @@ string KeyMintAidlTestBase::DecryptMessage(const string& ciphertext, BlockMode b
                           .Padding(padding_mode)
                           .Authorization(TAG_NONCE, iv);
     return DecryptMessage(key_blob_, ciphertext, params);
+}
+
+string KeyMintAidlTestBase::DecapsulateMessage(const vector<uint8_t>& key_blob,
+                                               const string& ciphertext,
+                                               const AuthorizationSet& params) {
+    SCOPED_TRACE("DecapsulateMessage");
+    AuthorizationSet out_params;
+    string plaintext =
+            ProcessMessage(key_blob, KeyPurpose::DECAPSULATE, ciphertext, params, &out_params);
+    EXPECT_TRUE(out_params.empty());
+    return plaintext;
+}
+
+string KeyMintAidlTestBase::DecapsulateMessage(const string& ciphertext,
+                                               const AuthorizationSet& params) {
+    SCOPED_TRACE("DecapsulateMessage");
+    return DecapsulateMessage(key_blob_, ciphertext, params);
 }
 
 std::pair<ErrorCode, vector<uint8_t>> KeyMintAidlTestBase::UpgradeKey(
@@ -1948,6 +2001,13 @@ void KeyMintAidlTestBase::CheckSymmetricParams(
     EXPECT_FALSE(auths.Contains(TAG_PURPOSE, KeyPurpose::SIGN));
 }
 
+void KeyMintAidlTestBase::CheckKemParams(const vector<KeyCharacteristics>& keyCharacteristics) {
+    AuthorizationSet auths = CheckCommonParams(keyCharacteristics, KeyOrigin::GENERATED);
+    EXPECT_TRUE(auths.Contains(TAG_PURPOSE, KeyPurpose::DECAPSULATE));
+    EXPECT_FALSE(auths.Contains(TAG_PURPOSE, KeyPurpose::DECRYPT));
+    EXPECT_FALSE(auths.Contains(TAG_PURPOSE, KeyPurpose::SIGN));
+}
+
 AuthorizationSet KeyMintAidlTestBase::CheckCommonParams(
         const vector<KeyCharacteristics>& keyCharacteristics, const KeyOrigin expectedKeyOrigin) {
     // TODO(swillden): Distinguish which params should be in which auth list.
@@ -2127,6 +2187,25 @@ int get_vendor_api_level() {
     return std::min(product_api_level, vendor_api_level);
 }
 
+int get_product_first_api_level_or_fail() {
+    int product_first_api_level = ::android::base::GetIntProperty("ro.product.first_api_level", -1);
+    // `ro.product.first_api_level` must always be populated.
+    EXPECT_NE(product_first_api_level, -1) << "Could not find ro.product.first_api_level";
+    return product_first_api_level;
+}
+
+int get_board_api_level_or_fail() {
+    int board_api_level = ::android::base::GetIntProperty("ro.board.api_level", -1);
+    // `ro.board.api_level` must be populated for Android 14 QPR3 and later.
+    // See https://source.android.com/docs/core/architecture/api-flags.
+    EXPECT_NE(board_api_level, -1) << "Could not find ro.board.api_level";
+    return board_api_level;
+}
+
+int get_board_first_api_level_if_available() {
+    return ::android::base::GetIntProperty("ro.board.first_api_level", -1);
+}
+
 bool is_gsi_image() {
     std::ifstream ifs("/system/system_ext/etc/init/init.gsi.rc");
     return ifs.good();
@@ -2213,30 +2292,25 @@ void verify_root_of_trust(const vector<uint8_t>& verified_boot_key, bool device_
     }
 
     // Verified Boot key should be all zeroes if the boot state is "orange".
-    std::string empty_boot_key(32, '\0');
-    std::string verified_boot_key_str((const char*)verified_boot_key.data(),
-                                      verified_boot_key.size());
+    bool is_all_zeroes = std::all_of(verified_boot_key.begin(), verified_boot_key.end(),
+                                     [](uint8_t b) { return b == 0; });
 
     property_value = ::android::base::GetProperty("ro.boot.verifiedbootstate", /* default= */ "");
     EXPECT_NE(property_value, "");
     if (property_value == "green") {
         EXPECT_EQ(verified_boot_state, VerifiedBoot::VERIFIED);
-        EXPECT_NE(0, memcmp(verified_boot_key.data(), empty_boot_key.data(),
-                            verified_boot_key.size()));
+        EXPECT_FALSE(is_all_zeroes);
     } else if (property_value == "yellow") {
         EXPECT_EQ(verified_boot_state, VerifiedBoot::SELF_SIGNED);
-        EXPECT_NE(0, memcmp(verified_boot_key.data(), empty_boot_key.data(),
-                            verified_boot_key.size()));
+        EXPECT_FALSE(is_all_zeroes);
     } else if (property_value == "orange") {
         EXPECT_EQ(verified_boot_state, VerifiedBoot::UNVERIFIED);
-        EXPECT_EQ(0, memcmp(verified_boot_key.data(), empty_boot_key.data(),
-                            verified_boot_key.size()));
+        EXPECT_TRUE(is_all_zeroes);
     } else if (property_value == "red") {
         EXPECT_EQ(verified_boot_state, VerifiedBoot::FAILED);
     } else {
         EXPECT_EQ(verified_boot_state, VerifiedBoot::UNVERIFIED);
-        EXPECT_EQ(0, memcmp(verified_boot_key.data(), empty_boot_key.data(),
-                            verified_boot_key.size()));
+        EXPECT_TRUE(is_all_zeroes);
     }
 }
 
@@ -2289,7 +2363,9 @@ bool verify_attestation_record(int32_t aidl_version,                   //
     // check challenge and app id only if we expects a non-fake certificate
     if (challenge.length() > 0) {
         EXPECT_EQ(challenge.length(), att_challenge.size());
-        EXPECT_EQ(0, memcmp(challenge.data(), att_challenge.data(), challenge.length()));
+        if (challenge.length() == att_challenge.size()) {
+            EXPECT_EQ(0, memcmp(challenge.data(), att_challenge.data(), challenge.length()));
+        }
 
         expected_sw_enforced.push_back(TAG_ATTESTATION_APPLICATION_ID, appId);
     }

@@ -56,6 +56,18 @@ ndk::ScopedAStatus GnssAssistanceInterface::injectGnssAssistance(
             return ndk::ScopedAStatus::fromServiceSpecificError(IGnss::ERROR_INVALID_ARGUMENT);
         }
     }
+    for (const auto& satelliteCorrection : gnssAssistance.gpsAssistance->satelliteCorrections) {
+        for (const auto& dgnssCorrection : satelliteCorrection.dgnssCorrections) {
+            const auto& interval = dgnssCorrection.dgnssCorrectionComponent.validityInterval;
+            if (interval.startMillisSinceGpsEpoch > interval.endMillisSinceGpsEpoch) {
+                ALOGE("Invalid DgnssCorrection validityInterval: startMillisSinceGpsEpoch (%lld) > "
+                      "endMillisSinceGpsEpoch (%lld)",
+                      static_cast<long long>(interval.startMillisSinceGpsEpoch),
+                      static_cast<long long>(interval.endMillisSinceGpsEpoch));
+                return ndk::ScopedAStatus::fromServiceSpecificError(IGnss::ERROR_INVALID_ARGUMENT);
+            }
+        }
+    }
     return ndk::ScopedAStatus::ok();
 }
 }  // namespace aidl::android::hardware::gnss::gnss_assistance

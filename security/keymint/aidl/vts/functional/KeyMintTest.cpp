@@ -479,6 +479,41 @@ string ed25519_pkcs8_key = hex2str(
 );
 string ed25519_pubkey = hex2str("efbb01f3fb74da43af43d9d8a0c65cf47c57ec660d2b3ea81069ede304f45691");
 
+constexpr int32_t unknown_tag = 150;
+constexpr int32_t unknown_tag_value = 20;
+std::vector<uint8_t> unknown_tag_value_bytes = {0, 1, 2, 3, 4, 5};
+
+KeyParameterValue integer_value =
+        KeyParameterValue::make<KeyParameterValue::integer>(unknown_tag_value);
+KeyParameterValue long_integer_value =
+        KeyParameterValue::make<KeyParameterValue::longInteger>(unknown_tag_value);
+KeyParameterValue date_value =
+        KeyParameterValue::make<KeyParameterValue::dateTime>(unknown_tag_value);
+KeyParameterValue blob_value =
+        KeyParameterValue::make<KeyParameterValue::blob>(unknown_tag_value_bytes);
+
+std::vector<KeyParameter> unknown_tags = {
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::ENUM) | unknown_tag),
+         .value = integer_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::ENUM_REP) | unknown_tag),
+         .value = integer_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::UINT) | unknown_tag),
+         .value = integer_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::UINT_REP) | unknown_tag),
+         .value = integer_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::ULONG) | unknown_tag),
+         .value = long_integer_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::DATE) | unknown_tag),
+         .value = date_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::BOOL) | unknown_tag)},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::BIGNUM) | unknown_tag),
+         .value = blob_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::BYTES) | unknown_tag),
+         .value = blob_value},
+        {.tag = static_cast<Tag>(static_cast<int32_t>(TagType::ULONG_REP) | unknown_tag),
+         .value = long_integer_value},
+};
+
 /**
  * X25519 key pair generated as follows:
  * ```
@@ -580,6 +615,16 @@ std::shared_ptr<IRemotelyProvisionedComponent> matching_rp_instance(const std::s
         }
     }
     return nullptr;
+}
+
+vector<uint8_t> CorruptKeyBlob(const vector<uint8_t>& valid_key_blob) {
+    vector<uint8_t> corrupted_blob = valid_key_blob;
+    if (!corrupted_blob.empty()) {
+        // Flip a bit in the middle of the blob to corrupt it generically.
+        // The middle is a good place because it is unlikely to be part of a header.
+        corrupted_blob[corrupted_blob.size() / 2] ^= 0x01;
+    }
+    return corrupted_blob;
 }
 
 }  // namespace
@@ -768,6 +813,45 @@ TEST_P(NewKeyGenerationTest, AesGcmMinMacOutOfRange) {
                           GenerateKey(builder, &key_blob, &key_characteristics));
             }
         }
+    }
+}
+
+/*
+ * NewKeyGenerationTest.GenerateKeyUnknownTags
+ *
+ * Verifies that the keymint implementation ignores the unknown tags and does not include
+ * them in the KeyCharacteristics during new key generation.
+ */
+TEST_P(NewKeyGenerationTest, GenerateKeyUnknownTags) {
+    int vendor_api_level = get_vendor_api_level();
+    int last_unsupported_api_level = AVendorSupport_getVendorApiLevelOf(__ANDROID_API_V__);
+    if (SecLevel() == SecurityLevel::STRONGBOX && vendor_api_level <= last_unsupported_api_level) {
+        // Some Strongbox implementations return a non-success ErrorCode when they encounter
+        // unsupported tags, rather than simply ignoring them.
+        GTEST_SKIP()
+                << "For Strongbox implementations, this test applies only to vendor API level > "
+                << last_unsupported_api_level << ", but the vendor API level on this device is "
+                << vendor_api_level;
+    }
+
+    for (const KeyParameter& param : unknown_tags) {
+        vector<uint8_t> key_blob;
+        vector<KeyCharacteristics> key_characteristics;
+        auto builder = AuthorizationSetBuilder()
+                               .AesEncryptionKey(256)
+                               .BlockMode(BlockMode::GCM)
+                               .Padding(PaddingMode::NONE)
+                               .Authorization(TAG_MIN_MAC_LENGTH, 128)
+                               .SetDefaultValidity();
+        builder.push_back(param);
+        EXPECT_EQ(ErrorCode::OK, GenerateKey(builder, &key_blob, &key_characteristics));
+
+        AuthorizationSet auths;
+        for (auto& entry : key_characteristics) {
+            auths.push_back(AuthorizationSet(entry.authorizations));
+        }
+        // The KeyCharacteristics should not contain the unknown tag.
+        ASSERT_FALSE(auths.Contains(param.tag));
     }
 }
 
@@ -2154,14 +2238,16 @@ TEST_P(NewKeyGenerationTest, DeviceIdAttestationDisabled) {
  * handle a wide range of dates.
  */
 TEST_P(NewKeyGenerationTest, EcdsaAttestationUniqueIdLargeDates) {
-    int vendor_api_level = get_vendor_api_level();
-    int last_unsupported_api_level = AVendorSupport_getVendorApiLevelOf(__ANDROID_API_V__);
-    if (SecLevel() == SecurityLevel::STRONGBOX && vendor_api_level <= last_unsupported_api_level) {
+    int first_vendor_api_level = AVendorSupport_getFirstVendorApiLevel();
+    int last_unsupported_api_level = 202504;
+    if (SecLevel() == SecurityLevel::STRONGBOX &&
+        first_vendor_api_level <= last_unsupported_api_level) {
         // Some Strongbox implementations fail to correctly generate unique IDs for large creation
         // timestamps, leading to ID collisions or integer overflow.
-        GTEST_SKIP() << "This test applies only to vendor API level > "
+        GTEST_SKIP() << "This test applies only to first vendor API level > "
                      << last_unsupported_api_level
-                     << ", but the vendor API level on this device is: " << vendor_api_level;
+                     << ", but the first vendor API level on this device is: "
+                     << first_vendor_api_level;
     }
 
     vector<uint64_t> test_vector_creation_data_time = {
@@ -3948,16 +4034,6 @@ TEST_P(VerificationOperationsTest, HmacVerificationFailsForCorruptSignature) {
 
 INSTANTIATE_KEYMINT_AIDL_TEST(VerificationOperationsTest);
 
-typedef KeyMintAidlTestBase ExportKeyTest;
-
-/*
- * ExportKeyTest.RsaUnsupportedKeyFormat
- *
- * Verifies that attempting to export RSA keys in PKCS#8 format fails with the correct error.
- */
-// TODO(seleneh) add ExportKey to GenerateKey
-// check result
-
 class ImportKeyTest : public NewKeyGenerationTest {
   public:
     template <TagType tag_type, Tag tag, typename ValueT>
@@ -4147,6 +4223,44 @@ TEST_P(ImportKeyTest, EcdsaSuccess) {
 }
 
 /*
+ * ImportKeyTest.ImportKeyUnknownTags
+ *
+ * Verifies that the keymint implementation ignores the unknown tags and does not include
+ * them in the KeyCharacteristics during key import.
+ */
+TEST_P(ImportKeyTest, ImportKeyUnknownTags) {
+    int vendor_api_level = get_vendor_api_level();
+    int last_unsupported_api_level = AVendorSupport_getVendorApiLevelOf(__ANDROID_API_V__);
+    if (SecLevel() == SecurityLevel::STRONGBOX && vendor_api_level <= last_unsupported_api_level) {
+        // Some Strongbox implementations return a non-success ErrorCode when they encounter
+        // unsupported tags, rather than simply ignoring them.
+        GTEST_SKIP()
+                << "For Strongbox implementations, this test applies only to vendor API level > "
+                << last_unsupported_api_level << ", but the vendor API level on this device is "
+                << vendor_api_level;
+    }
+
+    for (const KeyParameter& param : unknown_tags) {
+        vector<uint8_t> key_blob;
+        vector<KeyCharacteristics> key_characteristics;
+        auto builder = AuthorizationSetBuilder()
+                               .Authorization(TAG_NO_AUTH_REQUIRED)
+                               .EcdsaSigningKey(EcCurve::P_256)
+                               .Digest(Digest::SHA_2_256)
+                               .SetDefaultValidity();
+        builder.push_back(param);
+        EXPECT_EQ(ErrorCode::OK, ImportKey(builder, KeyFormat::PKCS8, ec_256_key));
+
+        AuthorizationSet auths;
+        for (auto& entry : key_characteristics_) {
+            auths.push_back(AuthorizationSet(entry.authorizations));
+        }
+        // The KeyCharacteristics should not contain the unknown tag.
+        ASSERT_FALSE(auths.Contains(param.tag));
+    }
+}
+
+/*
  * ImportKeyTest.EcdsaSuccessCurveNotSpecified
  *
  * Verifies that importing and using an ECDSA P-256 key pair works correctly
@@ -4301,6 +4415,31 @@ TEST_P(ImportKeyTest, EcdsaAttestMultiPurposeFail) {
 }
 
 /*
+ * ImportKeyTest.Curve25519RandomRawEmptyPurposeSuccess
+ *
+ * Verifies that importing 32 arbitrary bytes with CURVE_25519 but no key purpose succeeds in RAW
+ * format.
+ *
+ * The KeyMint reference implementation internally treats these bytes as an Ed25519 key, but this
+ * behaviour is not mandated by the specification. There would be no value in mandating (and
+ * testing) this behaviour since keys without a purpose can't be used for any operations.
+ */
+// TODO(b/486140614): Re-enable once KeyMint allows missing purpose on import.
+TEST_P(ImportKeyTest, DISABLED_Curve25519RandomRawEmptyPurposeSuccess) {
+    if (!Curve25519Supported()) {
+        GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
+    }
+
+    // 32 arbitrary bytes
+    string random_key_material = "abcdefghijklmnopqrstuvwxyz012345";
+    ASSERT_EQ(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
+                                               .EcdsaKey(EcCurve::CURVE_25519)
+                                               .Digest(Digest::NONE)
+                                               .SetDefaultValidity(),
+                                       KeyFormat::RAW, random_key_material));
+}
+
+/*
  * ImportKeyTest.Ed25519RawSuccess
  *
  * Verifies that importing and using a raw Ed25519 private key works correctly.
@@ -4427,18 +4566,44 @@ TEST_P(ImportKeyTest, Ed25519PurposeMismatch) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
-    // Can't have both SIGN and ATTEST_KEY
+    // Can't have both SIGN (added by `EcdsaSigningKey`) and ATTEST_KEY. Check both formats.
     ASSERT_NE(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
                                                .EcdsaSigningKey(EcCurve::CURVE_25519)
                                                .Authorization(TAG_PURPOSE, KeyPurpose::ATTEST_KEY)
                                                .Digest(Digest::NONE)
                                                .SetDefaultValidity(),
                                        KeyFormat::RAW, ed25519_key));
-    // AGREE_KEY is for X25519 (but can only tell the difference if the import key is in
-    // PKCS#8 format and so includes an OID).
     ASSERT_NE(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
-                                               .EcdsaKey(EcCurve::CURVE_25519)
+                                               .EcdsaSigningKey(EcCurve::CURVE_25519)
+                                               .Authorization(TAG_PURPOSE, KeyPurpose::ATTEST_KEY)
+                                               .Digest(Digest::NONE)
+                                               .SetDefaultValidity(),
+                                       KeyFormat::PKCS8, ed25519_pkcs8_key));
+
+    // Can't have AGREE_KEY anywhere in the authorization set. Check only PKCS#8 format (RAW doesn't
+    // include an OID, so KeyMint can't distinguish between Ed25519 and X25519 and therefore
+    // treats the key as Ed25519).
+    ASSERT_NE(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
+                                               .EcdsaSigningKey(EcCurve::CURVE_25519)
                                                .Authorization(TAG_PURPOSE, KeyPurpose::AGREE_KEY)
+                                               .Digest(Digest::NONE)
+                                               .SetDefaultValidity(),
+                                       KeyFormat::PKCS8, ed25519_pkcs8_key));
+}
+
+/*
+ * ImportKeyTest.Ed25519EmptyPurposeSuccess
+ *
+ * Verifies that importing an Ed25519 key in PKCS#8 format without specifying a purpose succeeds.
+ */
+// TODO(b/486140614): Re-enable once KeyMint allows missing purpose on import.
+TEST_P(ImportKeyTest, DISABLED_Ed25519EmptyPurposeSuccess) {
+    if (!Curve25519Supported()) {
+        GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
+    }
+
+    ASSERT_EQ(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
+                                               .EcdsaKey(EcCurve::CURVE_25519)
                                                .Digest(Digest::NONE)
                                                .SetDefaultValidity(),
                                        KeyFormat::PKCS8, ed25519_pkcs8_key));
@@ -4538,13 +4703,43 @@ TEST_P(ImportKeyTest, X25519PurposeMismatch) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
+    // Can't have ATTEST_KEY alongside any other purpose. Check both formats.
     ASSERT_NE(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
                                                .EcdsaKey(EcCurve::CURVE_25519)
+                                               .Authorization(TAG_PURPOSE, KeyPurpose::AGREE_KEY)
+                                               .Authorization(TAG_PURPOSE, KeyPurpose::ATTEST_KEY)
+                                               .SetDefaultValidity(),
+                                       KeyFormat::RAW, x25519_key));
+    ASSERT_NE(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
+                                               .EcdsaKey(EcCurve::CURVE_25519)
+                                               .Authorization(TAG_PURPOSE, KeyPurpose::AGREE_KEY)
                                                .Authorization(TAG_PURPOSE, KeyPurpose::ATTEST_KEY)
                                                .SetDefaultValidity(),
                                        KeyFormat::PKCS8, x25519_pkcs8_key));
+
+    // Must have AGREE_KEY (here, `EcdsaSigningKey` adds SIGN). Check only PKCS#8 format (RAW
+    // doesn't include an OID, so KeyMint can't distinguish between Ed25519 and X25519 and therefore
+    // treats the key as Ed25519 even without the SIGN purpose).
     ASSERT_NE(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
                                                .EcdsaSigningKey(EcCurve::CURVE_25519)
+                                               .SetDefaultValidity(),
+                                       KeyFormat::PKCS8, x25519_pkcs8_key));
+}
+
+/*
+ * ImportKeyTest.X25519EmptyPurposeSuccess
+ *
+ * Verifies that importing an X25519 key in PKCS#8 format without specifying a purpose succeeds.
+ */
+// TODO(b/486140614): Re-enable once KeyMint allows missing purpose on import.
+TEST_P(ImportKeyTest, DISABLED_X25519EmptyPurposeSuccess) {
+    if (!Curve25519Supported()) {
+        GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
+    }
+
+    // PKCS8 format
+    ASSERT_EQ(ErrorCode::OK, ImportKey(AuthorizationSetBuilder()
+                                               .EcdsaKey(EcCurve::CURVE_25519)
                                                .SetDefaultValidity(),
                                        KeyFormat::PKCS8, x25519_pkcs8_key));
 }
@@ -6197,6 +6392,10 @@ TEST_P(EncryptionOperationsTest, AesEcbPkcs7CiphertextTooShort) {
 vector<uint8_t> CopyIv(const AuthorizationSet& set) {
     auto iv = set.GetTagValue(TAG_NONCE);
     EXPECT_TRUE(iv);
+    if (!iv) {
+        ADD_FAILURE() << "TAG_NONCE not present";
+        return {};
+    }
     return iv->get();
 }
 
@@ -6263,16 +6462,17 @@ TEST_P(EncryptionOperationsTest, AesEcbIncremental) {
  * test sends the last chunk via finish.
  */
 TEST_P(EncryptionOperationsTest, AesEcbIncrementalProcessLastChunkInFinish) {
-    int vendor_api_level = get_vendor_api_level();
-    int last_unsupported_api_level = AVendorSupport_getVendorApiLevelOf(36);
-    if (SecLevel() == SecurityLevel::STRONGBOX && vendor_api_level <= last_unsupported_api_level) {
-        // Skipped for StrongBox: Some implementations, including the reference implementation,
+    int first_vendor_api_level = AVendorSupport_getFirstVendorApiLevel();
+    int last_unsupported_api_level = 202504;
+    if (first_vendor_api_level <= last_unsupported_api_level) {
+        // Some implementations, including the reference Strongbox implementation,
         // mistakenly require strict block alignment for the final data segment in AES/DES ECB and
         // CBC modes. While the specification allows for non-aligned data in the finish operation,
         // these implementations erroneously reject it and return KM_ERROR_INVALID_INPUT_LENGTH.
-        GTEST_SKIP() << "This test applies only to vendor API level > "
+        GTEST_SKIP() << "This test applies only to first vendor API level > "
                      << last_unsupported_api_level
-                     << ", but the vendor API level on this device is: " << vendor_api_level;
+                     << ", but the first vendor API level on this device is: "
+                     << first_vendor_api_level;
     }
     CheckAesIncrementalEncryptOperation(BlockMode::ECB, 240, true /* final_chunk_via_finish */);
 }
@@ -6293,16 +6493,17 @@ TEST_P(EncryptionOperationsTest, AesCbcIncremental) {
  * test sends the last chunk via finish.
  */
 TEST_P(EncryptionOperationsTest, AesCbcIncrementalProcessLastChunkInFinish) {
-    int vendor_api_level = get_vendor_api_level();
-    int last_unsupported_api_level = AVendorSupport_getVendorApiLevelOf(36);
-    if (SecLevel() == SecurityLevel::STRONGBOX && vendor_api_level <= last_unsupported_api_level) {
-        // Skipped for StrongBox: Some implementations, including the reference implementation,
+    int first_vendor_api_level = AVendorSupport_getFirstVendorApiLevel();
+    int last_unsupported_api_level = 202504;
+    if (first_vendor_api_level <= last_unsupported_api_level) {
+        // Some implementations, including the reference Strongbox implementation,
         // mistakenly require strict block alignment for the final data segment in AES/DES ECB and
         // CBC modes. While the specification allows for non-aligned data in the finish operation,
         // these implementations erroneously reject it and return KM_ERROR_INVALID_INPUT_LENGTH.
-        GTEST_SKIP() << "This test applies only to vendor API level > "
+        GTEST_SKIP() << "This test applies only to first vendor API level > "
                      << last_unsupported_api_level
-                     << ", but the vendor API level on this device is: " << vendor_api_level;
+                     << ", but the first vendor API level on this device is: "
+                     << first_vendor_api_level;
     }
     CheckAesIncrementalEncryptOperation(BlockMode::CBC, 240, true /* final_chunk_via_finish */);
 }
@@ -6871,9 +7072,11 @@ TEST_P(EncryptionOperationsTest, AesCallerNonce) {
     AuthorizationSet out_params;
     string ciphertext = EncryptMessage(message, params, &out_params);
     EXPECT_EQ(message.size(), ciphertext.size());
-    EXPECT_EQ(16U, out_params.GetTagValue(TAG_NONCE)->get().size());
+    auto nonce = out_params.GetTagValue(TAG_NONCE);
+    ASSERT_TRUE(nonce.has_value());
+    EXPECT_EQ(16U, nonce->get().size());
 
-    params.push_back(TAG_NONCE, out_params.GetTagValue(TAG_NONCE)->get());
+    params.push_back(TAG_NONCE, nonce->get());
     string plaintext = DecryptMessage(ciphertext, params);
     EXPECT_EQ(message, plaintext);
 
@@ -6919,9 +7122,11 @@ TEST_P(EncryptionOperationsTest, AesCallerNonceProhibited) {
     AuthorizationSet out_params;
     string ciphertext = EncryptMessage(message, params, &out_params);
     EXPECT_EQ(message.size(), ciphertext.size());
-    EXPECT_EQ(16U, out_params.GetTagValue(TAG_NONCE)->get().size());
+    auto nonce = out_params.GetTagValue(TAG_NONCE);
+    ASSERT_TRUE(nonce.has_value());
+    EXPECT_EQ(16U, nonce->get().size());
 
-    params.push_back(TAG_NONCE, out_params.GetTagValue(TAG_NONCE)->get());
+    params.push_back(TAG_NONCE, nonce->get());
     string plaintext = DecryptMessage(ciphertext, params);
     EXPECT_EQ(message, plaintext);
 
@@ -8358,6 +8563,55 @@ TEST_P(KeyDeletionTest, DeleteKey) {
 }
 
 /**
+ * KeyDeletionTest.DeleteKeyForgery
+ *
+ * This test checks that attempting to delete a key using a forged key blob which fails decryption
+ * does not delete the secure deletion slot.
+ */
+TEST_P(KeyDeletionTest, DeleteKeyForgery) {
+    auto error = GenerateKey(AuthorizationSetBuilder()
+                                     .RsaSigningKey(2048, 65537)
+                                     .Digest(Digest::NONE)
+                                     .Padding(PaddingMode::NONE)
+                                     .Authorization(TAG_NO_AUTH_REQUIRED)
+                                     .Authorization(TAG_ROLLBACK_RESISTANCE)
+                                     .SetDefaultValidity());
+    if (error == ErrorCode::ROLLBACK_RESISTANCE_UNAVAILABLE) {
+        GTEST_SKIP() << "Rollback resistance not supported";
+    }
+    ASSERT_EQ(ErrorCode::OK, error);
+    AuthorizationSet hardwareEnforced(SecLevelAuthorizations());
+    ASSERT_TRUE(hardwareEnforced.Contains(TAG_ROLLBACK_RESISTANCE));
+
+    // Corrupt the keyblob
+    vector<uint8_t> valid_key_blob = key_blob_;
+    vector<uint8_t> forged_key_blob = CorruptKeyBlob(valid_key_blob);
+    ASSERT_FALSE(forged_key_blob.empty());
+
+    // Attempt to delete using the corrupt keyblob.
+    // The TA should reject this and not delete the slot.
+    // Note: The deleteKey spec requires it to always return OK even if the keyblob
+    // is invalid, decryption fails, or the key is not found.
+    EXPECT_EQ(ErrorCode::OK, DeleteKey(&forged_key_blob, /* keep_key_blob */ false));
+
+    // Verify the original key is still usable (slot was not deleted)
+    AuthorizationSet begin_out_params;
+    EXPECT_EQ(ErrorCode::OK,
+              Begin(KeyPurpose::SIGN, valid_key_blob,
+                    AuthorizationSetBuilder().Digest(Digest::NONE).Padding(PaddingMode::NONE),
+                    &begin_out_params));
+    AbortIfNeeded();
+
+    // Delete with valid blob and verify it's unusable
+    EXPECT_EQ(ErrorCode::OK, DeleteKey(&valid_key_blob, /* keep_key_blob */ true));
+    EXPECT_EQ(ErrorCode::INVALID_KEY_BLOB,
+              Begin(KeyPurpose::SIGN, valid_key_blob,
+                    AuthorizationSetBuilder().Digest(Digest::NONE).Padding(PaddingMode::NONE),
+                    &begin_out_params));
+    AbortIfNeeded();
+}
+
+/**
  * KeyDeletionTest.DeleteKeyInUse
  *
  * This test checks that deleting a key that is mid-operation doesn't cause serious failures.
@@ -9106,7 +9360,8 @@ INSTANTIATE_KEYMINT_AIDL_TEST(ModuleHashTest);
 
 using VsrRequirementTest = KeyMintAidlTestBase;
 
-// @VsrTest = VSR-3.10-008
+// @VsrTest = 3.10-008
+// @VsrTest = 3.10-009
 TEST_P(VsrRequirementTest, Vsr13Test) {
     int vendor_api_level = get_vendor_api_level();
     if (vendor_api_level < __ANDROID_API_T__) {
@@ -9116,7 +9371,7 @@ TEST_P(VsrRequirementTest, Vsr13Test) {
     EXPECT_GE(AidlVersion(), 2) << "VSR 13+ requires KeyMint version 2";
 }
 
-// @VsrTest = VSR-3.10-013.001
+// @VsrTest = 3.10-013.001
 TEST_P(VsrRequirementTest, Vsr14Test) {
     int vendor_api_level = get_vendor_api_level();
     if (vendor_api_level < __ANDROID_API_U__) {
@@ -9126,12 +9381,17 @@ TEST_P(VsrRequirementTest, Vsr14Test) {
     EXPECT_GE(AidlVersion(), 3) << "VSR 14+ requires KeyMint version 3";
 }
 
-// @VsrTest = GMS-VSR-3.10-019
+// @VsrTest = 3.10-019
 TEST_P(VsrRequirementTest, Vsr16Test) {
-    int vendor_api_level = get_vendor_api_level();
-    if (vendor_api_level <= AVendorSupport_getVendorApiLevelOf(__ANDROID_API_V__)) {
-        GTEST_SKIP() << "Applies only to vendor API level > 202404, but this device is: "
-                     << vendor_api_level;
+    int product_first_api_level = get_product_first_api_level_or_fail();
+    int board_api_level = get_board_api_level_or_fail();
+    int board_first_api_level = get_board_first_api_level_if_available();
+    bool gms_vsr_condition = product_first_api_level >= 36 &&
+                             (board_api_level >= 202504 || board_first_api_level >= 202504);
+    if (!gms_vsr_condition) {
+        GTEST_SKIP() << "Applies only if product first API level (" << product_first_api_level
+                     << ") is >= 36 and either board API level (" << board_api_level
+                     << ") or board first API level (" << board_first_api_level << ") is >= 202504";
     }
     if (SecLevel() == SecurityLevel::STRONGBOX) {
         GTEST_SKIP() << "Applies only to TEE KeyMint, not StrongBox KeyMint";
@@ -9139,14 +9399,18 @@ TEST_P(VsrRequirementTest, Vsr16Test) {
     EXPECT_GE(AidlVersion(), 4) << "VSR 16+ requires KeyMint version 4 in TEE";
 }
 
-// @VsrTest = GMS-VSR-3.10-023
-// @VsrTest = VSR-3.10-023
+// @VsrTest = 3.10-023
+// @VsrTest = 3.10-020.001
 TEST_P(VsrRequirementTest, Vsr17Test) {
-    int vendor_api_level = get_vendor_api_level();
-    int last_unsupported_api_level = AVendorSupport_getVendorApiLevelOf(36);
-    if (vendor_api_level <= last_unsupported_api_level) {
-        GTEST_SKIP() << "Applies only to vendor API level > " << last_unsupported_api_level
-                     << ", but this device is: " << vendor_api_level;
+    int product_first_api_level = get_product_first_api_level_or_fail();
+    int board_api_level = get_board_api_level_or_fail();
+    int board_first_api_level = get_board_first_api_level_if_available();
+    bool gms_vsr_condition = product_first_api_level >= 37 &&
+                             (board_api_level >= 202604 || board_first_api_level >= 202604);
+    if (!gms_vsr_condition) {
+        GTEST_SKIP() << "Applies only if product first API level (" << product_first_api_level
+                     << ") is >= 37 and either board API level (" << board_api_level
+                     << ") or board first API level (" << board_first_api_level << ") is >= 202604";
     }
     if (SecLevel() == SecurityLevel::STRONGBOX) {
         EXPECT_GE(AidlVersion(), 4) << "VSR 17+ requires KeyMint version 4 in StrongBox";

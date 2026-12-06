@@ -25,15 +25,26 @@ package {
 }
 
 cc_library_shared {
-    name: "libdownmixsw",
+    name: "libdownmixaidl",
     defaults: [
         "aidlaudioeffectservice_defaults",
     ],
     srcs: [
-        "DownmixSw.cpp",
+        "DownmixContext.cpp",
+        "EffectDownmix.cpp",
+    ],
+    header_libs: [
+        "libaudioeffects",
+        "libhardware_headers",
+    ],
+    shared_libs: [
+        "libaudioutils",
+        "libcutils",
+        "liblog",
     ],
     relative_install_path: "soundfx",
     visibility: [
-        "//hardware/interfaces/audio/aidl/default",
+        "//hardware/interfaces/audio/aidl/default:__subpackages__",
+        "//vendor:__subpackages__",
     ],
 }

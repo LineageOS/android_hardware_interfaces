@@ -26,6 +26,8 @@
 #include <utils/SystemClock.h>
 #include <utils/Trace.h>
 
+#include <aidl/android/media/audio/common/Boolean.h>
+
 #include "core-impl/Stream.h"
 
 using aidl::android::hardware::audio::common::AudioOffloadMetadata;
@@ -44,6 +46,7 @@ using aidl::android::media::audio::common::AudioLatencyMode;
 using aidl::android::media::audio::common::AudioOffloadInfo;
 using aidl::android::media::audio::common::AudioOutputFlags;
 using aidl::android::media::audio::common::AudioPlaybackRate;
+using aidl::android::media::audio::common::Boolean;
 using aidl::android::media::audio::common::FlushFromFrameAccuracy;
 using aidl::android::media::audio::common::MicrophoneDynamicInfo;
 using aidl::android::media::audio::common::MicrophoneInfo;
@@ -127,6 +130,7 @@ void StreamContext::startStreamDataProcessor() {
 }
 
 void StreamContext::reset() {
+    mEventFlag.reset();
     mCommandMQ.reset();
     mReplyMQ.reset();
     mDataMQ.reset();
@@ -168,6 +172,28 @@ std::string StreamWorkerCommonLogic::init() {
 void StreamWorkerCommonLogic::onBufferStateChange(size_t /*bufferFramesLeft*/) {}
 void StreamWorkerCommonLogic::onClipStateChange(size_t /*clipFramesLeft*/, bool /*hasNextClip*/) {}
 
+void StreamWorkerCommonLogic::maybeDelayTransitionFrom(StreamDescriptor::State transientState) {
+    if (mState == transientState && mTransientStateDelayMs.count() != 0) {
+        if (auto stateDurationMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - mTransientStateStart);
+            stateDurationMs < mTransientStateDelayMs) {
+            const auto delayMs = mTransientStateDelayMs - stateDurationMs;
+            LOG(DEBUG) << __func__ << ": delaying on thread " << getTid() << " for transient state "
+                       << toString(transientState) << " by " << delayMs.count() << "ms";
+            std::this_thread::sleep_for(delayMs);
+        }
+    }
+}
+
+StreamWorkerCommonLogic::Status StreamWorkerCommonLogic::maybeShutdownWorker() {
+    if (mDriver->isWorkerStopIssued()) {
+        mDriver->shutdown();
+        setClosed();
+        return Status::EXIT;
+    }
+    return Status::CONTINUE;
+}
+
 void StreamWorkerCommonLogic::populateReply(StreamDescriptor::Reply* reply,
                                             bool isConnected) const {
     static const StreamDescriptor::Position kUnknownPosition = {
@@ -205,16 +231,36 @@ void StreamWorkerCommonLogic::populateReplyUnsupportedCommand(
     reply->status = STATUS_INVALID_OPERATION;
 }
 
+std::optional<StreamWorkerCommonLogic::Status> StreamWorkerCommonLogic::readCommand(
+        StreamDescriptor::Command* command) {
+    if (mContext->getCommandMQ()->read(command, 1)) return std::nullopt;
+    uint32_t efState = 0;
+    ::android::hardware::EventFlag* evFlag = mContext->getEventFlag();
+    if (evFlag == nullptr) {
+        LOG(ERROR) << __func__ << ": EventFlag is null";
+        mState = StreamDescriptor::State::ERROR;
+        return Status::ABORT;
+    }
+    ::android::status_t status =
+            evFlag->wait(StreamContext::kFmqNotEmptyBit | StreamContext::kHalExitBit, &efState, 0,
+                         true /*retry*/);
+    if (status != ::android::OK) {
+        LOG(ERROR) << __func__ << ": EventFlag wait failed: " << status;
+        mState = StreamDescriptor::State::ERROR;
+        return Status::ABORT;
+    }
+    return maybeShutdownWorker();
+}
+
 void StreamWorkerCommonLogic::switchFromTransientState(StreamDescriptor::State state) {
     if (mTransientStateDelayMs.count() != 0) {
         if (auto stateDurationMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - mTransientStateStart);
             stateDurationMs < mTransientStateDelayMs) {
-            const auto delayMs = mTransientStateDelayMs - stateDurationMs;
-            LOG(DEBUG) << __func__ << ": inducing transient state delay when switching from "
-                       << toString(mState) << " to " << toString(state) << " of " << delayMs
-                       << "ms";
-            std::this_thread::sleep_for(delayMs);
+            LOG(WARNING) << __func__ << ": transient state delay of "
+                         << mTransientStateDelayMs.count() << "ms was not respected, only "
+                         << stateDurationMs.count() << "ms passed. State transition to "
+                         << toString(state) << " happened anyway.";
         }
     }
     mState = state;
@@ -223,6 +269,10 @@ void StreamWorkerCommonLogic::switchFromTransientState(StreamDescriptor::State s
 const std::string StreamInWorkerLogic::kThreadName = "reader";
 
 StreamInWorkerLogic::Status StreamInWorkerLogic::cycle() {
+    if (auto status = maybeShutdownWorker(); status != Status::CONTINUE) {
+        return status;
+    }
+
     // Note: for input streams, draining is driven by the client, thus
     // "empty buffer" condition can only happen while handling the 'burst'
     // command. Thus, unlike for output streams, it does not make sense to
@@ -230,11 +280,7 @@ StreamInWorkerLogic::Status StreamInWorkerLogic::cycle() {
     // TODO: Add a delay for transitions of async operations when/if they added.
 
     StreamDescriptor::Command command{};
-    if (!mContext->getCommandMQ()->readBlocking(&command, 1)) {
-        LOG(ERROR) << __func__ << ": reading of command from MQ failed";
-        mState = StreamDescriptor::State::ERROR;
-        return Status::ABORT;
-    }
+    if (auto status = readCommand(&command); status.has_value()) return *status;
     using Tag = StreamDescriptor::Command::Tag;
     using LogSeverity = ::android::base::LogSeverity;
     const LogSeverity severity =
@@ -248,18 +294,10 @@ StreamInWorkerLogic::Status StreamInWorkerLogic::cycle() {
     switch (command.getTag()) {
         case Tag::halReservedExit: {
             const int32_t cookie = command.get<Tag::halReservedExit>();
-            StreamInWorkerLogic::Status status = Status::CONTINUE;
-            if (cookie == (mContext->getInternalCommandCookie() ^ getTid())) {
-                mDriver->shutdown();
-                setClosed();
-                status = Status::EXIT;
-            } else {
+            if (cookie != 0) {
                 LOG(WARNING) << __func__ << ": EXIT command has a bad cookie: " << cookie;
+                return Status::CONTINUE;
             }
-            if (cookie != 0) {  // This is an internal command, no need to reply.
-                return status;
-            }
-            // `cookie == 0` can only occur in the context of a VTS test, need to reply.
             break;
         }
         case Tag::getStatus:
@@ -448,6 +486,7 @@ using StreamOutWorkerLogicCall =
         ::android::hardware::audio::common::PostponedMethodCall<StreamOutWorkerLogic>;
 
 void StreamOutWorkerLogic::onBufferStateChange(size_t bufferFramesLeft) {
+    maybeDelayTransitionFrom(StreamDescriptor::State::TRANSFERRING);
     // It is assumed that all 'on...StateChange' callbacks originate from the same thread,
     // thus it is impossible to get one callback while processing another.
     if (!mCallTasks.tryObtainOrPush(StreamOutWorkerLogicCall::create(
@@ -482,6 +521,7 @@ void StreamOutWorkerLogic::onBufferStateChangeImpl(size_t bufferFramesLeft) {
 }
 
 void StreamOutWorkerLogic::onClipStateChange(size_t clipFramesLeft, bool hasNextClip) {
+    maybeDelayTransitionFrom(StreamDescriptor::State::DRAINING);
     if (!mCallTasks.tryObtainOrPush(
                 StreamOutWorkerLogicCall::create(this, &StreamOutWorkerLogic::onClipStateChangeImpl,
                                                  (size_t)clipFramesLeft, (bool)hasNextClip))) {
@@ -530,6 +570,10 @@ void StreamOutWorkerLogic::onClipStateChangeImpl(size_t clipFramesLeft, bool has
 }
 
 StreamOutWorkerLogic::Status StreamOutWorkerLogic::cycle() {
+    if (auto status = maybeShutdownWorker(); status != Status::CONTINUE) {
+        return status;
+    }
+
     // Non-blocking mode is handled within 'on{Buffer|Clip}StateChange'
     if (std::shared_ptr<IStreamCallback> asyncCallback = mContext->getAsyncCallback();
         mState == StreamDescriptor::State::DRAINING && asyncCallback == nullptr) {
@@ -545,11 +589,7 @@ StreamOutWorkerLogic::Status StreamOutWorkerLogic::cycle() {
     }
 
     StreamDescriptor::Command command{};
-    if (!mContext->getCommandMQ()->readBlocking(&command, 1)) {
-        LOG(ERROR) << __func__ << ": reading of command from MQ failed";
-        mState = StreamDescriptor::State::ERROR;
-        return Status::ABORT;
-    }
+    if (auto status = readCommand(&command); status.has_value()) return *status;
     using Tag = StreamDescriptor::Command::Tag;
     using LogSeverity = ::android::base::LogSeverity;
     const LogSeverity severity =
@@ -562,7 +602,6 @@ StreamOutWorkerLogic::Status StreamOutWorkerLogic::cycle() {
     reply.status = STATUS_BAD_VALUE;
     ::android::hardware::audio::common::PostponedMethodsCaller<StreamOutWorkerLogic> caller(
             mCallTasks);
-    using Tag = StreamDescriptor::Command::Tag;
     // Do not need to obtain the call tasks queue for commands that do not change the state.
     if (command.getTag() != Tag::halReservedExit && command.getTag() != Tag::getStatus) {
         // Waits until any ongoing execution of 'on...StateChange' call finishes.
@@ -571,18 +610,10 @@ StreamOutWorkerLogic::Status StreamOutWorkerLogic::cycle() {
     switch (command.getTag()) {
         case Tag::halReservedExit: {
             const int32_t cookie = command.get<Tag::halReservedExit>();
-            StreamOutWorkerLogic::Status status = Status::CONTINUE;
-            if (cookie == (mContext->getInternalCommandCookie() ^ getTid())) {
-                mDriver->shutdown();
-                setClosed();
-                status = Status::EXIT;
-            } else {
+            if (cookie != 0) {
                 LOG(WARNING) << __func__ << ": EXIT command has a bad cookie: " << cookie;
+                return Status::CONTINUE;
             }
-            if (cookie != 0) {  // This is an internal command, no need to reply.
-                return status;
-            }
-            // `cookie == 0` can only occur in the context of a VTS test, need to reply.
             break;
         }
         case Tag::getStatus:
@@ -923,18 +954,56 @@ ndk::ScopedAStatus StreamCommonImpl::updateHwAvSyncId(int32_t in_hwAvSyncId) {
     return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
 }
 
+const std::string StreamCommonImpl::kSimulateHwFailuresName = "aosp.simulateHwFailures";
+
 ndk::ScopedAStatus StreamCommonImpl::getVendorParameters(
         const std::vector<std::string>& in_ids, std::vector<VendorParameter>* _aidl_return) {
     LOG(DEBUG) << __func__ << ": id count: " << in_ids.size();
-    (void)_aidl_return;
-    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+    bool allParametersKnown = true;
+    for (const auto& id : in_ids) {
+        if (id == kSimulateHwFailuresName) {
+            VendorParameter simulateHwFailures{.id = id};
+            simulateHwFailures.ext.setParcelable(Boolean{mSimulateHwFailures.load()});
+            _aidl_return->push_back(std::move(simulateHwFailures));
+        } else {
+            allParametersKnown = false;
+            LOG(VERBOSE) << __func__ << ": unrecognized parameter \"" << id << "\"";
+        }
+    }
+    if (!allParametersKnown) {
+        _aidl_return->clear();
+        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+    }
+    return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus StreamCommonImpl::setVendorParameters(
         const std::vector<VendorParameter>& in_parameters, bool in_async) {
     LOG(DEBUG) << __func__ << ": parameters count " << in_parameters.size()
                << ", async: " << in_async;
-    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+    bool allParametersKnown = true;
+    std::optional<bool> simulateHwFailures;
+    for (const auto& p : in_parameters) {
+        if (p.id == kSimulateHwFailuresName) {
+            bool value = false;
+            if (!extractParameter<Boolean>(p, &value)) {
+                LOG(ERROR) << __func__ << ": failed to read the value of the parameter \"" << p.id
+                           << "\"";
+                return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+            }
+            simulateHwFailures = value;
+        } else {
+            allParametersKnown = false;
+            LOG(VERBOSE) << __func__ << ": unrecognized parameter \"" << p.id << "\"";
+        }
+    }
+    if (!allParametersKnown) {
+        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+    }
+    if (simulateHwFailures.has_value()) {
+        mSimulateHwFailures.store(simulateHwFailures.value());
+    }
+    return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus StreamCommonImpl::addEffect(
@@ -1035,20 +1104,12 @@ void StreamCommonImpl::stopAndJoinWorker() {
 }
 
 void StreamCommonImpl::stopWorker() {
-    if (auto commandMQ = mContext.getCommandMQ(); commandMQ != nullptr) {
-        LOG(DEBUG) << __func__ << ": asking the worker to exit...";
-        auto cmd = StreamDescriptor::Command::make<StreamDescriptor::Command::Tag::halReservedExit>(
-                mContext.getInternalCommandCookie() ^ mWorker->getTid());
-        // Note: never call 'pause' and 'resume' methods of StreamWorker
-        // in the HAL implementation. These methods are to be used by
-        // the client side only. Preventing the worker loop from running
-        // on the HAL side can cause a deadlock.
-        if (!commandMQ->writeBlocking(&cmd, 1)) {
-            LOG(ERROR) << __func__ << ": failed to write exit command to the MQ";
-        }
-        LOG(DEBUG) << __func__ << ": done";
-    }
+    LOG(DEBUG) << __func__ << ": asking the worker to exit...";
     mWorkerStopIssued = true;
+    if (auto evFlag = mContext.getEventFlag(); evFlag != nullptr) {
+        evFlag->wake(StreamContext::kHalExitBit);
+    }
+    LOG(DEBUG) << __func__ << ": done";
 }
 
 ndk::ScopedAStatus validateMetadataAttributeTags(const std::vector<std::string>& tags) {

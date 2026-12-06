@@ -61,10 +61,15 @@ bool A2dpOffloadCodecFactory::GetConfiguration(
     auto hinted_codec = std::find_if(begin(ranked_codecs_), end(ranked_codecs_),
                                      [&](auto c) { return hint.codecId == c->info.id; });
 
-    if (hinted_codec != end(ranked_codecs_)) codecs.push_back(*hinted_codec);
-
-    std::copy_if(begin(ranked_codecs_), end(ranked_codecs_), std::back_inserter(codecs),
-                 [&](auto c) { return c != *hinted_codec; });
+    if (hinted_codec != end(ranked_codecs_)) {
+        // Insert hinted codec at the front of codec ranking.
+        codecs.push_back(*hinted_codec);
+        std::copy_if(begin(ranked_codecs_), end(ranked_codecs_), std::back_inserter(codecs),
+                     [&](auto c) { return c != *hinted_codec; });
+    } else {
+        // Keep original ranking.
+        std::copy(begin(ranked_codecs_), end(ranked_codecs_), std::back_inserter(codecs));
+    }
 
     for (auto codec : codecs) {
         auto rc = std::find_if(begin(remote_capabilities), end(remote_capabilities),

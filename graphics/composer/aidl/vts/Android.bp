@@ -50,7 +50,7 @@ cc_test {
         "server_configurable_flags",
     ],
     header_libs: [
-        "android.hardware.graphics.composer3-command-buffer-V5",
+        "android.hardware.graphics.composer3-command-buffer-latest",
     ],
     static_libs: [
         "android.hardware.graphics.common@1.2",

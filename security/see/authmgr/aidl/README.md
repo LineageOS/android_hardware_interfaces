@@ -4,10 +4,18 @@ The AuthMgr protocol authenticates and authorizes clients before they can
 access trusted HALs, AIDL-defined services in trusted execution environments.
 Version 1 was designed to allow applications running in a protected virtual
 machine (pVM) to access services running in a TEE in ARM TrustZone. An
-implementation of `IAuthMgrAuthorization` is referred to as an AuthMgr Backend.
+implementation of `IAuthMgrAuthorization` is referred to as an AuthMgr Backend (AuthMgr-BE).
 An implementation of a client of the AuthMgr Backend is referred to as an
-AuthMgr Frontend.
+AuthMgr Frontend (AuthMgr-FE).
 
+## Reference and Porting Guide
+
+The implementation of the AuthMgr-BE Trusted Application (TA) for Trusty Trusted Execution
+Environment (TEE) is available at:
+`trusty/user/app/authmgr/authmgr-be/`
+
+For instructions on porting to other TEEs, see the porting guide at:
+`trusty/user/app/authmgr/authmgr-be/PORTING_GUIDE.md`
 
 ## Additional Requirements by Android Version
 

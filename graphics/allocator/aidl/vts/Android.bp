@@ -30,7 +30,6 @@ cc_test {
         "VtsHalTargetTestDefaults",
         "android.hardware.graphics.allocator-ndk_shared",
         "use_libaidlvintf_gtest_helper_static",
-        "hwui_defaults",
     ],
     srcs: [
         "VtsHalGraphicsAllocatorAidl_TargetTest.cpp",
@@ -53,10 +52,8 @@ cc_test {
     static_libs: [
         "libaidlcommonsupport",
         "libgtest",
-        "libhwui",
     ],
     header_libs: [
-        "libhwui_internal_headers",
         "libimapper_stablec",
     ],
     cflags: [

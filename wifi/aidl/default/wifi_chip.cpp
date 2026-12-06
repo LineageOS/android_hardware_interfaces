@@ -995,27 +995,16 @@ ndk::ScopedAStatus WifiChip::removeIfaceInstanceFromBridgedApIfaceInternal(
     return ndk::ScopedAStatus::ok();
 }
 
-// Returns true if the device is identified as a desktop (PC type).
-bool isDesktopDevice() {
-    std::array<char, PROPERTY_VALUE_MAX> buffer;
-    if (property_get("ro.build.characteristics", buffer.data(), nullptr) > 0) {
-        std::string characteristics = buffer.data();
-        if (characteristics.find("desktop") != std::string::npos) {
-            LOG(INFO) << "Device identified as PC type via ro.build.characteristics.";
-            return true;
-        }
-    }
-    return false;
-}
-
 std::pair<std::shared_ptr<IWifiNanIface>, ndk::ScopedAStatus> WifiChip::createNanIfaceInternal() {
     if (!canCurrentModeSupportConcurrencyTypeWithCurrentTypes(IfaceConcurrencyType::NAN_IFACE)) {
         return {nullptr, createWifiStatus(WifiStatusCode::ERROR_NOT_AVAILABLE)};
     }
-    bool is_dedicated_iface = true;
-    std::shared_ptr<WifiNanIface> iface;
     std::string ifname = getPredefinedNanIfaceName();
-    if (isDesktopDevice()) {
+    bool is_dedicated_iface = (ifname != getFirstActiveWlanIfaceName());
+    std::shared_ptr<WifiNanIface> iface;
+    bool use_supplicant = property_get_bool("wifi.aware.use_supplicant", false);
+    LOG(INFO) << "Using Aware supplicant solution: " << (use_supplicant ? "true" : "false");
+    if (use_supplicant) {
         if (ifname.empty()) {
             return {nullptr, createWifiStatus(WifiStatusCode::ERROR_UNKNOWN)};
         }
@@ -1131,6 +1120,19 @@ std::pair<std::shared_ptr<IWifiStaIface>, ndk::ScopedAStatus> WifiChip::createSt
                    << legacyErrorToString(legacy_status);
         return {nullptr, createWifiStatusFromLegacyError(legacy_status)};
     }
+#ifdef WIFI_HAL_INIT_SKIP_PRIMARY_WLAN0_IFACE_UP
+    // When WIFI_HAL_INIT_SKIP_PRIMARY_WLAN0_IFACE_UP is enabled, bringing wlan0 UP is skipped
+    // during HAL initialization (WifiLegacyHal::start) to avoid kernel interface capacity
+    // exhaustion in non-STA concurrency scenarios. Instead, wlan0 is brought UP dynamically
+    // here on-demand when creating a STA interface.
+    if (ifname == "wlan0") {
+        if (!iface_util_->setUpState(ifname, true)) {
+            LOG(ERROR) << "Failed to set WiFi interface up for " << ifname;
+            legacy_hal_.lock()->deleteVirtualInterface(ifname);
+            return {nullptr, createWifiStatus(WifiStatusCode::ERROR_UNKNOWN)};
+        }
+    }
+#endif
     std::shared_ptr<WifiStaIface> iface = WifiStaIface::create(ifname, legacy_hal_, iface_util_);
     sta_ifaces_.push_back(iface);
     for (const auto& callback : event_cb_handler_.getCallbacks()) {

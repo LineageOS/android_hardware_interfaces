@@ -72,7 +72,7 @@ interface IWritableIdentityCredential {
      *    Tag::ATTESTATION_APPLICATION_ID which must be set to the bytes of the passed-in
      *    attestationApplicationId.
      *
-     *  - The teeEnforced field in the attestation extension must include
+     *  - The hardwareEnforced field in the attestation extension must include
      *
      *    - Tag::IDENTITY_CREDENTIAL_KEY which indicates that the key is an Identity
      *      Credential key (which can only sign/MAC very specific messages) and not an Android
@@ -95,7 +95,7 @@ interface IWritableIdentityCredential {
      *
      *    - Tag::OS_VERSION and Tag::OS_PATCHLEVEL must be set
      *
-     * Additional authorizations may be appear in the softwareEnforced and teeEnforced
+     * Additional authorizations may appear in the softwareEnforced and hardwareEnforced
      * fields. For example if the device has a boot or vendor partitions, then BOOT_PATCHLEVEL
      * and VENDOR_PATCHLEVEL should be set.
      *

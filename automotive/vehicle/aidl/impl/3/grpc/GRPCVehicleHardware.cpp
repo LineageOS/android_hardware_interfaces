@@ -16,16 +16,29 @@
 
 #include <GRPCVehicleHardware.h>
 
+// Workaround for AIDL enum conflicting with a macro in system header.
+// See b/427539387 for more information.
+#include <netdb.h>
+#undef TRY_AGAIN
+
 #include "ProtoMessageConverter.h"
 
 #include <android-base/logging.h>
 #include <grpc++/grpc++.h>
 #include <utils/SystemClock.h>
 
+#include <chrono>
+#include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace android::hardware::automotive::vehicle::virtualization {
 
@@ -169,8 +182,15 @@ aidlvhal::StatusCode GRPCVehicleHardware::getValuesWithRetry(
     }
 
     std::vector<aidlvhal::GetValueRequest> retryRequests;
+    std::unordered_set<int64_t> processedRequestIds;
     for (const auto& protoResult : protoResults.results()) {
         int64_t requestId = protoResult.request_id();
+        if (!processedRequestIds.insert(requestId).second) {
+            LOG(ERROR) << __func__ << ": Duplicate response received for request ID: " << requestId;
+            results->clear();
+            return aidlvhal::StatusCode::INTERNAL_ERROR;
+        }
+
         auto it = requestById.find(requestId);
         if (it == requestById.end()) {
             LOG(ERROR) << __func__
@@ -209,7 +229,7 @@ aidlvhal::StatusCode GRPCVehicleHardware::getValuesWithRetry(
     }
 
     if (retryRequests.size() != 0) {
-        return getValuesWithRetry(retryRequests, results, retryCount++);
+        return getValuesWithRetry(retryRequests, results, retryCount + 1);
     }
 
     return aidlvhal::StatusCode::OK;

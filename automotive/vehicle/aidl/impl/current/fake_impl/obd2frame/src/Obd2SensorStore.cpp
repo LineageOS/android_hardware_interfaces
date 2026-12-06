@@ -93,7 +93,7 @@ StatusCode Obd2SensorStore::setIntegerSensor(size_t index, int32_t value) {
         return StatusCode::INVALID_ARG;
     }
     mIntegerSensors[index] = value;
-    if (auto result = mSensorsBitmask.set(index, true); !result.ok()) {
+    if (auto result = mSensorsBitmask.set(index, true); !result.has_value()) {
         ALOGE("failed to set integer sensor: %s", result.error().message().c_str());
         return StatusCode::INVALID_ARG;
     }
@@ -106,7 +106,8 @@ StatusCode Obd2SensorStore::setFloatSensor(size_t index, float value) {
         return StatusCode::INVALID_ARG;
     }
     mFloatSensors[index] = value;
-    if (auto result = mSensorsBitmask.set(index + mIntegerSensors.size(), true); !result.ok()) {
+    if (auto result = mSensorsBitmask.set(index + mIntegerSensors.size(), true);
+        !result.has_value()) {
         ALOGE("failed to set float sensor: %s", result.error().message().c_str());
         return StatusCode::INVALID_ARG;
     }

@@ -32,7 +32,7 @@ class ModuleBluetoothBase : public Module {
                        std::weak_ptr<IBluetoothLe>>
             BtProfileHandles;
 
-    ModuleBluetoothBase(std::unique_ptr<Configuration>&& config);
+    ModuleBluetoothBase(std::unique_ptr<Configuration>&& config, bool isScoManagedByAudio);
 
   protected:
     ndk::ScopedAStatus getBluetoothA2dp(std::shared_ptr<IBluetoothA2dp>* _aidl_return) override;
@@ -75,15 +75,17 @@ class ModuleBluetoothBase : public Module {
 
     binder_status_t dump(int fd, const char** args, uint32_t numArgs) override;
 
-    // Must be implemented by derived classes.
-    virtual std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort>
-    createProxyInstance(bool isInput) = 0;
-
-  private:
     struct CachedProxy {
         std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort> ptr;
         ::aidl::android::hardware::bluetooth::audio::PcmConfiguration pcmConfig;
     };
+
+    // Must be implemented by derived classes.
+    virtual std::shared_ptr<::android::bluetooth::audio::aidl::BluetoothAudioPort>
+    createProxyInstance(bool isInput) = 0;
+
+    virtual ndk::ScopedAStatus registerAndLoadProxy(
+            const ::aidl::android::media::audio::common::AudioPort& audioPort, CachedProxy& proxy);
 
     ndk::ScopedAStatus createProxy(
             const ::aidl::android::media::audio::common::AudioPort& audioPort,
@@ -95,12 +97,15 @@ class ModuleBluetoothBase : public Module {
     ChildInterface<BluetoothLe>& getBtLe();
     ChildInterface<Bluetooth>& getBt();
     BtProfileHandles getBtProfileManagerHandles();
+    bool isScoManagedByAudio() const { return mIsScoManagedByAudio; }
 
+  private:
     static constexpr int kCreateProxyRetries = 5;
     static constexpr int kCreateProxyRetrySleepMs = 75;
     ChildInterface<BluetoothA2dp> mBluetoothA2dp;
     ChildInterface<BluetoothLe> mBluetoothLe;
     ChildInterface<Bluetooth> mBluetooth;
+    const bool mIsScoManagedByAudio;
     std::map<int32_t /*instantiated device port ID*/, CachedProxy> mProxies;
     std::map<int32_t /*mix port handle*/, int32_t /*instantiated device port ID*/> mConnections;
     std::map<::aidl::android::media::audio::common::AudioDeviceDescription,

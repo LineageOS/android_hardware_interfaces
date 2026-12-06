@@ -44,6 +44,7 @@ class TestChipProvisioner : public ChipProvisioner {
   public:
     using ChipProvisioner::OnCommandCallback;
     using ChipProvisioner::SendCommandAndWait;
+    using ChipProvisioner::UpdateHalState;
 
     uint16_t GetPendingCommandOpcode() {
         std::lock_guard<std::mutex> lock(command_promise_mutex_);
@@ -138,6 +139,16 @@ TEST_F(ChipProvisionerTest, SendCommandAndWait_MultipleResponses) {
     // Should not crash even with multiple responses
     EXPECT_TRUE(chip_provisioner_->SendCommandAndWait(kCommandPacket));
     response_thread.join();
+}
+
+TEST_F(ChipProvisionerTest, UpdateHalStateAfterStopIgnored) {
+    bool callback_invoked = false;
+    chip_provisioner_->Initialize([&callback_invoked](HalState) { callback_invoked = true; });
+
+    chip_provisioner_->Stop();
+    chip_provisioner_->UpdateHalState(HalState::kFirmwareDownloadCompleted);
+
+    EXPECT_FALSE(callback_invoked);
 }
 
 }  // namespace

@@ -69,9 +69,9 @@ cc_library {
     ],
     header_libs: [
         "libgui_aidl_headers",
+        "native_headers",
     ],
     local_include_dirs: ["include"],
-    include_dirs: ["frameworks/native/include/"],
     export_include_dirs: ["include"],
 }
 
@@ -90,7 +90,9 @@ cc_binary {
     static_libs: [
         "android.hardware.automotive.evs-aidl-default-service-lib",
     ],
-    include_dirs: ["frameworks/native/include/"],
+    header_libs: [
+        "native_headers",
+    ],
     required: [
         "evs_mock_hal_configuration.xml",
         "evs_mock_rear_camera.mp4",

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package com.android.tests.usbgadget.libusb;
+package com.android.tests.usbgadget.v2.libusb;
 
 import com.google.common.collect.ImmutableList;
 import com.sun.jna.Pointer;
