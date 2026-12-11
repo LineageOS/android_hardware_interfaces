@@ -445,6 +445,8 @@ bool StreamPrimary::useStubStream(
                device.type.connection == AudioDeviceDescription::CONNECTION_BUS /*deprecated */;
     }
     return kSimulateOutput || device.type.type == AudioDeviceType::OUT_TELEPHONY_TX ||
+           // AUDIO_DEVICE_OUT_BUS: a device with no connection type.
+           (device.type.type == AudioDeviceType::OUT_DEVICE && device.type.connection.empty()) ||
            device.type.connection == AudioDeviceDescription::CONNECTION_BUS /*deprecated*/;
 }
 
