@@ -37,6 +37,7 @@ using aidl::android::media::audio::common::AudioInputFlags;
 using aidl::android::media::audio::common::AudioIoFlags;
 using aidl::android::media::audio::common::AudioOffloadInfo;
 using aidl::android::media::audio::common::AudioOutputFlags;
+using aidl::android::media::audio::common::AudioDeviceDescription;
 using aidl::android::media::audio::common::AudioPort;
 using aidl::android::media::audio::common::AudioPortConfig;
 using aidl::android::media::audio::common::AudioPortExt;
@@ -123,6 +124,22 @@ ndk::ScopedAStatus ModulePrimary::createOutputStream(
 
     return createStreamInstance<StreamOutPrimary>(result, std::move(context), sourceMetadata,
                                                   offloadInfo);
+}
+
+// HDMI sinks are hotplugged; their port profiles come from the configuration.
+ndk::ScopedAStatus ModulePrimary::populateConnectedDevicePort(AudioPort* audioPort,
+                                                              int32_t nextPortId) {
+    if (audioPort->ext.getTag() == AudioPortExt::Tag::device &&
+        audioPort->ext.get<AudioPortExt::Tag::device>().device.type.connection ==
+                AudioDeviceDescription::CONNECTION_HDMI) {
+        auto& device = audioPort->ext.get<AudioPortExt::Tag::device>();
+        if (!StreamPrimary::getHdmiProfiles(&audioPort->profiles, &device.encodedFormats)) {
+            LOG(ERROR) << __func__ << ": no HDMI sink is attached";
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+        }
+        return ndk::ScopedAStatus::ok();
+    }
+    return Module::populateConnectedDevicePort(audioPort, nextPortId);
 }
 
 ndk::ScopedAStatus ModulePrimary::createMmapBuffer(const AudioPortConfig& portConfig,

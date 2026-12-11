@@ -37,7 +37,8 @@ StreamAlsaMonoPipe::~StreamAlsaMonoPipe() {
     const audio_format_t audioFormat = VALUE_OR_FATAL(
             aidl2legacy_AudioFormatDescription_audio_format_t(getContext().getFormat()));
     const int channelCount = getChannelCount(getContext().getChannelLayout());
-    return ::android::Format_from_SR_C(getContext().getSampleRate(), channelCount, audioFormat);
+    return ::android::Format_from_SR_C(getContext().getSampleRate(), channelCount,
+            audioFormat == AUDIO_FORMAT_IEC61937 ? AUDIO_FORMAT_PCM_16_BIT : audioFormat);
 }
 
 ::android::sp<::android::MonoPipe> StreamAlsaMonoPipe::makeSink(bool writeCanBlock) {

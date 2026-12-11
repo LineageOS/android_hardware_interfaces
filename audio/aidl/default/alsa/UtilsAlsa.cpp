@@ -380,7 +380,10 @@ std::optional<struct pcm_config> getPcmConfig(const StreamContext& context, bool
         LOG(ERROR) << __func__ << ": invalid channel=" << context.getChannelLayout().toString();
         return std::nullopt;
     }
-    config.format = alsa::aidl2c_AudioFormatDescription_pcm_format(context.getFormat());
+    const auto format = context.getFormat();
+    config.format = !isInput && format.type == AudioFormatType::NON_PCM &&
+                            format.pcm == PcmType::INT_16_BIT && format.encoding == "audio/x-iec61937"
+            ? PCM_FORMAT_S16_LE : alsa::aidl2c_AudioFormatDescription_pcm_format(format);
     if (config.format == PCM_FORMAT_INVALID) {
         LOG(ERROR) << __func__ << ": invalid format=" << context.getFormat().toString();
         return std::nullopt;

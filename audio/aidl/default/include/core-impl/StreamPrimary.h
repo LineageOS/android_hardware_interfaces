@@ -46,6 +46,10 @@ class StreamPrimary : public StreamAlsaMonoPipe {
     // Overridden methods of 'StreamCommonImpl', called on a Binder thread.
     ndk::ScopedAStatus setConnectedDevices(const ConnectedDevices& devices) override;
 
+    static bool getHdmiProfiles(
+            std::vector<::aidl::android::media::audio::common::AudioProfile>* profiles,
+            std::vector<::aidl::android::media::audio::common::AudioFormatDescription>* encoded);
+
   protected:
     std::vector<alsa::DeviceProfile> getDeviceProfiles() override;
     bool isStubStream();
@@ -76,6 +80,10 @@ class StreamPrimary : public StreamAlsaMonoPipe {
 
     // Used by the worker thread only.
     AlsaDeviceId mCurrAlsaDeviceId = kStubDeviceId;
+    bool mHdmi GUARDED_BY(mLock) = false;
+    bool mCurrHdmi = false;
+    bool mHdmiIec958Enabled = false;
+    void resetHdmiIec958();
 };
 
 class StreamInPrimary final : public StreamIn, public StreamPrimary, public StreamInHwGainHelper {
