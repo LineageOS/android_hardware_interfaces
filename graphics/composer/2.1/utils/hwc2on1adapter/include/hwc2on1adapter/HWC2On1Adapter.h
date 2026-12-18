@@ -675,9 +675,9 @@ private:
             hwc2_layer_t layerId);
     void populatePrimary();
 
-    bool prepareAllDisplays();
+    bool prepareAllDisplays(hwc2_display_t onlyDisplayId);
     std::vector<struct hwc_display_contents_1*> mHwc1Contents;
-    HWC2::Error setAllDisplays();
+    HWC2::Error setAllDisplays(hwc2_display_t onlyDisplayId);
 
     // Callbacks
     void hwc1Invalidate();
