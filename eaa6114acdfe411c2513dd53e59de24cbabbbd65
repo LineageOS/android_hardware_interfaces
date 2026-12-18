@@ -1,0 +1,27 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "5aff5f1f_fc85a900",
+        "filename": "graphics/composer/2.1/utils/hwc2on1adapter/HWC2On1Adapter.cpp",
+        "patchSetId": 2
+      },
+      "lineNbr": 2322,
+      "author": {
+        "id": 11883
+      },
+      "writtenOn": "2026-12-18T16:27:15Z",
+      "side": 1,
+      "message": "Comment removed by: Luca Stefani; Reason: not really\n",
+      "range": {
+        "startLine": 2320,
+        "startChar": 0,
+        "endLine": 2322,
+        "endChar": 9
+      },
+      "revId": "eaa6114acdfe411c2513dd53e59de24cbabbbd65",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    }
+  ]
+}
