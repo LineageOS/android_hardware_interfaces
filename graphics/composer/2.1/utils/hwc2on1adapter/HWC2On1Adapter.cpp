@@ -788,7 +788,7 @@ Error HWC2On1Adapter::Display::present(int32_t* outRetireFence) {
     std::unique_lock<std::recursive_mutex> lock(mStateMutex);
 
     if (mChanges) {
-        Error error = mDevice.setAllDisplays();
+        Error error = mDevice.setAllDisplays(mId);
         if (error != Error::None) {
             ALOGE("[%" PRIu64 "] present: setAllDisplaysFailed (%s)", mId,
                     to_string(error).c_str());
@@ -973,7 +973,7 @@ Error HWC2On1Adapter::Display::validate(uint32_t* outNumTypes,
     std::unique_lock<std::recursive_mutex> lock(mStateMutex);
 
     if (!mChanges) {
-        if (!mDevice.prepareAllDisplays()) {
+        if (!mDevice.prepareAllDisplays(mId)) {
             return Error::BadDisplay;
         }
     } else {
@@ -2311,12 +2311,15 @@ void HWC2On1Adapter::populatePrimary() {
     mDisplays.emplace(display->getId(), std::move(display));
 }
 
-bool HWC2On1Adapter::prepareAllDisplays() {
+bool HWC2On1Adapter::prepareAllDisplays(hwc2_display_t onlyDisplayId) {
     ATRACE_CALL();
 
     std::unique_lock<std::recursive_timed_mutex> lock(mStateMutex);
 
     for (const auto& displayPair : mDisplays) {
+        if (displayPair.first != onlyDisplayId) {
+            continue;
+        }
         auto& display = displayPair.second;
         if (!display->prepare()) {
             return false;
@@ -2355,6 +2358,13 @@ bool HWC2On1Adapter::prepareAllDisplays() {
             mHwc1Contents.push_back(virtualDisplay->getDisplayContents());
         } else {
             mHwc1Contents.push_back(nullptr);
+        }
+    }
+
+    for (size_t hwc1Id = 0; hwc1Id < mHwc1Contents.size(); ++hwc1Id) {
+        if (mHwc1DisplayMap.count(hwc1Id) == 0 ||
+                mHwc1DisplayMap[hwc1Id] != onlyDisplayId) {
+            mHwc1Contents[hwc1Id] = nullptr;
         }
     }
 
@@ -2479,10 +2489,19 @@ void dumpHWC1Message(hwc_composer_device_1* device, size_t numDisplays,
     ALOGV("-----------------------------");
 }
 
-Error HWC2On1Adapter::setAllDisplays() {
+Error HWC2On1Adapter::setAllDisplays(hwc2_display_t onlyDisplayId) {
     ATRACE_CALL();
 
     std::unique_lock<std::recursive_timed_mutex> lock(mStateMutex);
+
+    for (size_t hwc1Id = 0; hwc1Id < mHwc1Contents.size(); ++hwc1Id) {
+        if (mHwc1DisplayMap.count(hwc1Id) == 0 ||
+                mHwc1DisplayMap[hwc1Id] != onlyDisplayId) {
+            mHwc1Contents[hwc1Id] = nullptr;
+        } else {
+            mHwc1Contents[hwc1Id] = mDisplays[onlyDisplayId]->getDisplayContents();
+        }
+    }
 
     // Make sure we're ready to validate
     for (size_t hwc1Id = 0; hwc1Id < mHwc1Contents.size(); ++hwc1Id) {
