@@ -788,9 +788,9 @@ Error HWC2On1Adapter::Display::present(int32_t* outRetireFence) {
     std::unique_lock<std::recursive_mutex> lock(mStateMutex);
 
     if (mChanges) {
-        Error error = mDevice.setAllDisplays();
+        Error error = mDevice.setDisplay(mId);
         if (error != Error::None) {
-            ALOGE("[%" PRIu64 "] present: setAllDisplaysFailed (%s)", mId,
+            ALOGE("[%" PRIu64 "] present: setDisplay failed (%s)", mId,
                     to_string(error).c_str());
             return error;
         }
@@ -973,7 +973,7 @@ Error HWC2On1Adapter::Display::validate(uint32_t* outNumTypes,
     std::unique_lock<std::recursive_mutex> lock(mStateMutex);
 
     if (!mChanges) {
-        if (!mDevice.prepareAllDisplays()) {
+        if (!mDevice.prepareDisplay(mId)) {
             return Error::BadDisplay;
         }
     } else {
@@ -2311,64 +2311,27 @@ void HWC2On1Adapter::populatePrimary() {
     mDisplays.emplace(display->getId(), std::move(display));
 }
 
-bool HWC2On1Adapter::prepareAllDisplays() {
+bool HWC2On1Adapter::prepareDisplay(hwc2_display_t displayId) {
     ATRACE_CALL();
 
     std::unique_lock<std::recursive_timed_mutex> lock(mStateMutex);
 
-    for (const auto& displayPair : mDisplays) {
-        auto& display = displayPair.second;
-        if (!display->prepare()) {
-            return false;
-        }
-    }
-
-    if (mHwc1DisplayMap.count(HWC_DISPLAY_PRIMARY) == 0) {
-        ALOGE("prepareAllDisplays: Unable to find primary HWC1 display");
+    auto& display = mDisplays[displayId];
+    if (!display->prepare()) {
         return false;
     }
 
-    // Build an array of hwc_display_contents_1 to call prepare() on HWC1.
-    mHwc1Contents.clear();
-
-    // Always push the primary display
-    auto primaryDisplayId = mHwc1DisplayMap[HWC_DISPLAY_PRIMARY];
-    auto& primaryDisplay = mDisplays[primaryDisplayId];
-    mHwc1Contents.push_back(primaryDisplay->getDisplayContents());
-
-    // Push the external display, if present
-    if (mHwc1DisplayMap.count(HWC_DISPLAY_EXTERNAL) != 0) {
-        auto externalDisplayId = mHwc1DisplayMap[HWC_DISPLAY_EXTERNAL];
-        auto& externalDisplay = mDisplays[externalDisplayId];
-        mHwc1Contents.push_back(externalDisplay->getDisplayContents());
-    } else {
-        // Even if an external display isn't present, we still need to send
-        // at least two displays down to HWC1
-        mHwc1Contents.push_back(nullptr);
+    int32_t hwc1Id = display->getHwc1Id();
+    if (hwc1Id < 0) {
+        ALOGE("prepareDisplay: Display %" PRIu64 " is unknown to HWC1", displayId);
+        return false;
     }
 
-    // Push the hardware virtual display, if supported and present
-    if (mHwc1MinorVersion >= 3) {
-        if (mHwc1DisplayMap.count(HWC_DISPLAY_VIRTUAL) != 0) {
-            auto virtualDisplayId = mHwc1DisplayMap[HWC_DISPLAY_VIRTUAL];
-            auto& virtualDisplay = mDisplays[virtualDisplayId];
-            mHwc1Contents.push_back(virtualDisplay->getDisplayContents());
-        } else {
-            mHwc1Contents.push_back(nullptr);
-        }
-    }
-
-    for (auto& displayContents : mHwc1Contents) {
-        if (!displayContents) {
-            continue;
-        }
-
-        ALOGV("Display %zd layers:", mHwc1Contents.size() - 1);
-        for (size_t l = 0; l < displayContents->numHwLayers; ++l) {
-            auto& layer = displayContents->hwLayers[l];
-            ALOGV("  %zd: %d", l, layer.compositionType);
-        }
-    }
+    // HWC1 takes contents for every display it knows of, indexed by HWC1 id.
+    // Even without an external display it needs at least two entries; leave
+    // all but this display null so HWC1 skips them.
+    mHwc1Contents.assign(mHwc1MinorVersion >= 3 ? 3 : 2, nullptr);
+    mHwc1Contents[hwc1Id] = display->getDisplayContents();
 
     ALOGV("Calling HWC1 prepare");
     {
@@ -2377,27 +2340,13 @@ bool HWC2On1Adapter::prepareAllDisplays() {
                 mHwc1Contents.data());
     }
 
-    for (size_t c = 0; c < mHwc1Contents.size(); ++c) {
-        auto& contents = mHwc1Contents[c];
-        if (!contents) {
-            continue;
-        }
-        ALOGV("Display %zd layers:", c);
-        for (size_t l = 0; l < contents->numHwLayers; ++l) {
-            ALOGV("  %zd: %d", l, contents->hwLayers[l].compositionType);
-        }
+    auto* contents = mHwc1Contents[hwc1Id];
+    ALOGV("Display %d layers:", hwc1Id);
+    for (size_t l = 0; l < contents->numHwLayers; ++l) {
+        ALOGV("  %zd: %d", l, contents->hwLayers[l].compositionType);
     }
 
-    // Return the received contents to their respective displays
-    for (size_t hwc1Id = 0; hwc1Id < mHwc1Contents.size(); ++hwc1Id) {
-        if (mHwc1Contents[hwc1Id] == nullptr) {
-            continue;
-        }
-
-        auto displayId = mHwc1DisplayMap[hwc1Id];
-        auto& display = mDisplays[displayId];
-        display->generateChanges();
-    }
+    display->generateChanges();
 
     return true;
 }
@@ -2479,25 +2428,27 @@ void dumpHWC1Message(hwc_composer_device_1* device, size_t numDisplays,
     ALOGV("-----------------------------");
 }
 
-Error HWC2On1Adapter::setAllDisplays() {
+Error HWC2On1Adapter::setDisplay(hwc2_display_t displayId) {
     ATRACE_CALL();
 
     std::unique_lock<std::recursive_timed_mutex> lock(mStateMutex);
 
-    // Make sure we're ready to validate
-    for (size_t hwc1Id = 0; hwc1Id < mHwc1Contents.size(); ++hwc1Id) {
-        if (mHwc1Contents[hwc1Id] == nullptr) {
-            continue;
-        }
+    auto& display = mDisplays[displayId];
+    int32_t hwc1Id = display->getHwc1Id();
+    if (hwc1Id < 0) {
+        ALOGE("setDisplay: Display %" PRIu64 " is unknown to HWC1", displayId);
+        return Error::BadDisplay;
+    }
 
-        auto displayId = mHwc1DisplayMap[hwc1Id];
-        auto& display = mDisplays[displayId];
-        Error error = display->set(*mHwc1Contents[hwc1Id]);
-        if (error != Error::None) {
-            ALOGE("setAllDisplays: Failed to set display %zd: %s", hwc1Id,
-                    to_string(error).c_str());
-            return error;
-        }
+    mHwc1Contents.assign(mHwc1MinorVersion >= 3 ? 3 : 2, nullptr);
+    auto* contents = display->getDisplayContents();
+    mHwc1Contents[hwc1Id] = contents;
+
+    Error error = display->set(*contents);
+    if (error != Error::None) {
+        ALOGE("setDisplay: Failed to set display %d: %s", hwc1Id,
+                to_string(error).c_str());
+        return error;
     }
 
     ALOGV("Calling HWC1 set");
@@ -2508,20 +2459,10 @@ Error HWC2On1Adapter::setAllDisplays() {
                 mHwc1Contents.data());
     }
 
-    // Add retire and release fences
-    for (size_t hwc1Id = 0; hwc1Id < mHwc1Contents.size(); ++hwc1Id) {
-        if (mHwc1Contents[hwc1Id] == nullptr) {
-            continue;
-        }
-
-        auto displayId = mHwc1DisplayMap[hwc1Id];
-        auto& display = mDisplays[displayId];
-        auto retireFenceFd = mHwc1Contents[hwc1Id]->retireFenceFd;
-        ALOGV("setAllDisplays: Adding retire fence %d to display %zd",
-                retireFenceFd, hwc1Id);
-        display->addRetireFence(mHwc1Contents[hwc1Id]->retireFenceFd);
-        display->addReleaseFences(*mHwc1Contents[hwc1Id]);
-    }
+    ALOGV("setDisplay: Adding retire fence %d to display %d",
+            contents->retireFenceFd, hwc1Id);
+    display->addRetireFence(contents->retireFenceFd);
+    display->addReleaseFences(*contents);
 
     return Error::None;
 }
